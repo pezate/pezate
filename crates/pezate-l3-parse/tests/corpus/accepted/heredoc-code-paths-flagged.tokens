@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:65 newline
+4:74 newline
+5:74 newline
+6:69 newline
+7:1 word bare"set"
+7:5 word bare"-euo"
+7:10 word bare"pipefail"
+7:18 newline
+8:1 word bare"unit_dir=/etc/systemd/system/app.service.d"
+8:43 newline
+9:1 word bare"mkdir"
+9:7 word bare"-p"
+9:10 word bare"--"
+9:13 word dq(param($unit_dir))
+9:24 newline
+10:1 word bare"tee"
+10:5 word bare"--"
+10:8 word dq(param($unit_dir) lit"/override.conf")
+10:34 redir Out
+10:36 word bare"/dev/null"
+10:46 heredoc "EOF" "[Service]\nEnvironment=APP_MODE=safe\n"
+10:53 newline
+14:1 word bare"cat"
+14:5 redir Out
+14:7 word bare"/etc/cron.d/app-cleanup"
+14:31 heredoc "EOF" "15 3 * * * root /usr/bin/find /var/cache/app -mtime +7 -delete\n"
+14:38 newline
+17:1 word bare"for"
+17:5 word bare"list"
+17:10 word bare"in"
+17:13 word bare"/etc/apt/sources.list.d/app.list"
+17:45 op Semi
+17:47 word bare"do"
+17:49 newline
+18:3 word bare"tee"
+18:7 word bare"-a"
+18:10 word bare"--"
+18:13 word dq(param($list))
+18:21 redir Out
+18:23 word bare"/dev/null"
+18:33 heredoc "EOF" "deb https://packages.example.test/app stable main\n"
+18:40 newline
+21:1 word bare"done"
+21:5 newline
+22:1 word bare"cat"
+22:5 redir Out
+22:7 word bare"/etc/app/app.conf"
+22:25 redir ErrOut
+22:28 word bare"/dev/null"
+22:38 heredoc "EOF" "mode=safe\n"
+22:45 newline

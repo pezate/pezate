@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Copies what plan %i will change, before it is applied, on a server
+# without snapshots (snapshot backend "diff-backup"): the earlier .deb
+# files of the packages the plan updates and their configuration files,
+# with a record of them. Started only by the executor (the polkit rules
+# let the executor's user start pezate-diffbackup-save@<plan id>.service,
+# verb "start" only). Static: no [Install] section, never enabled, never
+# started at boot, and never started or restarted by the package
+# scripts. The package's prerm stops the executor and then every active
+# instance on remove, upgrade and deconfigure.
+#
+# Installed as /usr/lib/systemd/system/pezate-diffbackup-save@.service.
+#
+# The helper takes the plan id from %i and reads nothing else from the
+# unit; the first argument "save" is fixed here, so the executor cannot
+# choose what the helper does. It reads the executor's input from
+# /var/lib/pezate-exec/diff-input/<plan id>/, trusts none of it, writes
+# its copies to /var/lib/pezate-diffbackup/ and its result to
+# /var/lib/pezate-exec/diff/. It never creates those directories:
+# systemd-tmpfiles does (see /usr/lib/tmpfiles.d/pezate.conf), and a
+# missing one stops the helper before anything is copied. The same holds
+# for /run/pezate-diffbackup (owner root, group pezate-gpgv, 0710), where
+# the helper makes <plan id>/gpgv itself (the same owner, group and mode)
+# for the home directories of gpgv, which it runs as pezate-gpgv.
+#
+# Written from systemd.service(5), systemd.exec(5),
+# systemd.resource-control(5), systemd.unit(5) and capabilities(7).
+
+[Unit]
+Description=pezate: copy the files plan %i will change
+Documentation=https://github.com/pezate/pezate
+# One attempt per start; the helper refuses a plan it already saved.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# No User= on purpose: a system service runs as root when User= is not
+# set (systemd.exec(5)). On a test host with systemd 255, User=root left
+# CAP_SETUID out of the helper's permitted and effective sets, so the
+# child that runs gpgv could not drop to pezate-gpgv and every save was
+# refused. Without User= the helper keeps the capabilities listed below.
+ExecStart=/usr/libexec/pezate/pezate-diffbackup save %i
+TimeoutStartSec=10min
+# Copies and records are root's own, 0600 (the helper sets the result
+# file's group and mode itself).
+UMask=0077
+
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# The whole file system is read-only except the paths below. Each has a
+# leading "-": systemd.exec(5) says such a path is ignored when it does
+# not exist, so the unit still starts and the helper itself stops with a
+# fixed code before anything is copied.
+#   /var/lib/pezate-diffbackup         the copies, the records and the
+#                                      lock.
+#   /var/lib/pezate-exec/diff          the result files.
+#   /run/pezate-diffbackup             the per-plan gpgv home directories.
+#   /var/lib/dpkg/lock-frontend        the dpkg front-end lock the helper
+#                                      holds while it reads the dpkg
+#                                      state. Whether a lock on this one
+#                                      file can be taken with the rest of
+#                                      /var/lib/dpkg read-only is to be
+#                                      checked on a test VM.
+# /var/lib/pezate-exec/diff-input is read, never written.
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/pezate-diffbackup -/var/lib/pezate-exec/diff -/run/pezate-diffbackup -/var/lib/dpkg/lock-frontend
+
+# Capabilities, each for a known need (capabilities(7)):
+#   CAP_DAC_READ_SEARCH  read the executor's input (owned by pezate-exec,
+#                        mode 0700) and configuration files of any owner
+#                        and mode.
+#   CAP_CHOWN            give the result files the group pezate-exec,
+#                        <plan id> and gpgv the group pezate-gpgv, and
+#                        each call's home the user pezate-gpgv.
+#   CAP_SETUID           start gpgv as pezate-gpgv (setuid(2)).
+#   CAP_SETGID           with that user's group and no supplementary
+#                        group (setgid(2), setgroups(2)).
+#   CAP_FOWNER           set the modes of the files and directories it
+#                        makes after their owner or group was changed
+#                        (fchmod(2) after fchown(2)).
+# The gpgv child gets none of them: the helper checks that its permitted,
+# effective and ambient sets are empty before it writes anything to it.
+# NoNewPrivileges=yes above does not stop that drop: setuid(2) and
+# setgid(2) with CAP_SETUID and CAP_SETGID are not an execve(2) gain.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN CAP_SETUID CAP_SETGID CAP_FOWNER
+AmbientCapabilities=
+
+# No ProtectProc=: the helper reads /proc/<pid>/status of its gpgv child
+# to check the child's ids and capabilities. No InaccessiblePaths=: the
+# helper reads /boot (to list it for the record), and dracut in
+# /usr/bin, /usr/sbin, /usr/local/bin and /usr/local/sbin, /etc/dracut.conf
+# and /etc/dracut.conf.d (a host with dracut is not saved), all read-only
+# under ProtectSystem=strict.

@@ -1,0 +1,20 @@
+{
+  "USN-9999-441": {
+    "id": "USN-9999-441",
+    "cves": [
+      "CVE-2026-19441"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "linux-image-0.0.0-pezatetest": {
+            "pocket": "security",
+            "version": "@TO:linux-image-0.0.0-pezatetest@"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "rollback-ineffective-pinned: rootflags=subvol=@ still boots @, the rollback did not take effect",
+      "phases": {
+        "before_pin": {
+          "state": "checked",
+          "paths_present": [
+            "cmdline:rootflags=none",
+            "fstab-root:subvol=none",
+            "default:kind=plain",
+            "root:is-default"
+          ]
+        },
+        "pinned_config": {
+          "state": "checked",
+          "paths_present": [
+            "grubcfg:rootflags=subvol=@",
+            "fstab-root:subvol=@"
+          ]
+        },
+        "after_pin_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "cmdline:rootflags=subvol=@",
+            "mount:subvol=/@",
+            "default:kind=plain",
+            "root:is-default"
+          ]
+        },
+        "before_rollback": {
+          "state": "checked",
+          "paths_present": [
+            "marker:M2"
+          ],
+          "paths_absent": [
+            "marker:M1"
+          ]
+        },
+        "after_rollback_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_rollback_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "outcome:rollback-ineffective-pinned",
+            "cmdline:rootflags=subvol=@",
+            "mount:subvol=/@",
+            "default:kind=snapshot",
+            "root:not-default",
+            "marker:M2"
+          ],
+          "paths_absent": [
+            "marker:M1"
+          ]
+        }
+      }
+    },
+    {
+      "label": "rollback-effective: the machine booted the rolled-back snapshot",
+      "phases": {
+        "before_pin": {
+          "state": "checked",
+          "paths_present": [
+            "cmdline:rootflags=none",
+            "fstab-root:subvol=none",
+            "default:kind=plain",
+            "root:is-default"
+          ]
+        },
+        "pinned_config": {
+          "state": "checked",
+          "paths_present": [
+            "grubcfg:rootflags=subvol=@",
+            "fstab-root:subvol=@"
+          ]
+        },
+        "after_pin_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "cmdline:rootflags=subvol=@",
+            "mount:subvol=/@",
+            "default:kind=plain",
+            "root:is-default"
+          ]
+        },
+        "before_rollback": {
+          "state": "checked",
+          "paths_present": [
+            "marker:M2"
+          ],
+          "paths_absent": [
+            "marker:M1"
+          ]
+        },
+        "after_rollback_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_rollback_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "outcome:rollback-effective",
+            "default:kind=snapshot",
+            "root:is-default",
+            "marker:M1"
+          ],
+          "paths_absent": [
+            "marker:M2"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (k34, the current file of the
+# order run: three fixed lists of two or more entries).
+[allow]
+packages = ["nginx", "nginx-common"]
+packages_all_security = false
+units = ["nginx.service"]
+file_paths = ["/srv/www", "/var/www"]
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Short, so the scenario does not wait the default five minutes.
+second_check_after = "30s"
+
+[repositories]
+# The test repositories stand in for the official archive in these
+# scenarios.
+official = ["_srv_pezate-test_", "deb.debian.org_debian_dists_bookworm"]
+
+[scan]
+paths = ["/usr/bin", "/usr/sbin", "/opt"]
+
+# Scenario hosts declare a preview protection level.
+[host]
+protection_level = "PL1"

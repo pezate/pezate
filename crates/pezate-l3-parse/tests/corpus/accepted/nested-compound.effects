@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool grep
+tool sleep
+tool systemctl
+builtin local
+builtin return
+write exact > "/tmp/tool"
+read grep "/etc/os-release"
+read cat "apt-get"
+read cat "dnf"
+unit is-active "app.service"
+unit is-active "worker.service"
+unit is-failed "app.service"
+unit is-failed "worker.service"
+unit restart "app.service"
+unit restart "worker.service"
+flag loop

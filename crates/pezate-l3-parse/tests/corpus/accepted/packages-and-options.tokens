@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:74 newline
+4:17 newline
+5:1 word bare"export"
+5:8 word bare"DEBIAN_FRONTEND=noninteractive"
+5:38 newline
+6:1 word bare"export"
+6:8 word bare"LANG=C.UTF-8"
+6:21 word bare"LC_ALL=C.UTF-8"
+6:36 word bare"TZ=UTC"
+6:42 newline
+7:1 word bare"apt-get"
+7:9 word bare"update"
+7:15 newline
+8:1 word bare"apt-get"
+8:9 word bare"install"
+8:17 word bare"-y"
+8:20 word bare"--no-install-recommends"
+8:44 word bare"app=1.2.3-1"
+8:55 newline
+9:1 word bare"dpkg"
+9:6 word bare"-l"
+9:9 word bare"app"
+9:13 redir ErrAppend
+9:17 word bare"/tmp/dpkg.log"
+9:30 newline
+10:1 word bare"rm"
+10:4 word bare"-f"
+10:7 word bare"--"
+10:10 word bare"/srv/app/-odd-name"
+10:29 word bare"/srv/app/--"
+10:40 newline
+11:1 word bare"mkdir"
+11:7 word bare"-p"
+11:10 word bare"-m"
+11:13 word bare"0755"
+11:18 word bare"/srv/app"
+11:26 newline
+12:1 word bare"chown"
+12:7 word bare"-R"
+12:10 word sq"app:app"
+12:20 word bare"/srv/app"
+12:28 newline
+13:1 word bare"systemctl"
+13:11 word bare"restart"
+13:19 word bare"app.service"
+13:30 newline
+14:1 word bare"exit"
+14:6 word bare"0"
+14:7 newline

@@ -1,0 +1,38 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pin_hosts": {
+      "state": "checked",
+      "paths_present": [
+        "ph:server=ready",
+        "ph:port:list=*",
+        "ph:user:list=*",
+        "ph:upper:list=*",
+        "ph:done"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "pins-journal:counted",
+        "pins-journal:preferences.d/pzt-port:origin_pin_host_unclear",
+        "pins-journal:preferences.d/pzt-user:origin_pin_host_unclear",
+        "pins-journal:preferences.d/pzt-upper:origin_pin_host_unclear"
+      ],
+      "paths_absent": [
+        "pins-journal:preferences.d/pezate*",
+        "pins-journal:bad-item"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted"
+  ],
+  "audit_absent": [
+    "plan_refused"
+  ],
+  "approve_screen_contains": [
+    "apt preferences pin packages by a pattern (pins may not be followed)"
+  ],
+  "audit_chains": true
+}

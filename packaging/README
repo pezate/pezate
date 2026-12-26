@@ -1,0 +1,2021 @@
+SPDX-License-Identifier: Apache-2.0
+Copyright The pezate Authors
+
+pezate system integration files
+===============================
+
+Upstream system integration for pezate: system users, directories,
+systemd units and polkit rules. Distribution packaging
+(packaging/deb/) is added separately; nothing of it lives at the top of
+the repository. Nothing here is installed by the build; never install
+these files on a development machine.
+
+
+Files and where they install
+----------------------------
+
+  sysusers.d/pezate.conf
+      -> /usr/lib/sysusers.d/pezate.conf
+      Users pezate-exec (executor), pezate (planner), pezate-collect
+      (collector), pezate-audit (plan auditor), pezate-notify
+      (notifier), pezate-scan (discovery scanner), pezate-setup (the
+      unprivileged parts of the first-time setup, see "The setup
+      launcher" below) and pezate-gpgv (the diff-backup helper's gpgv
+      child), each with a primary group of the same name, and
+      the group pezate-admin (people).
+      The only supplementary group is pezate-collect for the planner
+      (pezate), to read the collector's feeds. No service user is a
+      member of pezate-admin.
+
+  tmpfiles.d/pezate.conf
+      -> /usr/lib/tmpfiles.d/pezate.conf
+      /run/pezate-exec, its socket directories plan/, admin/ and
+      audit/ (setgid, so each socket gets the directory's group pezate,
+      pezate-admin or pezate-audit) and its notification spool notify/
+      (setgid, group pezate-notify) and gpgv/ (0700, the executor's
+      own: the home directories of gpgv for the security-update check
+      of automatic approval); /var/lib/pezate-exec and its rollback/ directory;
+      the hold helper's four directories (see "The hold helper" below);
+      the diff-backup helper's four directories (see "The diff-backup
+      helper" below);
+      /var/lib/pezate-runner and its rolled_back/ (0750, root, group
+      pezate-exec) and its hold-used/ (0700, root:root: the hold
+      helper's copies of the approvals used, see "The hold helper"
+      below);
+      /var/log/pezate-exec (setgid, group pezate-admin); /var/lib/pezate
+      (0751), its plans/ and its status/ (0755, the world-readable
+      plan-status.json); /var/lib/pezate-collect (0751) and its
+      feeds/, input/ (with input/ubuntu-osv/ and input/crates-io-osv/,
+      the fetcher's Ubuntu and crates.io OSV records), fetch/, status/
+      (0755, the world-readable collect-status.json) and scan-index/
+      (setgid, group pezate-scan: the scanner's OSV index lang-osv.idx,
+      0640) directories; /var/lib/pezate-audit (0700, the auditor's);
+      /var/lib/pezate-scan (0751) and its admin/ (setgid, group
+      pezate-admin), plan/ (setgid, group pezate) and status/ (0755),
+      the scanner's; /var/lib/pezate-notify (0700) and
+      /run/pezate-notify-status (0755), the notifier's. Only /run and
+      /var: the directories under
+      /etc are the package's own (see "Directories under /etc"). The
+      modes, owners and groups are the
+      ones pezated-exec, pezate-rollback and pezate-hold check; a test
+      (crates/pezated-exec/tests/packaging.rs) keeps them in step.
+      Collector: input/ is 0700, so only pezate-collect reads the raw
+      notices; the planner reads feeds/ only. The collector accepts any
+      regular file (not a symlink) it can read, whatever its owner, so
+      an administrator who drops a source file into input/ as root must
+      make it readable by pezate-collect, for example
+      `install -o pezate-collect -m 0600 <file> /var/lib/pezate-collect/input/`.
+
+  systemd/pezated-exec.service
+      -> /usr/lib/systemd/system/pezated-exec.service
+      The executor. Has [Install] WantedBy=multi-user.target. The
+      package scripts enable and start it on the first install only.
+      Upgrades never stop, restart or re-enable it; the new version
+      runs from its next start.
+
+  systemd/pezated-plan.service
+      -> /usr/lib/systemd/system/pezated-plan.service
+      The planner, one run per start. Static (no [Install]): started
+      after each successful collector run, up to 15 times an hour (the
+      collector's limit). Runs
+      /usr/libexec/pezate/pezated-plan --feed-dir
+      /var/lib/pezate-collect/feeds: it reads the collector's feeds as a
+      member of the group pezate-collect, for the release in
+      /etc/os-release, and checks that they belong to the uid of
+      pezate-collect in /etc/passwd. No PrivateUsers=, which would hide
+      that owner. Network: the fetcher's deny list (no loopback,
+      link-local, metadata, multicast or private addresses), so a
+      model endpoint on a private network cannot be reached yet.
+
+  systemd/pezated-audit.path
+  systemd/pezated-audit.timer
+  systemd/pezated-audit.service
+      -> /usr/lib/systemd/system/pezated-audit.path
+      -> /usr/lib/systemd/system/pezated-audit.timer
+      -> /usr/lib/systemd/system/pezated-audit.service
+      The auditor, one run per start, as pezate-audit: asks the executor
+      for the procedures not yet audited over
+      /run/pezate-exec/audit/audit.sock, marks each one again and returns
+      one result per plan. No network (PrivateNetwork=yes, AF_UNIX only;
+      a Unix socket at a file path is still reachable), writing only below
+      /var/lib/pezate-audit, and the other parts' state, sockets and
+      secrets hidden (InaccessiblePaths=). Runs /usr/libexec/pezate/
+      pezated-audit with no arguments, which is --ai none: no model, so
+      every procedure with a script step goes to the second review. In
+      this version no procedure has one: the planner does not send
+      Level-B steps and the executor refuses them (level_b_unsupported).
+      Started by the path unit when the executor writes
+      /run/pezate-exec/audit/notice (PathChanged=; the executor writes it
+      to a temporary file and renames it, which triggers it), and by the
+      timer every 10 minutes for a notice missed. Exit 3 (executor
+      unreachable, a result refused) leaves it failed until the next
+      start, which asks again. The path and the timer have [Install] and
+      are enabled and started on the first install, and on the upgrade
+      that brings them (when /var/lib/pezate-audit did not exist yet).
+
+  systemd/pezate-scan.timer
+  systemd/pezate-scan.service
+      -> /usr/lib/systemd/system/pezate-scan.timer
+      -> /usr/lib/systemd/system/pezate-scan.service
+      The discovery scanner, one run per start, as pezate-scan: walks the
+      places of [scan] in pezate.toml and checks the executables against
+      the dpkg registry and the package files against their md5sums.
+      Writes admin/scan-facts.json (group pezate-admin: every fact, with
+      paths and names), plan/scan-summary.json (group pezate: counts and
+      marks only, for the planner) and status/scan-status.json
+      (world-readable) below /var/lib/pezate-scan, read by `pezate
+      integrity` and `pezate status`. No network, read-only everywhere
+      else (/home read-only, not hidden), the other parts' state,
+      sockets and secrets hidden, no PrivateUsers= (it would hide the
+      owners it checks). The ELF headers are parsed by a child of the
+      same binary, under the same unit limits (MemoryMax=1G,
+      TasksMax=16, SystemCallFilter=) and its own rlimits. Exit 2
+      (a cap left something out) counts as success. The timer starts it
+      daily at a random time within an hour, Persistent=; it has
+      [Install] and is enabled and started on the first install, and on
+      the upgrade that brings it (when /var/lib/pezate-scan did not exist
+      yet). To run it once now: `pezate check` (a member of pezate-admin;
+      it starts pezate-fetch.service, then this unit) or
+      `sudo systemctl start pezate-scan.service`.
+
+  systemd/pezate-fetch.service
+  systemd/pezate-fetch.timer
+      -> /usr/lib/systemd/system/pezate-fetch.service
+      -> /usr/lib/systemd/system/pezate-fetch.timer
+      The fetcher, one run per start, as pezate-collect: downloads the
+      sources by HTTPS into /var/lib/pezate-collect/input without
+      parsing them, writing only to input/ and fetch/. The notifier's
+      network lines plus no private addresses (10.0.0.0/8,
+      172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, fc00::/7): it only
+      reaches public sources. 127.0.0.53 is opened for name resolution
+      (see "Name resolution" below). Whatever the
+      result, it starts the collector next (OnSuccess= and OnFailure=).
+      The service is static; the timer (hourly, no random delay: the
+      fetcher waits a delay fixed per host itself) has [Install]
+      WantedBy=timers.target and is enabled and started on the first
+      install only. During the first fill the fetcher exits with 3 while
+      entries remain (at most 1,000 per run, no failure in the run);
+      the unit counts that as success and starts it again after 30 s,
+      and the fetcher keeps 5 minutes between two fill runs, so a first
+      fill usually takes 2 to 3 hours (about 2.5 hours in our tests)
+      (Type=exec, as systemd refuses RestartForceExitStatus= for
+      oneshot). Any failure
+      ends the run until the next timer start.
+
+  systemd/pezated-collect.service
+      -> /usr/lib/systemd/system/pezated-collect.service
+      The collector, one run per start, as pezate-collect with no
+      network (PrivateNetwork=yes, IPAddressDeny=any, AF_UNIX only),
+      writing only below /var/lib/pezate-collect. Static: started by
+      pezate-fetch.service after each fetch.
+      Exit status: 0 every feed written; 2 the data was refused (a
+      source file, or the feed made from it: too_large,
+      too_many_feed_records, feed_invalid; source_refused in the
+      journal), the old feed is kept; 1 bad setup or a write failure on
+      this host (feed_failed); 4 the first fill of a source is not
+      finished yet, counted as success (SuccessExitStatus=4), as it is
+      waiting and not a failure. A 1 wins over a 2. The unit is not
+      restarted and treats 1 and 2 as failed, so `systemctl --failed`
+      shows them until the next fetch starts it again; `systemctl show
+      -p ExecMainStatus pezated-collect.service` tells which. It may be
+      started up to 15 times an hour, as the fetcher during a first
+      fill.
+      A run that ends in 0 or 4 starts the planner (OnSuccess=); 1 and
+      2 do not.
+      The Ubuntu notice database (ubuntu-usn, usn.ubuntu.com) is off
+      by default: the host runs on the Ubuntu OSV records alone. To
+      turn it on, set the same value for the fetcher and the collector
+      with one drop-in each, then run systemctl daemon-reload:
+        # /etc/systemd/system/pezate-fetch.service.d/50-usn-db.conf
+        [Service]
+        Environment=PEZATE_FETCH_USN_DB=on
+        # /etc/systemd/system/pezated-collect.service.d/50-usn-db.conf
+        [Service]
+        Environment=PEZATE_COLLECT_USN_DB=on
+
+  systemd/pezate-notify.path
+  systemd/pezate-notify.timer
+  systemd/pezate-notify.service
+      -> /usr/lib/systemd/system/pezate-notify.path
+      -> /usr/lib/systemd/system/pezate-notify.timer
+      -> /usr/lib/systemd/system/pezate-notify.service
+      The notifier, one run per start, as pezate-notify, started by the
+      path unit when the executor's spool /run/pezate-exec/notify or the
+      collector's or the planner's status file changes (PathChanged=; the
+      notifier never deletes spool files, so not DirectoryNotEmpty=).
+      The timer starts it every minute to retry what could not be sent.
+      The service is static; the path unit (WantedBy=paths.target) and
+      the timer (WantedBy=timers.target) are enabled and started on the
+      first install only. The system bus is hidden and it writes only
+      below /var/lib/pezate-notify. No PrivateUsers=, which would hide
+      the owners it checks.
+      Network: IP sockets only, never to loopback, link-local, multicast,
+      0.0.0.0/8, 240.0.0.0/4, :: or the cloud metadata addresses
+      (IPAddressDeny=), except 127.0.0.53, the systemd-resolved stub used
+      on Ubuntu, for name resolution (see "Name resolution" below). The
+      notifier's own address check stays the real guard.
+
+  systemd/pezate-rollback@.service
+      -> /usr/lib/systemd/system/pezate-rollback@.service
+      The root one-shot rollback helper, started only by the executor.
+      Static template: never enabled, never started, stopped or
+      restarted by the package scripts.
+
+  systemd/pezate-hold@.service
+      -> /usr/lib/systemd/system/pezate-hold@.service
+      The root one-shot hold helper, started only by the executor: it
+      runs /usr/libexec/pezate/pezate-hold %i, which holds or releases
+      the packages of the hold and unhold steps of plan %i with
+      /usr/bin/apt-mark. Static template: never enabled, never started,
+      stopped or restarted by the package scripts. See "The hold
+      helper" below.
+
+  systemd/pezate-diffbackup-save@.service
+  systemd/pezate-diffbackup-restore@.service
+      -> /usr/lib/systemd/system/pezate-diffbackup-save@.service
+      -> /usr/lib/systemd/system/pezate-diffbackup-restore@.service
+      The root one-shot diff-backup helper, for servers without
+      snapshots: it runs /usr/libexec/pezate/pezate-diffbackup save %i
+      or restore %i. Started only by the executor; static templates:
+      never enabled, never started or restarted by the package scripts.
+      The prerm stops an active save instance (see "Removal and purge").
+      See "The diff-backup helper" below.
+
+  systemd/pezate-healthcheck@.service
+  systemd/pezate-healthcheck-net@.service
+      -> /usr/lib/systemd/system/pezate-healthcheck@.service
+      -> /usr/lib/systemd/system/pezate-healthcheck-net@.service
+      The health-check templates, one run of profile %i per start, for
+      the config_test checks of a procedure. Started only by the
+      executor; static, never enabled, never started, stopped or
+      restarted by the package scripts. Both run
+      /usr/libexec/pezate/pezate-healthcheck %i as a throw-away user
+      (DynamicUser=yes) with no capabilities and no writable path; the
+      first has no network (PrivateNetwork=yes), the -net one reaches
+      loopback only (IPAddressAllow=localhost, IPAddressDeny=any). A
+      run longer than 60 s is stopped and counts as failed. See
+      "Health-check profiles" below.
+
+  polkit-1/pezate-fixed.rules
+      -> /usr/share/polkit-1/rules.d/49-pezate-fixed.rules
+      The rules that never depend on the configuration: pezate-exec may
+      start pezate-rollback@<plan id>.service,
+      pezate-hold@<plan id>.service,
+      pezate-diffbackup-save@<plan id>.service and
+      pezate-diffbackup-restore@<plan id>.service (verb start only,
+      nothing else on any of them), may start pezate-fetch.service and pezate-scan.service
+      (verb start only, these two names matched whole: no prefix, no
+      template, no other unit or verb; this is how `pezate check` runs
+      a fetch and a scan now), and may use PackageKit's
+      org.freedesktop.packagekit.system-update (UpdatePackages with the
+      only-trusted flag, how the executor applies updates). No other
+      PackageKit action (untrusted install, reinstall, downgrade, remove,
+      signing keys, EULAs, repository changes) is granted. Package-owned,
+      mode 0644.
+
+  polkit-1/pezate-config.rules.in
+      -> /usr/share/pezate/polkit/pezate-config.rules.in
+      A template, not a rules file. pezate-config-apply fills it from
+      /etc/pezate/pezate.toml and writes
+      /etc/polkit-1/rules.d/50-pezate.rules (restart and reload for the
+      allow-listed units; stop for the allow-listed units that are not
+      protected-stop units; start for exactly the health-check unit
+      of each configured profile, pezate-healthcheck@<profile>.service or
+      pezate-healthcheck-net@<profile>.service). Installed with mode 0644. The package never ships a
+      file in /etc/polkit-1/rules.d/; the generated file is not
+      package-owned and is removed on remove as well as on purge (see
+      below).
+
+      The split between restart/reload and stop is made in Rust, not in
+      the rules: pezate-config-apply passes every allow.units entry
+      through the same check the planner and the executor use
+      (is_protected_stop_unit of the pezate-unit-policy crate: SSH and
+      console logins, the network, the firewall, cloud agents and the
+      like, with its case folding and its name@*.type template entries)
+      and fills two JSON arrays, ALLOWED_UNITS (all of allow.units, for
+      restart and reload) and STOP_UNITS (only the units that check does
+      not protect, for stop). The rules compare the requested unit name
+      exactly against those arrays and hold no copy of the protected list
+      or of its matching, so polkit and the executor cannot disagree.
+      Listing ssh.service in allow.units therefore lets pezate-exec
+      restart or reload it, never stop it. A new protected entry in a
+      later version reaches the rules when pezate-config-apply runs again
+      (the upgrade's --only-if-unchanged run does this).
+      pezate-config-apply overwrites the rules file without looking at
+      it: changes made to it by hand are not detected and are lost at
+      the next apply or upgrade. Put local polkit rules in a file of
+      their own instead.
+
+  polkit-1/pezate-deny.rules
+      -> /usr/share/polkit-1/rules.d/90-pezate-deny.rules
+      Refuses (polkit.Result.NO) everything not already decided for the
+      service users pezate-exec, pezate, pezate-collect, pezate-audit,
+      pezate-notify, pezate-scan, pezate-setup and pezate-gpgv, and for
+      pezate-healthcheck, the dynamic user of the health-check units,
+      so that no action whose default is allow_any=yes (for example
+      logind's set-self-linger, which would start a systemd user manager
+      outside the units' sandbox) is granted to them. Package-owned,
+      mode 0644.
+
+  Order of the polkit files: polkit reads the files of
+  /etc/polkit-1/rules.d and /usr/share/polkit-1/rules.d in the order of
+  their names and stops at the first rule that returns anything other
+  than NOT_HANDLED. So 49-pezate-fixed.rules and the generated
+  50-pezate.rules return YES for what they grant before
+  90-pezate-deny.rules is reached; they return NOT_HANDLED, never NO,
+  for everything else, and the deny file then refuses it. A test checks
+  this order.
+
+  needrestart/pezate.conf
+      -> /etc/needrestart/conf.d/pezate.conf (a conffile)
+      Tells needrestart never to restart a pezate unit (one pattern for
+      pezated-exec.service, the pezate-rollback@ and pezate-hold@
+      helpers and every unit
+      added later). needrestart
+      runs after every apt run, also the ones the executor starts
+      through PackageKit and those of unattended-upgrades; restarting
+      the executor in the middle of a procedure would roll back a good
+      update. It is read only where needrestart is installed. The
+      executor is still listed when it runs on old libraries; restart it
+      by hand once `sudo cat /var/lib/pezate-exec/busy` says idle.
+
+  pezate.toml.example
+      -> /usr/share/pezate/pezate.toml.example
+      The example configuration. The package ships only this file; see
+      "Configuration" below.
+
+The package depends on polkitd (the JavaScript rules engine) and on
+packagekit: the executor applies updates only through PackageKit.
+Installing pezate therefore installs PackageKit, with its own default
+polkit rules and update paths (offline updates, for example); pezate
+does not widen them, and it neither enables nor starts packagekitd
+(D-Bus starts it on demand). It also depends on openssh-client, as
+the CLI signs approvals with /usr/bin/ssh-keygen -Y sign and the setup
+makes or checks the approval key with it, and on apt,
+as the hold helper runs /usr/bin/apt-mark: neither is Essential, so
+both are declared (Debian Policy 3.5). It depends on passwd for the
+same reason: the setup adds the approving person to the pezate-admin
+group with /usr/sbin/usermod and, if a later step fails, takes them
+out again with /usr/bin/gpasswd. The package also recommends
+snapper and btrfs-progs: without them pezate still makes and shows
+plans, status and integrity checks, but applies nothing; the
+rollback helper reads the default subvolume with /usr/bin/btrfs (or
+/usr/sbin/btrfs) and stops without rolling back when neither exists (btrfs_not_found).
+The executor looks for the program (never runs it) at its start and at
+each submit: without it `pezate status` shows the warning
+btrfs_not_found and every submit is refused with btrfs_not_found.
+Installing btrfs-progs clears it at the next look, without a restart.
+It recommends sudo too: the pezate command, run by a user other than
+root, starts the setup through /usr/bin/sudo and stops with
+sudo_not_found when sudo is missing; run as root, it starts the setup
+directly and does not need sudo.
+
+The binaries go to /usr/libexec/pezate/ (pezated-exec, pezated-plan,
+pezated-collect, pezate-fetch, pezate-rollback, pezate-hold,
+pezate-setup-root, pezate-setup-lower, pezate-setup-inspect,
+pezate-setup-front, pezate-setup-ai, pezate-healthcheck, pezate-notify,
+pezated-audit, pezated-scan, pezate-diffbackup) and
+the command line tool to
+/usr/bin/pezate.
+pezate-config-apply goes to /usr/sbin/pezate-config-apply; root runs it as
+`sudo pezate-config-apply [--dry-run] [--needrestart-list-only]`.
+The manual pages in man/ go to /usr/share/man/man<section>/, compressed
+(pezate.1 and pezate-config-apply.8). LICENSE goes to
+/usr/share/doc/pezate/copyright, and NOTICE, when the tree has one, to
+/usr/share/doc/pezate/NOTICE; for THIRD_PARTY_NOTICES see "Release
+package" below.
+
+The hold helper
+---------------
+
+PackageKit has no method to hold a package, so the hold and unhold
+steps of an approved plan are done by a root helper,
+/usr/libexec/pezate/pezate-hold, in its own one-shot unit
+pezate-hold@<plan id>.service. Only the executor starts it (polkit:
+pezate-exec, manage-units, verb start, that template with a plan id
+only). It reads only the plan id from the unit, checks the plan and its
+approval again, runs /usr/bin/apt-mark hold or unhold for each name,
+and writes a result for the executor.
+
+The unit has no network (PrivateNetwork=yes, AF_UNIX only for the
+system bus), the capabilities CAP_DAC_READ_SEARCH (to read the
+executor's input) and CAP_CHOWN (to give the result its group) and no
+others, and ProtectSystem=strict with these writable paths only, each
+with a leading "-" so that a missing one does not stop the unit before
+the helper can say so (systemd.exec(5)): /var/lib/pezate-hold,
+/var/lib/pezate-exec/hold, /var/lib/dpkg and
+/var/lib/pezate-runner/hold-used. Which files under /var/lib/dpkg
+apt-mark writes is still to be checked on a test VM; the path may
+narrow.
+
+Its directories come from tmpfiles.d; the helper never makes them and
+stops, changing nothing, when one is missing or not as listed:
+  /var/lib/pezate-hold/              0700 root:root
+      its record of the packages pezate holds (held.json) and its lock;
+      on the same subvolume as /var/lib/dpkg, so a rollback takes the
+      record back together with the holds.
+  /var/lib/pezate-exec/hold-input/   0700 pezate-exec:pezate-exec
+      the executor's input: the plan and approval as received, one
+      directory per plan.
+  /var/lib/pezate-exec/hold/         0750 root:pezate-exec
+      the helper's results, read by the executor.
+  /var/lib/pezate-runner/hold-used/  0700 root:root
+      a copy of each approval used, which a rollback does not undo, so
+      one approval never runs twice.
+
+
+The diff-backup helper
+----------------------
+
+On a server without snapshots (snapshot backend "diff-backup"), a
+plan is rolled back by installing the earlier package versions again.
+The root helper /usr/libexec/pezate/pezate-diffbackup does this in two
+one-shot units, started only by the executor (polkit: pezate-exec,
+manage-units, verb start, each template with a plan id only). The
+first argument, save or restore, is fixed by the unit, so the executor
+cannot choose it.
+
+  pezate-diffbackup-save@<plan id>.service
+      Before the plan is applied, copies the earlier .deb files of the
+      packages it updates and their configuration files. No network,
+      the capabilities CAP_DAC_READ_SEARCH, CAP_CHOWN, CAP_SETUID,
+      CAP_SETGID (to start gpgv as pezate-gpgv) and CAP_FOWNER only,
+      NoNewPrivileges=yes, and ProtectSystem=strict with these writable paths only, each with a
+      leading "-": /var/lib/pezate-diffbackup, /var/lib/pezate-exec/diff,
+      /run/pezate-diffbackup and /var/lib/dpkg/lock-frontend. Whether
+      the dpkg lock can be taken that way is still to be checked on a
+      test VM.
+  pezate-diffbackup-restore@<plan id>.service
+      Installs the copied earlier versions again with dpkg, for the
+      latest plan saved only and only once. dpkg runs the packages'
+      maintainer scripts, so this unit has no ProtectSystem= and no
+      RestrictSUIDSGID=; it has no network and keeps every capability
+      of root but CAP_SYS_MODULE, CAP_SYS_BOOT, CAP_SYS_RAWIO,
+      CAP_SYS_PTRACE, CAP_SYS_TIME, CAP_MAC_ADMIN and CAP_BPF. Its
+      umask is 0022, which the maintainer scripts inherit (the helper
+      sets the modes of its own files), and KillMode=control-group.
+      Its limits are still to be measured on a test VM.
+
+Its directories come from tmpfiles.d; the helper never makes them and
+stops, changing nothing, when one is missing:
+  /var/lib/pezate-diffbackup/        0700 root:root
+      the copies (earlier .deb files, configuration files, which may
+      hold secrets), the records and the lock.
+  /var/lib/pezate-exec/diff-input/   0700 pezate-exec:pezate-exec
+      the executor's input for the save step.
+  /var/lib/pezate-exec/diff/         0750 root:pezate-exec
+      the helper's results, read by the executor.
+  /run/pezate-diffbackup/            0710 root:pezate-gpgv
+      the helper's runtime directory; it makes <plan id>/gpgv in it
+      (0710 root:pezate-gpgv) for the home directories of gpgv, which
+      runs as pezate-gpgv and may only search these directories.
+
+The package scripts never start or restart either unit, and the
+postinst never names them: a one-shot template started at configure
+would copy or roll back on its own. The prerm stops an active save
+instance after the executor (see "Removal and purge"); it never stops a
+restore.
+
+
+The setup launcher
+------------------
+
+The first-time setup has two root binaries, both from the crate
+pezate-setup-root, and three unprivileged binaries, one each from the
+crates pezate-setup-inspect, pezate-setup-front and pezate-setup-ai.
+All five are installed root:root 0755 with no setuid or setgid bit (a
+test checks that no packaging script gives one):
+
+  /usr/libexec/pezate/pezate-setup-root
+      Run by root only: the pezate command, run by a user other than
+      root, starts it as
+      `/usr/bin/sudo -k -- /usr/libexec/pezate/pezate-setup-root <lang>`,
+      so the person's own sudo rights decide who may run the setup; run
+      as root, it starts it directly, without sudo. It has no unit and
+      no polkit grant. It takes the lock /run/pezate-setup.lock (made by
+      itself, so tmpfiles.d has no line for it), starts the unprivileged parts, carries their bytes, stops
+      them all and then executes /usr/sbin/pezate-config-apply
+      --from-setup.
+      Started through sudo, it also handles the approval key of the
+      person sudo names (SUDO_UID, SUDO_GID and SUDO_USER, checked
+      against /etc/passwd). Before any part starts, it stops with
+      approval_key_no_ssh_keygen (exit status 27) when
+      /usr/bin/ssh-keygen is not a regular file. After the parts have
+      stopped, a key child (pezate-setup-lower, run with the person's
+      uid and primary gid, no supplementary group, no_new_privs and no
+      core file) runs /usr/bin/ssh-keygen to make the key in
+      .config/pezate below the person's home from /etc/passwd, or to
+      check an existing pair with ssh-keygen -y (a new key is checked
+      the same way). Root reads only the public key, with O_NOFOLLOW
+      and checks of its owner and mode; root never opens the private
+      key, only ssh-keygen, run with the person's uid, does.
+      pezate-config-apply then shows the key's fingerprint,
+      registers it in /etc/pezate/signers.d and adds the person to
+      pezate-admin with /usr/sbin/usermod, and takes them out again
+      with /usr/bin/gpasswd -d if a later step fails.
+  /usr/libexec/pezate/pezate-setup-lower
+      Started by pezate-setup-root only, with a cleared environment
+      and with its ids already set when it starts (the launcher's
+      spawn, through the Rust standard library, clears the
+      supplementary groups, then sets the gid, then the uid); it
+      checks those ids and executes one fixed program (the role sweep
+      only stops the other pezate-setup processes). For the setup
+      parts the ids are the user pezate-setup's (its uid, its one
+      group). For the roles keygen and keycheck (the approval key) they
+      are the person's uid and primary gid, not pezate-setup's: it
+      checks the person against /etc/passwd again, sets no_new_privs
+      and no core file (it also clears the dumpable attribute, but the
+      exec sets it back for ssh-keygen), and executes only
+      /usr/bin/ssh-keygen with fixed arguments (-t ed25519 -C
+      pezate-approval -f <key> to make the key, -y -f <key> to check
+      it). It is a binary of its own because the workspace forbids
+      unsafe code, so nothing can run between fork and exec in
+      pezate-setup-root.
+  /usr/libexec/pezate/pezate-setup-inspect
+      Started by pezate-setup-lower (from pezate-setup-root) only, as
+      the user pezate-setup: pezate-setup-lower, already running as
+      that user, checks its ids, calls setsid and sets no_new_privs,
+      then executes it with no argument. Root never starts it
+      directly, and it never runs as root. It takes no argument,
+      writes its findings once to its standard output and exits 0. It
+      makes no network connection and writes no file.
+  /usr/libexec/pezate/pezate-setup-front
+      Started by pezate-setup-lower (from pezate-setup-root) only, as
+      the user pezate-setup, with no argument, the environment PATH and
+      maybe TERM, and one end of the control socket as its standard
+      input and output. Root never starts it directly, and it never runs
+      as root. It first makes itself not dumpable (PR_SET_DUMPABLE 0)
+      with no core file, and refuses to go on with uid or gid 0, with
+      supplementary groups, unless its standard input and output are the
+      same socket, with an argument, or with any environment variable
+      but PATH and TERM. In its first message (HELO) from
+      pezate-setup-root it receives exactly two descriptors, the
+      terminal and its end of the socket to pezate-setup-ai, both
+      close-on-exec (MSG_CMSG_CLOEXEC), and a truncated control message
+      (MSG_CTRUNC) refuses. Then it receives the inspector's facts and
+      the current configuration over the control socket. On the
+      terminal it reads the API key without echo, asks for the endpoint
+      and the model, and asks for consent before anything is sent to
+      pezate-setup-ai; it reads the proposal that comes back again
+      strictly and lets the person choose the changes. It sends the
+      result (the bundle, or a stop reason from a closed list) to
+      pezate-setup-root and exits 0 (bundle sent), 1 (stop reason sent)
+      or 2 (nothing could be sent). It writes no file and opens no
+      network connection, and it is not linked with OpenSSL or any
+      other TLS library, nor with the AI client.
+  /usr/libexec/pezate/pezate-setup-ai
+      Started by pezate-setup-lower (from pezate-setup-root) only, as
+      the user pezate-setup, with no argument, the environment PATH
+      only and one end of a socket pair as its standard input and
+      output. Root never starts it directly, and it never runs as root.
+      It first makes itself not dumpable (PR_SET_DUMPABLE 0) with no
+      core file, and refuses unless its standard input and output are
+      the same socket, it has no argument and its environment holds
+      PATH only. It reads the endpoint, model, language, API key and
+      the facts the person agreed to send from the socket, not from a
+      file. It connects to that endpoint only: HTTPS on port 443 to a
+      DNS name, every resolved address checked as public (no private,
+      loopback, link-local or metadata address), TLS 1.2 at least,
+      verified against the system's default CA store, with no proxy and
+      no redirect. It has no setting, variable or argument that allows
+      a private address or another CA. It writes one answer (the
+      proposal or a fixed refusal code) to the socket and exits 0
+      (proposal), 1 (refusal) or 2 (no answer could be written). It
+      writes no file and logs nothing.
+
+The user pezate-setup comes from sysusers.d with home / and shell
+/usr/sbin/nologin, both written out, a group of the same name and no
+"m" line. pezate-setup-root refuses to start anything unless the user
+looks exactly like that (a system uid and gid in 100-999, its own group
+with no members, member of no other group), so do not add it to a
+group. polkit refuses it everything (90-pezate-deny.rules). It owns no
+file or directory, and like the other pezate users it is kept on purge.
+
+The package also lists pezate-setup in /etc/cron.deny (making the file,
+root:root 0644, if there is none) and removes that line again on purge.
+This is a second guard: the children already run with no_new_privs, so
+they cannot gain the group of the setgid crontab, and crontab(1) refuses
+a user in cron.deny unless a cron.allow decides instead. at is not
+touched: it is not installed by default, and its deny file belongs to
+the at package. A cron.deny that is not a plain file (a symlink, say) is
+left alone with a warning. The package does not tell its line from one
+written by hand: purge removes a pezate-setup line either way.
+
+pezate-setup-root is a root-run crate: built in its own cargo run with
+the sha256 of both its binaries recorded, and tested to link none of the executor
+(pezated-exec, pezate-exec-host), the AI client (pezate-ai-client) or
+the setup proposal (pezate-setup-proposal).
+pezate-setup-inspect is not a root-run crate: it never runs as root,
+so it is built with the rest of the workspace.
+pezate-setup-front and pezate-setup-ai are not root-run crates either,
+for the same reason, and no root-run crate links them.
+
+
+Test package
+------------
+
+  build-test-deb.sh and deb/ (control.in, postinst, prerm, postrm)
+      `sh packaging/build-test-deb.sh` builds an unsigned test .deb into
+      target/deb/ from a release build and the files above.
+      The build is packaging/build-bins.sh, shared by all packages: one
+      `cargo build --release --locked --workspace --bins` that leaves
+      out the root-run crates (ROOT_CRATES in that script, now
+      pezate-rollback), then one `cargo build -p <crate>` for each of
+      them, so that a root-run helper gets only the features of its own
+      dependencies (one cargo run unifies the features of every package
+      it builds). The sha256 of each root-run binary is recorded right
+      after its own build in <target>/release/root-bins.sha256, and
+      build-test-deb.sh stops before packing when a root-run binary does
+      not match that record, or (with --no-build) when there is none. Only for
+      disposable test machines: not signed, not reproducible, and not a
+      Debian source package. Build it on the release under test, since
+      the binaries link against that release's libc and libssl.
+      PEZATE_DEB_TARGET (see deb-target.sh, default ubuntu24.04) picks
+      the archive keyring in Depends and the Recommends line; the test
+      version does not name it. The
+      scripts follow "Install order", "pezate-config-apply in the
+      package scripts" and "Removal and purge" below.
+      The version is <cargo version>~test+<commit time>.g<12 hex digits
+      of the commit>, the commit time (git log -1 --format=%ct HEAD) in
+      UTC as yyyymmddHHMMSS, never the build time: versions sort in
+      commit-time order (an older commit built later is not an
+      "upgrade" over a newer one), and a rebuild of the same commit
+      gives the same version. Without git, the modification time of
+      Cargo.toml stands for the commit time (git archive gives every
+      file the commit time).
+      The postrm gets the package version in its line
+      PKG_VERSION=@VERSION@ (it records the removed version, see
+      "Removal and purge"); the build stops when that line is missing
+      or the version is not a plain one of at most 64 characters. After
+      dpkg-deb --root-owner-group the build lists the data archive and
+      stops, deleting the .deb, unless every entry is owned by
+      root/root by name and 0/0 by number: dpkg gives an unpacked file
+      to the user and group the archive names, so a pezate name there
+      would hand it to an existing account of that name before the
+      postinst checks the accounts.
+
+
+Release package
+---------------
+
+  build-release-deb.sh
+      `PEZATE_RELEASE_TAG=v0.5.0 sh packaging/build-release-deb.sh`
+      builds the preview release .deb into target/release-deb/ and
+      prints its path and sha256. It runs packaging/build-bins.sh (the
+      workspace, then the root-run helper in its own cargo run) and then
+      build-test-deb.sh --no-build with release settings, so both
+      packages have the same files. The differences: the version comes
+      from the tag and the target release (v0.5.0 for ubuntu24.04
+      gives the Debian version 0.5.0-1~ubuntu24.04.1, see
+      deb-release-version.sh and deb-target.sh below; the tag must equal the workspace
+      version in Cargo.toml, exist, and point at a clean HEAD), the
+      Description says "(preview)", and the build is
+      reproducible: SOURCE_DATE_EPOCH is the commit time, build paths
+      are remapped (--remap-path-prefix), owners are root:root, modes
+      and the man page compression are fixed, and xz uses one thread.
+      PEZATE_BUILD_COMMIT (12 hex digits of HEAD) is exported to the
+      build. The version ordering is 0.5.0~test+... <
+      0.5.0-1~ubuntu24.04.1 < 1.0.0-1~ubuntu24.04.1, so a test package
+      is always replaced by a release.
+  build-release-targets.sh
+      `PEZATE_RELEASE_TAG=vX.Y.Z CARGO_TARGET_DIR=<dir> sh
+      packaging/build-release-targets.sh OUT` builds the release
+      binaries once and packs them for each target of deb-target.sh,
+      in the order deb12, deb13, ubuntu24.04, ubuntu26.04: it runs
+      build-release-deb.sh once per target with the same
+      CARGO_TARGET_DIR (which must be set), so only the first run
+      builds and the later ones find everything fresh. It fails when a
+      release binary's sha256 changed between the runs. Each package
+      goes to OUT/<target>/. Run it on Debian 12, the oldest of the
+      four target releases: dpkg-shlibdeps takes the library names and
+      minimum versions in Depends from the build system, and the
+      binaries must not need a glibc newer than bookworm's.
+  check-release-targets.sh
+      `sh packaging/check-release-targets.sh DIR X.Y.Z` checks the
+      four packages in DIR/<target>/ (one pezate_*.deb each): each
+      Version is X.Y.Z-1~<target>.N; Depends names libssl3 (>= ...)
+      and never libssl3t64 (the newer releases provide libssl3 from
+      libssl3t64, Debian Policy 7.5), its libc6 minimum is at most
+      2.36, and it names the archive keyring of its target and not the
+      other one; the data of the four packages (dpkg-deb
+      --fsys-tarfile) is the same bytes; and no ELF file needs a
+      GLIBC_ symbol version above 2.36 (objdump -T and readelf -V).
+      It looks at every regular file of the unpacked package (find
+      -type f, symbolic links not followed), not only the binary
+      directories, and a file it cannot read stops it.
+      Every check runs; it exits 1 when one failed.
+  install-release-rust.sh
+      `sh packaging/install-release-rust.sh VERSION WORK_DIR` installs
+      the pinned Rust toolchain of the release build without rustup:
+      the rustc, cargo and rust-std tarballs for
+      x86_64-unknown-linux-gnu from static.rust-lang.org, each checked
+      against its pinned sha256 right before it is unpacked, into
+      /opt/rust-VERSION; then rustc -vV must report the pinned release,
+      commit hash and host. VERSION must equal the pinned version (the
+      PEZATE_STABLE of release.yml). The sha256 values are those of the
+      channel manifest of that version, whose OpenPGP signature was
+      verified with the Rust release key when the version was pinned;
+      move to another version by repeating that check and changing the
+      pins and PEZATE_STABLE together.
+  deb-target.sh
+      PEZATE_DEB_TARGET=<target> sh packaging/deb-target.sh FIELD
+      The release a package is made for. One build of the binaries is
+      packed once per release, and the packages differ only in their
+      control data:
+          target        suite     archive keyring          Recommends
+          deb12         bookworm  debian-archive-keyring   snapper, btrfs-progs, sudo
+          deb13         trixie    debian-archive-keyring   snapper, btrfs-progs, sudo
+          ubuntu24.04   noble     ubuntu-keyring           snapper, btrfs-progs, sudo
+          ubuntu26.04   resolute  ubuntu-keyring           snapper, btrfs-progs, sudo
+      FIELD is target, suite, keyring or recommends; the value is
+      printed on one line. PEZATE_DEB_TARGET unset or empty means
+      ubuntu24.04. The target is always given, never taken from the
+      build system. build-test-deb.sh (every flavor) reads the keyring
+      for Depends and the Recommends line from it, and
+      deb-release-version.sh the version suffix; install.sh sets
+      ubuntu24.04. An unknown target or field is refused (exit 2).
+  deb-release-version.sh
+      sh packaging/deb-release-version.sh UPSTREAM
+      Prints the Debian version of a release package,
+      <upstream>-1~<target>.<N>, for example 0.5.0-1~ubuntu24.04.1 or
+      0.5.0-1~deb12.1, with the target of PEZATE_DEB_TARGET (see
+      deb-target.sh; default ubuntu24.04). The suffix names the
+      release the package was made for, so one apt repository can
+      offer the same upstream version in one suite per release without
+      two files of the same name, version and architecture but
+      different contents. N is 1, or PEZATE_DEB_REVISION (digits, no
+      leading zero) for a rebuild of the same upstream version for the
+      same release. It refuses (exit 2) a malformed UPSTREAM or
+      PEZATE_DEB_REVISION and an unknown target. "~" sorts before
+      anything (Debian Policy 5.6.12), so 0.5.0-1~ubuntu24.04.1 <
+      0.5.0-1~ubuntu24.04.2 < 0.5.0-1~ubuntu26.04.1 < 0.5.0-1, and
+      0.5.0-1~deb12.1 < 0.5.0-1~deb13.1. Only
+      the package version carries the suffix: `pezate --version` and
+      `pezate status` show the upstream version (0.5.0).
+      It also ships /usr/share/doc/pezate/THIRD_PARTY_NOTICES (0644):
+      the committed THIRD_PARTY_NOTICES (below), followed by every
+      NOTICE, NOTICE.txt or NOTICE.md of a linked crate, found with
+      `cargo metadata` (needs jq). A release build fails without
+      packaging/THIRD_PARTY_NOTICES; a local trial
+      (PEZATE_RELEASE_LOCAL=1) warns and ships none. Test packages and
+      local builds (install.sh) ship packaging/THIRD_PARTY_NOTICES at
+      the same path and mode, without the appended NOTICE files, when
+      the file is in the tree, and none otherwise.
+  THIRD_PARTY_NOTICES
+      The license texts of the linked crates, written by cargo-about
+      from Cargo.lock with about.toml and about.hbs, and committed, so
+      that the release build installs and generates nothing. Whenever
+      Cargo.lock changes, regenerate it and commit it in the same
+      commit: the CI job third-party-notices (../.github/workflows/
+      ci.yml) generates it the same way on every CI run (nightly, pull
+      requests, by hand) and fails when the committed file is missing or differs; it then
+      keeps the generated file as the workflow artifact
+      "third-party-notices" for 7 days. That job never commits: review
+      the licenses in the generated file before committing it. To
+      regenerate, from the top of the source tree:
+          cargo install --locked --features cli cargo-about --version 0.9.3
+          cargo fetch --locked
+          CARGO_NET_OFFLINE=true cargo about generate --frozen \
+              --workspace --fail -c packaging/about.toml \
+              -o packaging/THIRD_PARTY_NOTICES packaging/about.hbs
+      Use exactly that cargo-about version (the one in ci.yml): another
+      version may write different text, and the CI job compares bytes.
+  sbom.py
+      Writes the SBOM of the release .deb: one SPDX 2.3 JSON document
+      listing the .deb (its asset file name, --deb-name, its Debian
+      version, --deb-version, and its sha256) and every crate linked
+      into its binaries, with its version, declared license (the
+      crate's SPDX expression), and, for crates.io crates, the
+      download URL, the SHA256 from Cargo.lock and a purl
+      (pkg:cargo/<name>@<version>). The crates are those reached from
+      the workspace members with a binary target through normal
+      dependencies on x86_64-unknown-linux-gnu in the resolve graph of
+      `cargo metadata` (proc-macro crates included); dev and
+      build-only dependencies are not listed. A cfg(...) condition it cannot evaluate keeps the crate,
+      with a comment saying so (too much rather than too little). It
+      reads a saved `cargo metadata --format-version 1 --locked
+      --offline` output and Cargo.lock, and never runs cargo. Python
+      3.11 or later, standard library only (`python3 -I`). It needs
+      SOURCE_DATE_EPOCH and fails without it: the creation time is
+      taken from it and nothing else varies, so the same commit and
+      .deb give the same bytes. The SBOM lists the licenses each
+      component declares; the notices that apply are in
+      THIRD_PARTY_NOTICES. The .deb's declared license is the AND of
+      the licenses of the workspace crates it ships. It checks the
+      SBOM against about.toml (--about): each crate's expression must
+      be satisfiable by its accepted list, the licenses that may
+      satisfy a crate's license expression. An OR needs one
+      alternative fully in that list (a user may take any one), an
+      AND needs every term, and an exception after WITH must be in
+      the short list in sbom.py (only LLVM-exception). The SBOM keeps
+      the full declared expression. An expression that cannot be
+      satisfied, or that is not SPDX syntax, fails with no output.
+      Crates that declare no license are listed as NOASSERTION and
+      named on stderr, so the release log shows them.
+  about.toml, about.hbs
+      cargo-about configuration and plain-text template. The accepted
+      licenses are the SPDX names allowed in ci/check.sh; keep the two
+      in step.
+  ../.github/workflows/release.yml
+      On a pushed v* tag, CI runs one job in the official
+      debian:bookworm container image, pinned by digest. Before the
+      checkout it checks that the image is Debian 12, that no apt
+      setting turns signature or validity checks off or sets
+      Dir::Etc::Trusted or Dir::Etc::TrustedParts (a file it cannot
+      read fails the check), prints the name and sha256 of every
+      keyring in /etc/apt/trusted.gpg and /etc/apt/trusted.gpg.d/, and
+      installs git from the Debian archive (actions/checkout needs it
+      to keep .git), logging the versions of git and ca-certificates.
+      It then checks that the tag is annotated and points at the commit
+      (the first step after the checkout), that
+      packaging/THIRD_PARTY_NOTICES is committed and not empty, the
+      repository key fingerprint, and that the container image is not
+      pinned by an all-zero placeholder digest; installs the build
+      dependencies from the Debian archive and the pinned Rust with
+      install-release-rust.sh (no rustup); and builds the binaries once
+      and packs them for the four targets with
+      build-release-targets.sh, twice in separate target directories.
+      It renames each package to its asset file name (below), fails
+      unless the two builds of each are identical, and checks the four
+      packages with check-release-targets.sh. Then it makes an SBOM of
+      each package of the first build with sbom.py (named like the
+      .deb, ending in .spdx.json), checks that every file name it keeps
+      is only A-Z a-z 0-9 . _ -, and keeps the published packages of
+      the first build, their SBOMs, the filled install_pezate.sh and a
+      SHA256SUMS file listing them as the workflow artifact
+      "pezate-release-debs" for 7 days (actions/upload-artifact, pinned
+      by commit; the token stays read-only). The published packages
+      are those of the targets in the workflow variable
+      PEZATE_PUBLISHED_TARGETS, for now ubuntu24.04 only; all four
+      targets are still built, compared and checked, and only the
+      staging follows the variable. For n published targets the
+      artifact holds 2n + 2 files (n .debs, n SBOMs, install_pezate.sh
+      and SHA256SUMS) and SHA256SUMS lists the other 2n + 1, so for
+      now four files and three lines. From the staged .debs it also
+      builds the unsigned apt repository tree with build-apt-repo.py
+      (below) and shows one `<sha256>  dists/<suite>/Release` line per
+      published suite in the run summary, under "apt Release sha256
+      (compare before signing)", with the inputs it used. The tree is
+      not kept. The same list is filled into
+      install_pezate.sh, which refuses the other three releases (Debian
+      12, Debian 13 and Ubuntu 26.04 for now) before it downloads the
+      key or touches apt (see "Install with install_pezate.sh"). It
+      does not verify the tag signature, sign or publish anything,
+      and creates no GitHub release; the asset check below is part of
+      publishing by hand.
+      Publishing a release by hand:
+        - Before tagging, check that the container image in
+          release.yml is pinned by the real digest of the official
+          debian:bookworm image (the tag's Docker-Content-Digest on
+          Docker Hub, the same as in the docker-library repo-info
+          record), not an all-zero placeholder. The release build
+          refuses a placeholder, but only after the tag is pushed.
+        - The workflow makes no GitHub Release; the person publishing
+          creates it for the tag vX.Y.Z, as a draft first.
+        - Before that, at the manual signing step, the maintainer signs
+          the artifact's SHA256SUMS with the release key (the key that
+          signs the apt repository's InRelease) and writes the detached
+          ASCII-armored OpenPGP signature next to it as SHA256SUMS.asc.
+          Nothing is signed in CI.
+        - Upload exactly these 2n + 3 assets (five for now):
+          pezate_X.Y.Z-1.<target>.N_amd64.deb and
+          pezate_X.Y.Z-1.<target>.N_amd64.spdx.json for each of the n
+          published targets (PEZATE_PUBLISHED_TARGETS; for now
+          ubuntu24.04 only, and deb12, deb13, ubuntu24.04 and
+          ubuntu26.04 once all four are published; N is 1),
+          install_pezate.sh and SHA256SUMS from the workflow artifact,
+          and SHA256SUMS.asc.
+        - GitHub renames release asset names that hold special
+          characters, so the file names use "." where the package
+          version has "~"; the version inside the package is unchanged
+          (X.Y.Z-1~<target>.N, as `dpkg-deb -f <file> Version`
+          shows). The workflow renames the files before it hashes them.
+        - A renamed asset would no longer match SHA256SUMS, so the
+          draft is published only after the names GitHub lists are
+          exactly those in SHA256SUMS plus
+          SHA256SUMS and SHA256SUMS.asc (2n + 3 names, n the number
+          of .debs SHA256SUMS lists), the SHA256SUMS
+          downloaded back is the one of the artifact, every asset
+          downloaded back has the sha256 it lists, and gpgv finds the
+          downloaded SHA256SUMS.asc a good signature of the downloaded
+          SHA256SUMS by the release key. A SHA256SUMS line may give its
+          name as "*name" (the binary form of sha256sum(1)); the check
+          drops that one "*" from the names it expects (the workflow
+          writes the text form, with two spaces). The check removes its
+          temporary directory on exit, whether it passed or failed.
+        - The release key comes from the maintainer, as a file holding
+          the public key only (gpg --export, binary or --armor; never
+          the secret key): set key to its path. Set fpr_file to
+          packaging/release-key.fingerprint in a checkout of the tag.
+          Before anything is created, the check refuses to start when
+          SHA256SUMS.asc is missing or empty, or fpr_file is not one
+          line of 40 characters 0-9 A-F. It then unpacks an armored key
+          with gpg --dearmor (gpgv reads binary keyrings only) and
+          reads the result with gpg --show-keys --with-colons in an
+          empty private gpg home, with the rules of install_pezate.sh:
+          exactly one "pub" record, no subkey, secret key or
+          certificate record, a usable validity, and the "fpr" of the
+          pub equal to fpr_file. gpgv then gets its own empty private
+          gpg home and only that checked file as its keyring, so no
+          other key can make the signature pass.
+          Save these lines to a file and run it with `sh -eu` from the
+          directory holding the 2n + 2 files of the artifact and
+          SHA256SUMS.asc; it stops at the first failure, before the
+          last line, which publishes (set tag, notes, key and fpr_file
+          first):
+            tag=vX.Y.Z
+            notes=/path/to/release-notes.md
+            key=/path/to/release-key.gpg
+            fpr_file=/path/to/pezate/packaging/release-key.fingerprint
+            [ -s SHA256SUMS.asc ] || { echo "SHA256SUMS.asc is missing: sign SHA256SUMS first" >&2; exit 1; }
+            [ "$(wc -l < "$fpr_file")" -eq 1 ]
+            grep -Eqx '[0-9A-F]{40}' "$fpr_file"
+            w=$(mktemp -d)
+            trap 'rm -rf -- "$w"' EXIT
+            mkdir -m 700 "$w/g" "$w/k"
+            first=$(head -c 36 -- "$key")
+            case "$first" in "-----BEGIN PGP PUBLIC KEY BLOCK-----") gpg --homedir "$w/k" --batch --no-autostart --dearmor --output "$w/key.gpg" "$key" ;; *) cp -- "$key" "$w/key.gpg" ;; esac
+            gpg --homedir "$w/k" --batch --no-autostart --show-keys --with-colons "$w/key.gpg" > "$w/colons"
+            awk -F: '$1 ~ /^(sub|sec|ssb|crt|crs)$/ { bad = 1 } $1 == "fpr" && prev == "pub" { f = $10 } $1 == "pub" { n++; v = $2 } { prev = $1 } END { if (bad || n != 1 || (v != "" && v != "-" && v != "o" && v != "q") || length(f) != 40 || f ~ /[^0-9A-F]/) exit 1; print f }' "$w/colons" > "$w/fpr"
+            cmp "$w/fpr" "$fpr_file"
+            gh release create "$tag" --draft --verify-tag --title "$tag" --notes-file "$notes"
+            gh release upload "$tag" pezate_*.deb pezate_*.spdx.json install_pezate.sh SHA256SUMS SHA256SUMS.asc
+            { awk '{sub(/^[*]/, "", $2); print $2}' SHA256SUMS; echo SHA256SUMS; echo SHA256SUMS.asc; } | LC_ALL=C sort > "$w/want"
+            n=$(grep -c '_amd64[.]deb$' SHA256SUMS)
+            [ "$(wc -l < "$w/want")" -eq $((2 * n + 3)) ]
+            gh release view "$tag" --json assets --jq '.assets[].name' | LC_ALL=C sort > "$w/got"
+            diff "$w/want" "$w/got"
+            mkdir "$w/dl"
+            gh release download "$tag" --dir "$w/dl"
+            cmp SHA256SUMS "$w/dl/SHA256SUMS"
+            (cd "$w/dl" && sha256sum --strict -c SHA256SUMS)
+            gpgv --homedir "$w/g" --keyring "$w/key.gpg" "$w/dl/SHA256SUMS.asc" "$w/dl/SHA256SUMS"
+            gh release edit "$tag" --draft=false
+          When the check fails, fix the cause, delete the draft's
+          assets (gh release delete-asset) and upload again; never
+          publish a draft that failed it.
+        - The steps reach the draft by its tag name with gh; this was
+          checked with gh 2.76.2, so use that version or later. The REST
+          endpoint for a release by tag name returns only published
+          releases, so a script that calls the API directly must use the
+          release id, returned when the draft is created or found in the
+          list of releases (https://docs.github.com/en/rest/releases/releases).
+        - The install commands below fetch
+          releases/download/vX.Y.Z/install_pezate.sh, so the asset
+          keeps that name.
+        - Signatures: SHA256SUMS.asc is a separate file and is not
+          listed in SHA256SUMS; its name is on the echo line of the
+          check above, so the asset list still has to match exactly.
+          Another signature file, if one is ever added, goes on that
+          line too, and the count of names (2n + 3) changes with it.
+  build-apt-repo.py
+      Builds the unsigned apt repository tree that install_pezate.sh
+      points apt at (--suite bookworm, trixie, noble or resolute, once
+      per suite, default noble; component main, amd64; only the
+      package pezate, the one its pin lets apt install): every .deb
+      given, copied unchanged to pool/main/<p>/<package>/,
+      dists/<suite>/main/binary-amd64/Packages and Packages.gz, their
+      by-hash copies (by-hash/SHA256/<sha256>), and dists/<suite>/Release
+      with Origin, Label, Suite, Codename, Date, Valid-Until,
+      Architectures, Components, Acquire-By-Hash: yes and SHA256 (no
+      MD5Sum or SHA1). It never signs and uses no network; the last
+      lines it prints are one per suite, sorted by suite name:
+      `<sha256>  dists/<suite>/Release`. Python 3 standard library and
+      dpkg-deb only (`python3 -I`). A release publishes the suites of
+      the targets in PEZATE_PUBLISHED_TARGETS (release.yml), all in one
+      run into one tree; for now that is ubuntu24.04 only, so the tree
+      has the one suite noble (the one-suite form below). Once all four
+      targets are published, the four suites of a release, in one run
+      into one tree:
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct vX.Y.Z) \
+              python3 -I packaging/build-apt-repo.py \
+              --suite bookworm --suite trixie --suite noble --suite resolute \
+              [--valid-days N] --output <new or empty dir> \
+              pezate_X.Y.Z-1.deb12.1_amd64.deb pezate_X.Y.Z-1.deb13.1_amd64.deb \
+              pezate_X.Y.Z-1.ubuntu24.04.1_amd64.deb pezate_X.Y.Z-1.ubuntu26.04.1_amd64.deb
+      One suite is still a valid form, and gives the same tree and the
+      same one line of output as before:
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct vX.Y.Z) \
+              python3 -I packaging/build-apt-repo.py [--suite noble] [--valid-days N] \
+              --output <new or empty dir> pezate_X.Y.Z-1.ubuntu24.04.1_amd64.deb ...
+      With two or more suites, each .deb goes into the suite whose
+      target ends its version (~<target>.<N>, see deb-target.sh); a
+      .deb without that ending, a .deb whose suite is not given, and a
+      given suite that gets no .deb are refused. All the suites share
+      one pool and one SOURCE_DATE_EPOCH and --valid-days, so every
+      Release has the same Date and Valid-Until. With one suite, a
+      .deb whose version ends in ~<target>.<N> with the target of
+      another suite is refused. Either way a package made for one
+      release is never published in the suite of another. A suite
+      cannot be added to an existing tree: build the whole tree again.
+      Date is SOURCE_DATE_EPOCH and Valid-Until is Date plus
+      --valid-days (30 to 90, default 30). The output depends only on
+      the .deb files, their names, --valid-days and SOURCE_DATE_EPOCH:
+      the files are sorted and Packages.gz is gzip with mtime 0, no
+      file name and stored blocks, so any machine gives the same bytes.
+      Each .deb is opened without following a link and copied into a
+      private staging directory next to the output; its control
+      fields and sha256 are read from that copy, which is the file
+      published. The tree is renamed into place only when complete
+      (directories 0755, files 0644); a failure leaves no output.
+      A run killed with SIGKILL cannot clean up and may leave its
+      staging directory, .<name>.tmp-<random> in the directory that
+      holds the output (<name> is the output directory's own name);
+      it holds nothing to keep and can be removed with rm -rf.
+      It refuses (exit 2): an architecture other than amd64 or all; a
+      package other than pezate; two files of the same package and
+      version; an input that is a symbolic link or not a regular file
+      (a FIFO is refused without being opened); an output directory
+      that is not empty or whose parent directory does not exist; a
+      --suite given twice; a file name outside A-Z a-z 0-9 . _ - or
+      other than <package>_<version>_<arch>.deb with the .deb's own
+      Version (no epoch, "." for "~", as the release asset names); a
+      control file that is not UTF-8 or holds a control character or
+      a Filename, Size or checksum field; more than 64 files, a file
+      over 100 MiB or a control file over 256 KiB (dpkg-deb output
+      beyond that is not read); a SOURCE_DATE_EPOCH more than 1 day
+      after the current time (apt refuses a Release whose Date is in
+      the future); and a Valid-Until less than 7 days after the
+      current time. These two checks are the only use of the clock,
+      they never change the output, and nothing turns them off: the
+      tag time can be too old for a late publish.
+      Before signing, the maintainer rebuilds the tree on the signing
+      machine from the .deb files whose sha256 matched SHA256SUMS, with
+      the same SOURCE_DATE_EPOCH, --valid-days and file list as the
+      tree to publish, and compares: the printed sha256 of each
+      dists/<suite>/Release must be the same, and `diff -r` of the two
+      trees must find nothing. For the first publish of a release the
+      tree to publish is the one the release workflow built: rebuild
+      with SOURCE_DATE_EPOCH=$(git log -1 --format=%ct vX.Y.Z),
+      --valid-days set to PEZATE_APT_VALID_DAYS of release.yml (90)
+      and the .deb files of the workflow artifact, and the printed
+      lines must be the ones in the run summary of that workflow run;
+      the sha256 of each Release about to be signed must be the one
+      shown there too. Record the sha256 of each
+      dists/<suite>/Release and the SOURCE_DATE_EPOCH, then sign each
+      dists/<suite>/Release by making dists/<suite>/InRelease (the
+      clearsigned Release) next to it, and publish the whole tree with
+      the public key file at its root. The unsigned Release stays in
+      the tree; no Release.gpg is made. The signatures are counted per
+      suite: a release of n suites makes n InRelease files and
+      SHA256SUMS.asc, n + 1 signatures (two for now, five once the
+      four suites are published); a re-sign makes n. Pages keeps
+      only the recent versions: pass only the .deb files to keep.
+      Re-sign at an interval shorter than the validity: with the
+      default 30 days, rebuild and re-sign every 20 days, each time
+      with SOURCE_DATE_EPOCH set to the time of that rebuild
+      (`date +%s`, recorded with the sha256). For a first publish well
+      after the tag, use such a recent SOURCE_DATE_EPOCH too, not the
+      tag time.
+  Signing is a separate, manual step: the maintainers verify the tag
+  signature, compare the sha256 from CI with their own build, and sign
+  the repository index themselves. A package built with
+  PEZATE_RELEASE_LOCAL=1 (no tag or clean-tree check) is for local
+  trials only and is never published.
+
+
+Install from source
+-------------------
+
+  ../install.sh
+      `./install.sh`, run from the top of the source tree as a normal
+      user, builds pezate and installs it as a Debian package, so that
+      users, units, polkit rules and directory modes are exactly those of
+      the distributed package and removal and upgrades are plain apt.
+      Files are never placed by hand. Ubuntu 24.04 amd64 only for now.
+      The script cannot verify itself: verify the signed release tag
+      (`git tag -v vX.Y.Z`) before running it; it prints a line saying
+      so. Only the signed tag verifies the source: SHA256SUMS and its
+      signature cover the release assets, not the source tree.
+      In order, it:
+        1. refuses to run as root (also under sudo), and stops on any
+           system other than ID=ubuntu VERSION_ID=24.04 (read from
+           /etc/os-release line by line, never sourced) or an
+           architecture other than amd64;
+        2. refuses a git work tree with uncommitted changes unless
+           --allow-dirty is given;
+        3. looks for cargo and rustc of at least the workspace
+           rust-version (read from Cargo.toml): first on PATH, then in
+           /usr/lib/rust-1.NN/bin/, where the Ubuntu packages
+           cargo-1.NN and rustc-1.NN install them (the plain Ubuntu
+           cargo and rustc, 1.75, are too old). It never downloads or
+           installs Rust tools. It also checks dpkg-dev, pkg-config,
+           libdbus-1-dev, libssl-dev and gcc with dpkg-query. When
+           anything is missing it prints one command, for example
+           `sudo apt-get install cargo-1.85 rustc-1.85`, and stops;
+        4. prints what it will do: the build directory, the toolchain,
+           the package version, the one sudo command, the installed
+           pezate version if there is one (with a warning when apt
+           would downgrade it), and the cargo configuration files and
+           build variables of yours that the build uses (variables by
+           name only, never their values), and waits for Enter (--yes
+           skips this). The build runs in your environment, with your
+           cargo configuration (for example a source replacement or a
+           RUSTC_WRAPPER), as any build of yours would; install.sh lists
+           what it found and refuses none of it, so run it only from an
+           account you trust;
+        5. as the invoking user, runs packaging/build-bins.sh (a
+           `cargo build --release --locked` of the workspace, then the
+           root-run helper in its own cargo run) with
+           CARGO_TARGET_DIR in a private directory from mktemp -d (mode
+           0700, so a fresh build, never the tree's target/; it stops
+           when TMPDIR, or /tmp, is writable by other users without the
+           sticky bit or belongs to another user), with the build paths
+           remapped as for the release package (in
+           CARGO_ENCODED_RUSTFLAGS, so paths with spaces work; it
+           replaces any RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS of yours
+           for this build), then
+           build-test-deb.sh --no-build with the flavor "local": the
+           same file list as the release package, with
+           THIRD_PARTY_NOTICES when packaging/THIRD_PARTY_NOTICES is in
+           the tree (as for test packages, without the NOTICE files the
+           release package appends) and none otherwise, and the
+           Description "(local build from source)", unsigned. Whoever
+           passes such a .deb on to others makes sure it carries the
+           license notices of the bundled crates; install.sh says
+           which case it built;
+        6. prints the Depends and Recommends of the .deb, checks that
+           the private directory and the .deb are still the user's own
+           and not symbolic links, removes the variables it set for the
+           build, and runs, once, as root: `sudo apt-get install
+           <absolute path of the .deb>` (no -E, no environment).
+           apt-get lists what it installs, Recommends included, and
+           asks only when it also installs or removes other packages;
+           when nothing else is needed it installs without asking.
+           Because the .deb is in a directory only the user can read,
+           apt may print a notice that the file is read unsandboxed as
+           root; that is expected;
+        7. prints the next steps (run `pezate` for the guided setup,
+           log out and log in again when not yet in pezate-admin,
+           `pezate status`, or "Configure by hand" in INSTALL.md) and how to
+           remove (`sudo apt remove pezate`, or `sudo apt purge pezate`,
+           see "Removal and purge"), then deletes the private directory.
+      It never adds apt sources or keys, never changes the
+      configuration of another package, and never asks for or places a
+      key for an AI service.
+      Options: --yes (no Enter prompt; apt-get may then not ask at
+      all), --no-install (build, print the
+      .deb path, keep the private directory and stop), --allow-dirty,
+      --keep-deb DIR (also copy the .deb into DIR).
+      The version is <cargo version>~local<commit time, UTC
+      yyyymmddHHMMSS>, as for the test package (never the build time;
+      the time of Cargo.toml for a source archive, so the order of
+      builds from a tree that is not a git checkout follows that file
+      time, and such a tree is not checked for changes), then .g<12 hex
+      digits of the commit> for a git checkout, then .dirty for
+      --allow-dirty. Two --allow-dirty builds of one commit get the
+      same version, so apt does not replace the first with the second
+      (`sudo apt-get install --reinstall` does). For example
+      0.5.0~local20261125080000.g891469a1b2c3. "~" sorts before the
+      end of the string (Debian Policy 5.6.12), so
+      0.4.9-1~ubuntu24.04.1 < 0.5.0~local... < 0.5.0~test+... <
+      0.5.0-1~ubuntu24.04.1 < 0.5.1-1~ubuntu24.04.1:
+      the official package of the same version, or any later one,
+      replaces a local build through apt. Installing a local build over
+      a newer installed version is a downgrade (see "Upgrade notes").
+
+
+Install with install_pezate.sh
+------------------------------
+
+  install_pezate.sh
+      The template of the script attached to each release. It is
+      written in POSIX sh and runs the same under bash or sh. It installs
+      the newest pezate in the repository, not a fixed version: the
+      release version it carries is the version of the script. The
+      release workflow fills in five values (the release version, the
+      40-digit fingerprint of the repository key, the base URL of the
+      apt repository, the URL of the key file and the published
+      targets, PEZATE_PUBLISHED_TARGETS), each a placeholder
+      between at signs here; a copy with any of them unfilled refuses to
+      run. The workflow does it with fill-install-script.sh (below) and
+      takes the fingerprint from packaging/release-key.fingerprint
+      (one line, 40 characters 0-9 A-F). SECURITY.md must hold the same
+      fingerprint, so that one commit cannot change the file alone. The
+      workflow checks both right after the tag, before anything is
+      installed or built, and a release build stops there when the file
+      is missing, malformed or not in SECURITY.md. Use the copy
+      attached to a release, never this template:
+
+        curl --proto '=https' --tlsv1.2 -fsSL https://github.com/pezate/pezate/releases/download/vX.Y.Z/install_pezate.sh | bash
+
+      or, to read it before running it:
+
+        curl --proto '=https' --tlsv1.2 -fsSLO https://github.com/pezate/pezate/releases/download/vX.Y.Z/install_pezate.sh
+        bash install_pezate.sh [-y]
+
+      It runs as a normal user (it refuses root, so never `| sudo sh`)
+      on Debian 12 (suite bookworm), Debian 13 (trixie), Ubuntu 24.04
+      (noble) or Ubuntu 26.04 (resolute), amd64, with systemd; any
+      other system is refused. Of these four it goes on only on a
+      release whose target is among the published targets filled into
+      it: this release is published for Ubuntu 24.04 only, so on
+      Debian 12, Debian 13 and Ubuntu 26.04 it stops right after it
+      reads os-release, saying so, before it downloads the key, calls
+      sudo or touches apt (no source, keyring or pin is added). The
+      whole script is functions
+      and the last line is the only call, so a download cut short runs
+      nothing. In order, it:
+        1. downloads the repository key over HTTPS into a private
+           directory (mktemp -d, 0700, removed at the end) and checks
+           with `gpg --show-keys --with-colons`, against an empty gpg
+           home in that directory, that the file holds exactly one
+           primary key, no subkey, not revoked or expired, whose
+           fingerprint is the one in the script; anything else stops it
+           before sudo. An ASCII-armored key is unpacked with
+           gpg --dearmor (apt reads a *.gpg keyring as binary);
+        2. prepares the three files below and stops if any of them is
+           already there with other content, or as a symbolic link (it
+           never replaces a key or a source; the same content is kept);
+        3. prints what it adds and asks `Continue? [Y/n]` on /dev/tty
+           (under a pipe, standard input is the script itself): Enter
+           alone or y goes on; any other answer, or the end of input
+           with no answer, stops with nothing changed; -y skips the question
+           and is passed to apt-get install; without a terminal and
+           without -y it stops;
+        4. runs, once, as root: `sudo /bin/sh -c '<fixed script>'` with
+           the staged files, the expected fingerprint, the repository
+           URL, yes|no and the suite as arguments (no -E, no environment, absolute
+           paths). It checks the form of the arguments, copies the
+           staged files into a directory of its own (mktemp -d under
+           /run, 0700, removed on exit) and checks the copies again,
+           since another process of the same user could have replaced
+           the staged files after the check: the key with
+           `gpg --show-keys --with-colons` by the same rules as in 1,
+           and the source and the pin byte for byte against what the
+           root script writes itself from the repository URL; on a
+           mismatch it exits 3 and places nothing. It places the
+           checked copies 0644 root:root, runs
+           `apt-get update --error-on=any`, and when that fails or
+           the repository's InRelease (or Release) is not under
+           /var/lib/apt/lists, removes the files it placed and stops
+           without installing;
+           otherwise it runs `apt-get install pezate`, which installs
+           the newest pezate in the repository;
+        5. prints, under the heading "== Next steps ==", three short
+           paragraphs: the version installed, run `pezate` as your
+           normal user for the guided setup, and `pezate help` for
+           configuring by hand, upgrades and removal. They are in
+           the language of the locale (the first of LC_ALL,
+           LC_MESSAGES and LANG that is set, only with UTF-8) when that
+           is zh, fr, de, es, ja or ko, printed by the pezate just
+           installed (pezate install-message <lang>); otherwise, or
+           when that fails, in English.
+      It never configures pezate, never starts or enables a service
+      itself (the package does, see "Install order"), and sends nothing
+      anywhere; its own only download is the key.
+      Files it writes:
+        /etc/apt/keyrings/pezate.gpg
+            the repository key, alone in its keyring
+        /etc/apt/sources.list.d/pezate.sources
+            deb822: Types: deb, URIs: <repository>, Suites: <suite>,
+            Components: main, Architectures: amd64,
+            Signed-By: /etc/apt/keyrings/pezate.gpg (no trusted=yes, no
+            apt-key, nothing in trusted.gpg.d)
+        /etc/apt/preferences.d/pezate
+            pins by the repository's host name: the package pezate keeps
+            priority 500, every other package from that host gets
+            Pin-Priority: -1, so the repository cannot replace another
+            package of the system (apt_preferences(5)). The executor
+            does not count this pin as a pattern pin, so it does not
+            make a procedure need `pezate approve --dangerous`: a pin
+            on every package (Package: *) by one host name with a
+            negative priority is not counted while no package of the
+            transaction comes from that host (see pezate(1))
+      Later versions arrive with `sudo apt update && sudo apt upgrade`;
+      the script is not run again for that.
+      Removal: `sudo apt purge pezate` (see "Removal and purge"), then
+        sudo rm /etc/apt/sources.list.d/pezate.sources /etc/apt/preferences.d/pezate /etc/apt/keyrings/pezate.gpg
+        sudo apt update
+
+  fill-install-script.sh
+      sh packaging/fill-install-script.sh VERSION FINGERPRINT REPO_URL KEY_URL PUBLISHED INPUT OUTPUT
+      Writes OUTPUT, a copy of the template INPUT with the five release
+      values filled in. It checks every value first and writes nothing
+      when one is wrong (exit 2): VERSION is X.Y.Z with digits only (the
+      release tag without its v), FINGERPRINT exactly 40 characters
+      0-9 A-F in upper case, both URLs https:// followed only by
+      A-Z a-z 0-9 . / _ - (no port, user, query or trailing /), and
+      PUBLISHED one or more of deb12, deb13, ubuntu24.04 and
+      ubuntu26.04 separated by spaces, none twice (the rules of the
+      release workflow's stage step; it is written with single
+      spaces). The copy
+      is written to a temporary file beside OUTPUT, must have no
+      placeholder left and must pass sh -n, and is then moved to OUTPUT
+      (mode 0644).
+
+
+Install order
+-------------
+
+  1. systemd-sysusers /usr/lib/sysusers.d/pezate.conf
+     (the tmpfiles.d lines name these users and groups), then check
+     them. systemd-sysusers keeps a user or group that already exists
+     as it is (sysusers.d(5)), so the package scripts refuse to go on,
+     naming each problem, unless every pezate user has a system uid,
+     a primary group of its own name with a system gid, and the shell
+     /usr/sbin/nologin (or /sbin/nologin; pezate-setup exactly home /
+     and /usr/sbin/nologin); pezate-admin has a system gid; looking a
+     pezate uid or gid up by number (getent passwd <uid>, getent group
+     <gid>) gives the pezate name, so no other account listed before
+     it shares the id; the users' own groups have no members but
+     pezate in pezate-collect, neither in the group's member list nor
+     as anyone else's primary group; no other account or group in the
+     listings shares a pezate uid or gid; and no pezate user is a
+     member of any other group, both in the listing of the group
+     database and in `id -G <user>`, which also asks name services
+     (sssd, LDAP) that do not list their groups. Only pezate is in
+     pezate-collect, as a supplementary member; anyone may have
+     pezate-admin, the group for people, as a primary group. A system
+     id is 100 or more and at most SYS_UID_MAX (SYS_GID_MAX) of
+     /etc/login.defs, which defaults to UID_MIN - 1 (GID_MIN - 1), and
+     never less than 999. Correct or remove the accounts it names, then
+     run `sudo dpkg --configure pezate`.
+     Limits of the check: it sees what the name services answer while
+     it runs. An account or group that a name service does not list
+     (getent passwd and getent group without a key; sssd and LDAP
+     often list nothing) is found only through the lookups by pezate
+     name and number and `id -G` of the pezate users: another such
+     account with a pezate group as its primary group, or a second
+     account with a pezate uid or gid listed after the pezate one, is
+     not seen. `id -G` answers from the name services' caches when a
+     directory server cannot be reached, and nothing stops a directory
+     from adding an account or a membership after the check. Keep
+     pezate's names and ids out of directory services.
+  2. systemd-tmpfiles --create /usr/lib/tmpfiles.d/pezate.conf,
+     then write /var/lib/pezate-runner/host_id if it does not exist
+     (see the first item of "Upgrade notes"). An existing file is never
+     changed.
+  3. systemctl daemon-reload
+  4. first install only: copy /usr/share/pezate/pezate.toml.example to
+     /etc/pezate/pezate.toml if that file does not exist
+  5. upgrade only, and only when /etc/pezate/polkit-applied exists:
+     pezate-config-apply (rewrites /etc/polkit-1/rules.d/50-pezate.rules
+     and /etc/pezate/polkit-applied). See "pezate-config-apply in the
+     package scripts" below.
+  6. first install, and reinstall after a remove (see "Removal and
+     purge"), only: enable and start pezated-exec.service,
+     pezate-fetch.timer, pezate-notify.path and pezate-notify.timer,
+     pezated-audit.path and pezated-audit.timer, and pezate-scan.timer.
+     On an upgrade the package scripts neither stop nor restart
+     pezated-exec.service; they enable and start pezated-audit.path and
+     pezated-audit.timer, or pezate-scan.timer, only on the upgrade that
+     brings them (/var/lib/pezate-audit, or /var/lib/pezate-scan, did not
+     exist before step 2). When pezated-exec.service is not enabled
+     after an upgrade, they say so in one line and leave it disabled;
+     when it is masked, the line says so and gives the unmask command
+     too.
+
+
+pezate-config-apply in the package scripts
+------------------------------------------
+
+  - First install: the package scripts never run it. The administrator
+    reads /etc/pezate/pezate.toml first and then runs
+    `sudo pezate-config-apply`, so the executor gets no rights before a
+    person has looked at the configuration. Until then the executor runs
+    but refuses new runs and approvals, and `pezate status` says to run
+    pezate-config-apply.
+  - Upgrade: the package scripts run it again only when
+    /etc/pezate/polkit-applied exists, that is, when the administrator
+    has run it before, and only when the configuration input recorded
+    there still matches the current configuration (only the template,
+    or the stop list derived from allow.units, changed). An upgrade never grants rights on a host where nobody has,
+    and never widens rights the administrator edited into the
+    configuration but has not applied yet. When the input differs, the
+    package scripts do not run it and print a warning; the executor's
+    check refuses new runs until the administrator runs it, and
+    `pezate status` shows it. The comparison is done by
+    pezate-config-apply itself (`pezate-config-apply --only-if-unchanged`,
+    which writes only when the recorded input is unchanged), not by the
+    package scripts.
+  - If it fails during an upgrade, postinst prints a warning and still
+    exits 0. A failing postinst would leave the package half configured
+    and stop later apt runs and unattended upgrades. The old
+    50-pezate.rules and polkit-applied stay; when the template version
+    changed, the executor's check refuses new runs until
+    pezate-config-apply succeeds, and `pezate status` shows it.
+
+pezate-config-apply exit codes (stderr: `pezate-config-apply: refused:
+<code>`; the list is CODES in crates/pezate-config-apply/src/lib.rs):
+
+  0  success
+  2  usage
+  3  not_root, clock_invalid
+  4  config_not_found, config_invalid, healthcheck_profile_invalid.
+     config_invalid carries a detail: config_not_world_readable (the
+     file is not 0644-readable by group and others), secret_in_config
+     (a secret written in pezate.toml itself), and the parser's own.
+     secret_file_too_open is no longer given (it was the old path for a
+     secret in pezate.toml) and stays in the list only for scripts.
+     healthcheck_profile_invalid carries the rule's code; for an HTTPS
+     profile's ca_file these are ca_file_outside_profile_dir (it must be
+     below /etc/pezate/healthcheck.d/), ca_file_missing,
+     ca_file_not_regular, ca_file_not_world_readable and
+     ca_file_writable_by_others. The health check itself runs as a
+     throw-away user (DynamicUser=), so the file must be readable by
+     others: 0644 root:root.
+  5  template_not_found, template_not_utf8, template_no_version,
+     template_version_mismatch, template_placeholder_count,
+     template_unknown_placeholder, bad_value, bad_unit_name,
+     bad_healthcheck_profile, leftover_placeholder, encode_failed
+  6  rules_dir_missing, needrestart_not_installed, target_is_symlink,
+     target_not_regular, link_in_path, not_directory, not_regular,
+     wrong_owner, writable_by_others, too_large, bad_path, not_found,
+     temp_file_exists, and for /etc/polkit-1/rules.d and its parent:
+     rules_dir_wrong_owner, rules_dir_wrong_mode,
+     polkit_dir_wrong_owner, polkit_dir_writable_by_others
+  7  openat2_unavailable, permission, io, crash
+  8  --only-if-unchanged wrote nothing: not_applied_before,
+     applied_invalid, config_changed_since_apply (the administrator must
+     review the configuration and run `sudo pezate-config-apply`)
+  1  any other failure
+
+Units use no RuntimeDirectory=, StateDirectory= or LogsDirectory=; the
+directories come from tmpfiles.d only, at install and at every boot.
+
+
+Directories under /etc
+----------------------
+
+The package ships these directories in its file list (never through
+tmpfiles.d, which is used for /run and /var only):
+
+  /etc/pezate/ 0755 root:root
+      The configuration (pezate.toml, not package-owned) and the record
+      polkit-applied.
+  /etc/pezate/healthcheck.d/ 0755 root:root
+      Shipped empty. Root writes one <profile>.toml per health-check
+      profile (see "Health-check profiles").
+  /etc/pezate/notify.d/ 0750 root:pezate-notify
+      Shipped empty. The administrator puts the notifier's secret files
+      here (see "Configuration"). Closed to others; the notifier reaches
+      it through its primary group.
+  /etc/pezate/ai.d/ 0700 root:root
+      Shipped empty. Root puts the model endpoint's API key here as
+      api-key (root:root 0600). No service user can open it: systemd
+      hands a copy to each planner run (LoadCredential= in
+      pezated-plan.service).
+  /etc/pezate/auto-approval/ 0755 root:root
+      Shipped empty, and not a conffile. A person installs the signed
+      auto-approval policy here, policy.json and policy.json.sig
+      (root:root 0644); with no policy, every plan waits for a person.
+
+
+Upgrade notes
+-------------
+
+0.5.1 is the first published version. These notes matter only if you
+installed a package built from the source before it.
+
+  - In 0.5.1 the executor's state goes from format version 19 to 21
+    (a newer plan for the same packages replaces an older one that is
+    waiting, and a failed rollback switch can record the snapshots it
+    may have left). The package scripts do not restart the running
+    executor; its next start reads the older state (the audit log
+    records state_upgraded), keeps the procedures that are waiting and
+    keeps every approval. Until that restart, the executor of an
+    earlier build keeps running: a newer plan does not replace an older one (both
+    wait), a rollback whose switch fails ends in rollback_result_invalid
+    for a person to look at, and a plan the new planner sends with a
+    field the old executor does not know is refused (bad_request) and
+    offered again by a later planner run. When `pezate status` shows no
+    procedure in progress, restart it:
+    `sudo systemctl restart pezated-exec.service`. After going back to
+    an earlier build, its executor only waits (state_from_newer_version, see below).
+  - The configure step now checks pezate's users and groups after
+    systemd-sysusers (step 1 of "Install order"), so an upgrade can stop
+    when an existing account does not match what
+    /usr/lib/sysusers.d/pezate.conf makes, for example a person's
+    account in a pezate group or with a pezate group as its primary
+    group. That is the safe side: nothing is given to the account, the
+    running executor is not restarted, and the package stays unpacked
+    but not configured until the configure passes. The scripts name each problem; correct or remove
+    those accounts or memberships (for example `sudo gpasswd -d <user>
+    <group>`, or `sudo usermod -g <group> <user>` for a primary group),
+    then run `sudo dpkg --configure pezate`.
+  - A procedure with a file step that the executor may not write is
+    now kept as a hand-off (reason executor_cannot_write) instead of
+    being refused at arrival; a person runs that step as root with
+    the template the CLI writes. The executor's state and saved
+    versions are raised. The first start after this upgrade reads the
+    older state unchanged (the audit log records state_upgraded).
+    After going back to an older package, its executor only waits
+    (state_from_newer_version, see below); install this version again
+    and restart pezated-exec to continue.
+  - Removal now reads the executor's busy marker
+    (/var/lib/pezate-exec/busy) instead of running `pezated-exec
+    --busy` as root, which now refuses root. The executor that is
+    running during the upgrade is not restarted and may not write the
+    marker yet, and the upgrade removes any old marker: until the
+    executor writes it again (at its next state write or start), a
+    removal while it runs is refused as unknown (marker_missing).
+    Restart it (`sudo systemctl restart pezated-exec.service`) once
+    `pezate status` shows no procedure in progress. After a downgrade
+    to a version without the marker, the older package's own check is
+    used.
+  - The root runner now reads the host id only from
+    /var/lib/pezate-runner/host_id, a root:root 0644 file of 32
+    lowercase hex digits and a newline. The package scripts write it
+    when it does not exist, and never change an existing one. Without
+    executor state (no /var/lib/pezate-exec/state.json, as on a first
+    install) they make a new id, and the executor takes it at its first
+    start. With executor state (an upgrade, or a reinstall after purge)
+    they copy the id from /run/pezate-exec/host_id, which a running
+    executor writes at every start; they never make a new one, since
+    the executor refuses to start when the id differs from its own
+    (runner_host_id_mismatch). If the executor was stopped during the
+    upgrade, nothing is copied, the scripts print one line, and
+    `pezate status` shows runner_host_id_missing; the runner then
+    refuses every script step (in this version, script steps are
+    refused in any case: level_b_unsupported). Start the executor
+    (`sudo systemctl start pezated-exec.service`), then run
+    `sudo dpkg-reconfigure pezate`, then restart the executor
+    (`sudo systemctl restart pezated-exec.service`): it looks at the
+    file only when it starts, so the warning stays until then.
+    runner_host_id_missing means only that there is no file. Any other
+    trouble with it (a link, a path through something that is not a
+    directory, not a regular file, owned by another user than root,
+    writable by group or others, not readable, or not a host id)
+    shows as runner_host_id_untrusted instead; the runner refuses it
+    the same way. The package scripts never change a file that is
+    already there, so dpkg-reconfigure alone does not clear this.
+    Look at who changed it, then remove
+    /var/lib/pezate-runner/host_id, make sure the executor is running,
+    run `sudo dpkg-reconfigure pezate`, and restart the executor.
+  - The executor's state now also keeps hand-offs: procedures pezate
+    cannot roll back, stored for a person to run, never applied by
+    pezate. The first start after this upgrade reads the older state
+    as it is, with no hand-offs; pending, approved and in-progress
+    procedures and a pending rollback stay as they were, and the audit
+    log records state_upgraded. At most 16 hand-offs are kept: when a
+    new one is stored, expired and rejected ones are removed from the
+    state first (the audit log keeps hand_off_removed), and a new one
+    is refused with too_many_hand_off when 16 remain, or with
+    hand_off_state_too_large when the state has no room for it. Neither
+    refusal stops anything that runs or rolls back.
+    After going back to an older package,
+    its executor only waits (state_from_newer_version, see below);
+    install this version again to continue.
+  - The planner now starts by itself after each successful collector
+    run (hourly, and more often during a first fill). It asks the
+    model only on a host declared Protect-0 or Protect-1 in [host]
+    protection_level ("PL0" or "PL1"), with [ai] endpoint and model set and the key in
+    /etc/pezate/ai.d/api-key; anywhere else it asks nothing. A host
+    that has all of these starts calling the model after this upgrade,
+    within the planner's limits (6 requests a run, 48 a day). To keep
+    it from starting by itself, run: sudo systemctl mask
+    pezated-plan.service (it can still be run by hand after unmask).
+  - [host] protection_level is new in this version. Upgrade first, then
+    add it to /etc/pezate/pezate.toml and run: sudo pezate-config-apply.
+    An older pezate refuses a configuration with a key it does not know,
+    so a file written for this version stops an older executor and
+    planner until the key is removed again (for example after going
+    back to an older package).
+  - If /etc/pezate/pezate.toml still has an allow_without_snapshot line,
+    the executor refuses to start and the planner and
+    pezate-config-apply refuse the configuration (replaced_key). The
+    rollback helper and the notifier do not stop on it. Delete the line
+    and run: sudo pezate-config-apply. The default restore method is
+    unchanged.
+  - Approvals given before this upgrade are dropped: an approval now
+    also covers the restore method, and a record that does not name it
+    cannot be kept. At the first start the executor puts each approved
+    procedure that has not run back to pending (the audit log records
+    state_upgraded with their ids). Approve them again with
+    `pezate approve`.
+  - Going back to an older pezate after this upgrade (by a rollback of
+    the upgrade or by installing the older package): the older executor
+    finds a state of a newer version and only waits
+    (state_from_newer_version). It changes nothing, `pezate status`
+    shows that warning, and every other request is refused. Install
+    this version again and restart pezated-exec to continue.
+    An older package with the same state version but without a field
+    that the state now has (for example the fixed details of a boot
+    finding in a hand-off, the time a procedure ended, or that part of
+    /boot could not be looked at around a switch) refuses the
+    state as bad_state, and its executor does not start. The rollback
+    helper reads only what it needs for a rollback, so a rollback
+    already under way still completes. Install this version again to
+    continue.
+  - pezate.toml may no longer hold a secret, nor be closed to group or
+    others (an older version allowed a 0640 file of group pezate-exec
+    for that).
+    Move every secret to its own file (see "Configuration"), make
+    pezate.toml root:root 0644, then run `sudo pezate-config-apply`.
+    Until then the executor and the planner refuse it
+    (config_not_world_readable, config_wrong_group, secret_in_config).
+  - The executor reads pezate.toml only at its start, and upgrades never
+    restart it. After the configuration changed, `pezate status` shows
+    executor_config_stale. When the running executor still uses another
+    configuration than the one written, pezate-config-apply ends with
+    one line: "The executor still uses the previous settings. When no
+    procedure is running (pezate status), run: sudo systemctl restart
+    pezated-exec". Nothing restarts it by itself.
+  - This version (polkit template version 3): stop is granted only for
+    the allow-listed units that are not protected-stop units (see
+    polkit-1/pezate-config.rules.in above). /etc/pezate/polkit-applied
+    is now format 2 and holds two hashes: rules-input-sha256 covers the
+    values filled into the rules, the stop list included, and is what
+    the executor compares, so a later version that protects one more
+    name sees the old rules as outdated; config-input-sha256 covers the
+    configuration's values alone, and is what `pezate-config-apply
+    --only-if-unchanged` compares. A format 1 record (template version 1
+    or 2) is still read, its single hash taken as the config input. So
+    on a server that has not changed the configuration since its last
+    apply, the upgrade rewrites the rules by itself, as described for
+    version 2 below; until then the executor refuses new approvals and
+    does not start approved procedures (polkit_rules_outdated).
+  - Polkit template version 2: the template now names
+    each health-check unit in full. The rules input recorded in
+    /etc/pezate/polkit-applied is built from the configuration values
+    (allow.units, healthcheck.profiles, healthcheck.net_profiles), and
+    for a configuration without health-check profiles it is the same as
+    under template version 1. So on a server that ran
+    pezate-config-apply before and has not changed the configuration
+    since, the upgrade's `pezate-config-apply --only-if-unchanged`
+    rewrites the rules by itself and nothing has to be done. Between the
+    unpack and that rewrite the executor sees the old template version
+    and refuses new approvals (polkit_rules_outdated); the refusal clears
+    without a restart once the record matches. If the configuration was
+    edited and not applied, the upgrade does not write, prints a warning
+    (config_changed_since_apply) and the administrator runs
+    `sudo pezate-config-apply`, as for any such change.
+  - The executor's state format is now version 12. Version 6 added the
+    subvolume mounted as / for each procedure; version 7 adds, for a
+    procedure refused because a package's installed version changed
+    before it ran, that package with the version recorded and the one
+    found; version 8 adds the genesis of the first audit log file, which
+    `pezate audit` checks against (a host whose log began before
+    version 8 has no recorded first genesis, so `pezate audit` stays
+    incomplete there); version 9 adds, for a procedure refused before
+    running because of the boot configuration or a boot file it would
+    change, why, and the running kernel's release
+    after a rollback that ended in rollback_kernel_mismatch; version 10
+    adds the btrfs id of the subvolume a rollback switched to, which
+    the executor checks after the reboot (a rollback recorded without
+    it ends as rollback_unverified); version 11 adds why the audit log
+    did not confirm a rollback after the reboot; version 12 adds the
+    restore method to each procedure and approval record (see the
+    approvals note above). A state of an older version loads and is
+    written back as version 12 at the next commit; apart from approving
+    again, nothing has to be done. A procedure accepted before the upgrade has
+    no recorded subvolume, so its rollback stops with
+    default_not_recorded unless the default subvolume is a snapper
+    snapshot.
+  - Do not upgrade pezate while a rollback waits for its reboot
+    (`pezate status` shows awaiting_reboot). After the reboot, the
+    executor confirms the rollback by the btrfs id of the new default
+    that pezate-rollback recorded; a rollback switched by an older
+    version has no recorded id, so it ends as rollback_unverified and
+    waits for a person, who checks with `findmnt /` and
+    `sudo btrfs subvolume get-default /`.
+
+
+Configuration
+-------------
+
+/etc/pezate/pezate.toml is not owned by the package and is not a
+conffile, so upgrades never prompt about it and never change it. The
+first install's postinst copies /usr/share/pezate/pezate.toml.example
+there only when no /etc/pezate/pezate.toml exists, as root:root 0644.
+Keep it 0644 and never put a secret in it: the executor, the planner and
+the notifier all read it, each as its own user, and refuse it when
+group or others cannot read it (config_not_world_readable), when it
+its group is not root (config_wrong_group), or when it holds a
+secret (secret_in_config). Every secret (a webhook
+URL or key, a key for an AI service, and so on) lives in a file of its
+own, which pezate.toml names by path, owned root:<group of the one
+component that needs it> with mode 0640, so that no other component can
+read it. For now:
+
+  - the notifier's webhook URL and key: /etc/pezate/notify.d/webhook.url
+    and /etc/pezate/notify.d/webhook.key, made by the administrator as
+    root:pezate-notify 0640 (for example
+    `install -o root -g pezate-notify -m 0640 <file> /etc/pezate/notify.d/`),
+    so that only the notifier reads them. A secret file that others can
+    read is refused (secret_file_too_open).
+  - the model endpoint's API key: /etc/pezate/ai.d/api-key, made by
+    the administrator as root:root 0600 (for example
+    `install -o root -g root -m 0600 <file> /etc/pezate/ai.d/api-key`).
+    The planner never opens it: systemd copies it for each run
+    (LoadCredential= in pezated-plan.service). Without the file each
+    planner run is skipped before the planner starts
+    (ConditionPathExists= in the same unit): the unit is not marked
+    failed, and the journal says the start condition was not met. A
+    unit from an older package, without that line, instead fails with
+    "Failed to set up credentials: Protocol error" and
+    "status=243/CREDENTIALS". `pezate status` names both cases: the
+    warning ai_key_not_placed (the file is missing, or the last run
+    was skipped or failed for that reason) and ai_key_file_mode (the file or
+    /etc/pezate/ai.d has another type, owner or mode). Put the file in
+    place; the next run picks it up, with no reload or restart.
+
+Keep /etc/pezate at 0755. Do not close the directory itself (for example 0750): the health-check
+launcher runs as a throw-away user that is in no group, so it could no
+longer reach /etc/pezate/healthcheck.d, and every config_test check
+would then fail to run (the profile directory is unreadable) without
+any other sign.
+
+That copied /etc/pezate/pezate.toml is kept on remove and deleted on
+purge (the usual Debian expectation for a file postinst created; to be
+verified against Debian policy and for rpm).
+
+
+Name resolution
+---------------
+
+The notifier, the fetcher and the planner may not reach loopback,
+link-local or cloud metadata addresses, and the fetcher and the planner
+no private addresses either (IPAddressDeny=). systemd cannot tell DNS
+from other traffic by address, so these units can resolve names only
+through a DNS server they may reach. 127.0.0.53, the systemd-resolved
+stub, is opened for that.
+
+  - Recommended: use systemd-resolved, with /etc/resolv.conf pointing to
+    127.0.0.53 (the default on Ubuntu). The units then talk only to the
+    stub, resolved asks the real servers, and every deny line stays in
+    force.
+  - Otherwise, when /etc/resolv.conf names a DNS server on a denied
+    address (for example 169.254.169.254 on some cloud images, or a
+    company DNS server in 10.0.0.0/8 for the fetcher), add exactly that
+    one address with a drop-in, for each unit that needs it:
+
+        # /etc/systemd/system/pezate-fetch.service.d/dns.conf
+        [Service]
+        IPAddressAllow=10.0.0.2/32
+
+    then `systemctl daemon-reload`. This opens every port of that one
+    address to the unit, so it removes the units' second guard for that
+    address only; the programs' own address checks still refuse it as a
+    destination. Keep the drop-in in step with /etc/resolv.conf.
+
+When names cannot be resolved, the notifier records webhook_resolve_failed
+and the fetcher fetch_resolve_failed (distinct from *_address_refused).
+
+Health-check profiles
+---------------------
+
+A procedure may check a service with {"kind":"config_test","profile":P}.
+It names the profile only; what runs is written by root. A profile is
+usable when both are true:
+
+  - /etc/pezate/pezate.toml lists it, and pezate-config-apply has been
+    run since (the polkit rules name each unit exactly):
+
+        [healthcheck]
+        profiles = ["nginx", "web"]   # names: 1 to 64 of [a-z0-9_-],
+                                      # not starting with "-"
+        net_profiles = ["web"]        # these run in the -net unit
+
+  - /etc/pezate/healthcheck.d/<profile>.toml exists: a regular file (not
+    a symlink), owned by root, not writable by group or others, at most
+    64 KiB, readable by others (the launcher runs as a throw-away user).
+    Exactly one of:
+
+        # A program, absolute path, at most 32 arguments; no shell, an
+        # empty environment except PATH=/usr/sbin:/usr/bin:/sbin:/bin,
+        # stdin from /dev/null. Passes when it exits 0. Not in
+        # net_profiles: a command never runs with network.
+        command = ["/usr/sbin/nginx", "-t", "-q"]
+
+        # One HTTP/1.0 GET to loopback, no redirects followed, only the
+        # status line read. Passes on expect_status. Must be in
+        # net_profiles; net = true is required.
+        net = true
+        http = { port = 8080, path = "/health", expect_status = 200, host = "127.0.0.1" }
+
+    host is "127.0.0.1" (the default) or "::1".
+
+Profile files are readable by every user on the server; do not put
+passwords, keys or tokens in them, including in the http path.
+
+pezate-config-apply reads every configured profile file with the
+launcher's own rules and refuses (healthcheck_profile_invalid, with the
+rule's code and the profile name) when one is missing or invalid, or
+when its form does not agree with net_profiles (an http profile must be
+in net_profiles, a command profile must not).
+
+The no-network unit allows only AF_UNIX sockets: a config test that
+opens an IP socket (even one that would reach nothing) fails there.
+Neither unit can reach the system bus (InaccessiblePaths= on its
+socket), and both run as the dynamic user pezate-healthcheck, which
+90-pezate-deny.rules refuses every polkit action.
+
+The launcher exits 0 (passed), 1 (failed) or 2 (bad profile or setup,
+for example a profile whose net does not match the unit); its output
+goes to the journal only. The executor reads how the unit ended: exit 0
+passes; exit 1, or a kill by a signal, is check_failed; a run stopped at
+the time limit is check_timeout; exit 2, a start that polkit refused or
+systemd could not make, is healthcheck_not_started or another code of a
+check that could not run. Each of these fails the procedure.
+
+The executor itself has no HTTP check: its unit has no network.
+
+
+Removal and purge
+-----------------
+
+Before removal (deb prerm "remove"), the package scripts read the
+executor's busy marker, /var/lib/pezate-exec/busy, with plain shell;
+the executor's state file is never parsed as root. The executor writes
+one fixed line there: "idle", or "busy" and the state of the first
+procedure that is running, verifying, rolling back or awaiting the
+reboot that completes a rollback. It writes the marker before the state
+when it becomes busy and again after every state write. The answer is
+idle, busy, or unknown: no marker beside a state file, a state file
+newer than the marker, or a marker that is not one of those lines,
+owned by pezate-exec. While pezated-exec.service is active, busy or
+unknown refuses the removal and the package stays. With the executor
+stopped the removal goes on, and on busy or unknown the scripts say
+that a procedure may have been left in the middle. Every configure
+(install, upgrade, dpkg-reconfigure) removes the marker; the executor
+writes it again at its next state write or start. So right after an
+upgrade a removal can be refused as unknown (marker_missing): if
+`pezate status` shows no procedure in progress, restart the executor
+(`sudo systemctl restart pezated-exec.service`) and remove again.
+`pezated-exec --busy` still answers 0, 1 or 2 from the state file,
+but refuses to run as root (exit 3, busy_as_root); run it as the
+executor's user if needed. To remove anyway, run for example
+`sudo PEZATE_FORCE_REMOVE=1 apt remove pezate` (sudo drops other
+environment variables, so put it after sudo); the scripts say they did.
+
+On remove the prerm disables and stops the units. The postrm then
+leaves the marker /var/lib/pezate-package/removed (root, mode 0600, in
+a directory owned by root:root with mode 0700), holding the removed
+version (filled in at build time) and a newline: installing the
+package again after a remove passes the removed version to the
+postinst as an upgrade does (Debian Policy 6.5), and a marker that
+holds exactly that version makes the reinstall enable and start the
+units as a first install does (step 6 of "Install order"). An upgrade
+has no marker and keeps the units enabled or disabled as the
+administrator left them. The marker is used only when its directory is
+not a symlink, is owned by root:root and has mode 0700, and it is
+itself a plain file of one line: a Debian version of at most 64
+characters (digits, letters and . + ~ - :), starting with a digit.
+Otherwise the postrm does not write it and the postinst does not use
+it; each says so in one line with the command that enables the units
+by hand (`sudo systemctl enable --now` and the units of step 6). Every
+configure deletes the marker, and so does purge, both only in a
+directory they trust. A version removed before the marker existed
+leaves none: enable the units by hand after reinstalling it.
+
+Requirement for the package scripts: on remove (deb postrm "remove"
+and "purge"; rpm %postun with $1 == 0), and never on an upgrade, delete
+the generated /etc/polkit-1/rules.d/50-pezate.rules and
+/etc/pezate/polkit-applied. Otherwise pezate-exec would keep its restart,
+reload and stop rights for the allow-listed units after the package is
+gone. A reinstall regenerates both through pezate-config-apply.
+
+Purge deletes the signed auto-approval policy,
+/etc/pezate/auto-approval/policy.json and policy.json.sig, and then the
+directory; remove keeps them. A reinstall after a purge has no policy,
+so it starts with manual approval until a new policy is signed.
+
+While a pezate-diffbackup-restore@ unit is active, the prerm refuses
+a remove (and so a purge) with one fixed sentence: "pezate: not
+removing: pezate is rolling back a plan by installing the earlier
+package versions again (pezate-diffbackup-restore); wait until it ends
+(see: pezate status) and try again". It never refuses an upgrade.
+
+While a pezate-diffbackup-save@ unit is active, the prerm stops on a
+remove, an upgrade or a deconfigure first the executor
+(pezated-exec.service) and then every pezate-diffbackup-save@*.service,
+so the executor never goes on with a copy that was cut short. When
+either stop fails, the prerm ends with exit 1 and one fixed sentence
+that names the unit. After an upgrade or a deconfigure the executor
+stays stopped and one sentence says how to start it again: sudo
+systemctl start pezated-exec.service.
+Purge deletes /var/lib/pezate-diffbackup (earlier .deb files and copies
+of configuration files, which may hold secrets); remove keeps it.
+When the directory is there, remove says so on stderr in one line:
+"pezate: kept: /var/lib/pezate-diffbackup (copies of earlier package
+versions and of configuration files, which may hold secrets); purge
+removes it".
+
+A system set up with install_pezate.sh also has the three apt files listed
+under "Install with install_pezate.sh"; removing the package leaves them,
+and that section says how to remove them.
+
+Removing the package, and even purging it, never deletes
+/var/log/pezate-exec (the hash-chained audit log) or /var/lib/pezate-exec
+(the executor state the log is bound to). /var/lib/pezate-runner/host_id
+is kept the same way, so a reinstall keeps the id the state holds.
+/var/lib/pezate-hold (the record of the packages pezate holds) and
+/var/lib/pezate-runner/hold-used (the approvals already used) are kept
+too: without the record a reinstalled pezate could not release the
+holds it placed, and without the copies an approval could run again.
+The package scripts say once that they are kept; the
+manual explains how to delete them.
+
+Holds placed by pezate stay in the dpkg database after removal and
+purge: the package scripts never run apt-mark (dpkg holds its lock
+while they run, and a removal must not release a hold that a person
+approved). On remove, when /var/lib/pezate-hold/held.json is a
+non-empty file, the prerm prints one fixed sentence (it does not read
+the file): "pezate: packages held by pezate stay held after removal;
+see them with: apt-mark showhold, release with: sudo apt-mark unhold
+<name>". Before removing pezate, release its holds with pezate, or
+check them with `apt-mark showhold`.
+
+
+Log rotation
+------------
+
+No logrotate configuration is shipped. The executor rotates its own
+audit log and links each new file to the hash chain of the previous
+one; an outside rotation would break the chain and stop the executor.
+
+When the executor cannot write its state or its audit log (a full disk,
+for example) it exits with status 14. systemd starts it again after 30
+seconds, at most five times in ten minutes; after that the unit stays
+failed. To recover: free space under /var/lib/pezate-exec and
+/var/log/pezate-exec (never delete or edit audit.jsonl or its numbered
+files: that breaks the chain), then
+`sudo systemctl reset-failed pezated-exec.service` and
+`sudo systemctl start pezated-exec.service`. The executor checks its
+state and log at start and stops again if something is still wrong.
+
+When the executor's state or log directory is not where a rollback
+leaves it alone (state_inside_snapshot, state_location_unknown: on
+btrfs each must be its own subvolume, mounted through its own
+/etc/fstab line without noauto), it exits with status 7 at start and
+is not restarted. Nothing is written. `pezate status` gets no answer
+while it is stopped; the reason is in
+`journalctl -u pezated-exec.service`. Fix the mounts (see "Supported
+boot configurations" in the README), then `sudo systemctl start
+pezated-exec.service`. The unit has RequiresMountsFor= on both
+directories, so it does not start before their mounts, nor without
+them.
+
+
+snapper
+-------
+
+snapper does not use polkit. snapperd lets the users named in
+ALLOW_USERS of a snapper configuration create snapshots. The package
+does not edit /etc/snapper; giving pezate-exec access to the root
+configuration is a step for the administrator, once, as root:
+
+  1. `snapper list-configs` shows a configuration named root for /.
+     Without one, nothing can be applied (pezate needs a btrfs root
+     with snapper; `snapper -c root create-config /` makes one).
+  2. `snapper -c root get-config | grep ALLOW_USERS` shows who may use
+     it already.
+  3. `snapper -c root set-config "ALLOW_USERS=pezate-exec"`, or, when
+     others are listed, all of them separated by spaces, for example
+     `"ALLOW_USERS=alice pezate-exec"` (set-config replaces the list).
+
+Without it the executor finds it before approval: at its start it asks
+snapper once, reading only, and `pezate status` shows the warning
+snapshot_not_permitted; a procedure with a snapshot step is refused
+with snapshot_not_permitted while snapper refuses. Once ALLOW_USERS is
+set, the next submit asks snapper again.
+
+At step 0, just before the snapshot, the executor records which btrfs
+subvolume is mounted as / (its ID and path). When that is unclear (no
+btrfs subvolume line for /, or stacked lines that differ), the run stops
+at step 0 with root_mount_unclear and nothing is changed.
+
+pezate-rollback exit codes for the default subvolume (the full list is
+HELPER_CODES in crates/pezated-exec/src/rollback.rs; only rolled_back
+and already_rolled_back exit 0):
+
+  43  default_changed: the default subvolume is not the one recorded at
+      step 0. Nothing switched.
+  44  default_not_recorded: the state records no subvolume (a procedure
+      from before this was recorded) and the default is not a snapper
+      snapshot. Nothing switched.
+  45  switch_unverified: `snapper rollback` exited 0 but the default
+      read back is not a new snapshot with a new subvolume ID. The
+      default may have been switched; whether the rollback happened is
+      unknown, and the helper never runs the switch again for that plan.
+      The executor marks the procedure needs_attention and `pezate
+      status` shows the warning rollback_outcome_unknown: check with
+      `btrfs subvolume get-default /` and `snapper list` before
+      rebooting.
+  46  btrfs_not_found: neither /usr/bin/btrfs nor /usr/sbin/btrfs
+      exists, so the default cannot be read. Nothing switched.
+
+Just before switching, the helper reads the boot configuration as root
+(mountinfo, the EFI LoaderInfo value, the grub.cfg files on the ESP and
+the one they point to, grubenv, fstab, /etc/default/grub, /etc/grub.d
+and the initramfs-tools configuration). Switching the default does not
+roll back when the boot pins / to a subvolume, so it refuses, before
+anything switches:
+
+  47  rollback_ineffective_subvol_pinned: the boot pins / to a
+      subvolume (for example rootflags=subvol=@ on the kernel command
+      line), so switching the default would not change what boots.
+  48  rollback_boot_config_unknown: a file it needs cannot be read, is
+      not a regular root-owned file that group and others cannot write,
+      or has a shape it does not know (another boot loader, a mount
+      below /boot other than the ESP, an /etc/grub.d script that is not
+      a stock one).
+  49  root_not_default: / is not the default subvolume, or is not the
+      top-level subvolume (ID 5).
+
+In each case nothing switched and the procedure waits for a person.
+GRUB's own scripts (10_linux) add rootflags=subvol= whenever / is not
+the top-level subvolume, so a rollback by switching the default works
+only where / is the top-level subvolume (ID 5) and nothing pins it.

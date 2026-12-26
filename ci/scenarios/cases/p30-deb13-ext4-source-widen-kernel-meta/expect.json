@@ -1,0 +1,145 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=trixie",
+        "deb:target=deb13"
+      ]
+    },
+    "after_install_pezate_install": {
+      "state": "checked",
+      "paths_present": [
+        "install:exit=0",
+        "install:pezate-installed"
+      ]
+    },
+    "after_install_pezate_os": {
+      "state": "checked",
+      "paths_present": [
+        "installed-version:target=deb13"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    },
+    "after_deb_widen_facts": {
+      "state": "checked",
+      "paths_present": [
+        "kfacts:written"
+      ]
+    },
+    "after_deb_widen_setup": {
+      "state": "checked",
+      "paths_present": [
+        "setup:fetch-timer-stopped",
+        "setup:exec-answers",
+        "setup:done"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    },
+    "after_deb_widen_source": {
+      "state": "checked",
+      "paths_present": [
+        "widen:request-written",
+        "widen:facts-read",
+        "widen:facts-cover-binaries",
+        "widen:facts-installed-ok",
+        "widen:facts-fixed-ok",
+        "widen:feed-read=debian-tracker",
+        "widen:widening:records=1",
+        "widen:widening:records_not_installed=0",
+        "widen:plan-made",
+        "widen:affected-not-planned=0",
+        "widen:plan-file=present",
+        "widen:plan-steps-match",
+        "widen:fixed-is-source-ok",
+        "widen:fixed-unverified-ok",
+        "widen:fixed-is-source=bsdutils=epoch",
+        "widen:fixed-is-source=login=own",
+        "widen:fixed-unverified-step=login",
+        "widen:exec:auto_approved=0",
+        "widen:exec:approval_issued=0",
+        "widen:widening:kernel_unmatched=0"
+      ],
+      "paths_absent": [
+        "widen:request-none",
+        "widen:facts-unreadable",
+        "widen:facts-missing=*",
+        "widen:facts-extra=*",
+        "widen:facts-kernel-meta=present",
+        "widen:plan-refused=*",
+        "widen:plan-step-missing=*",
+        "widen:plan-step-extra=*",
+        "widen:plan-file=absent",
+        "widen:code=*",
+        "widen:fixed-is-source-differ=*",
+        "widen:fixed-is-source=*=bad",
+        "widen:fixed-unverified=bad",
+        "widen:fixed-unverified-differ",
+        "widen:fixed-unverified=none"
+      ]
+    },
+    "after_deb_widen_kernel": {
+      "state": "checked",
+      "paths_present": [
+        "kernel:request-written",
+        "kernel:facts-read",
+        "kernel:facts-advisories=0",
+        "kernel:code=running_kernel_fix_not_installed",
+        "kernel:said=running_kernel_fix_not_installed",
+        "kernel:running-summary=present",
+        "kernel:running-summary:reboot_fixes=false",
+        "kernel:running-summary:package-is-running-image",
+        "kernel:running-summary:highest-fixed-is-fed",
+        "kernel:meta-fact=linux-image-*",
+        "kernel:meta-facts-match-installed",
+        "kernel:meta-fact:kernel_fixed-is-fed",
+        "kernel:meta-fact:installed-is-dpkg",
+        "kernel:meta-fact:cves-are-fed",
+        "kernel:feed-read=debian-tracker",
+        "kernel:widening:records=1",
+        "kernel:widening:records_not_installed=0",
+        "kernel:widening:kernel_meta_missing=0",
+        "kernel:widening:kernel_unmatched=0",
+        "kernel:plan-made",
+        "kernel:plan-file=present",
+        "kernel:plan-steps-match",
+        "kernel:fixed-unverified=none",
+        "kernel:fixed-unverified-ok",
+        "kernel:planner=hand-off",
+        "kernel:hand-off-reason=outside_restore_scope",
+        "hand-off:stored",
+        "hand-off:reason=outside_restore_scope",
+        "hand-off:exec-event=1",
+        "show-refused:hand_off_not_approvable",
+        "kernel:exec:hand_off_stored=1",
+        "kernel:exec:plan_accepted=0",
+        "kernel:exec:auto_approved=0",
+        "kernel:exec:approval_issued=0"
+      ],
+      "paths_absent": [
+        "kernel:request-none",
+        "kernel:facts-unreadable",
+        "kernel:no-meta-to-step",
+        "kernel:meta-fact:absent",
+        "kernel:meta-facts-differ",
+        "kernel:meta-is-affected-package",
+        "kernel:running-summary=absent",
+        "kernel:code=running_kernel_unknown",
+        "kernel:plan-refused=*",
+        "kernel:plan-step-missing=*",
+        "kernel:plan-step-extra=*",
+        "kernel:planner=submitted",
+        "kernel:planner=submit-failed=*",
+        "kernel:planner=none",
+        "show-refused:shown",
+        "kernel:fixed-unverified-differ"
+      ]
+    }
+  }
+}

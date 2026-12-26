@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-setup-inspect"
+description = "Inspector of the first-time setup: collects a closed list of short, character-checked system facts and writes them as pezate-setup-facts/1 to its stdout pipe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-setup-inspect"
+path = "src/main.rs"
+
+# Runs as pezate-setup, started by pezate-setup-root through
+# pezate-setup-lower. No AI client, no network crate, no IPC or executor
+# crate, no setup-proposal reader: it only reads a few world-readable
+# files and directory listings and prints checked values.
+[dependencies]
+# The dpkg status database: name, version and status fields only.
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+# The unit names pezate refuses, and the unit type list.
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+# PR_SET_DUMPABLE in main (execve(2) sets it back to 1); the
+# non-blocking, no-link open and the fstat type check of each file read.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process"] }
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+# Tests only: FACTS_MAX must equal the launcher's limit.
+pezate-setup-root = { path = "../pezate-setup-root" }
+
+[lints]
+workspace = true

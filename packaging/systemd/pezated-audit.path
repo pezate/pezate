@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Starts the auditor when the executor writes its notice (a sequence
+# number only) after a procedure became pending. Installed as
+# /usr/lib/systemd/system/pezated-audit.path; enabled and started on the
+# first install only.
+
+[Unit]
+Description=pezate auditor trigger
+Documentation=https://github.com/pezate/pezate
+
+[Path]
+PathChanged=/run/pezate-exec/audit/notice
+Unit=pezated-audit.service
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,121 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=bookworm",
+        "deb:target=deb12"
+      ]
+    },
+    "after_install_pezate_install": {
+      "state": "checked",
+      "paths_present": [
+        "install:exit=0",
+        "install:pezate-installed"
+      ]
+    },
+    "after_install_pezate_os": {
+      "state": "checked",
+      "paths_present": [
+        "installed-version:target=deb12"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    },
+    "after_rules_dir_pass": {
+      "state": "checked",
+      "paths_present": [
+        "rules-dir:exit=0",
+        "rules-dir:refused=none",
+        "rules-dir:owner-line=polkitd",
+        "rules-dir:record-owner=polkitd",
+        "rules-dir:record-format=3",
+        "rules-dir:record-matches-line=yes",
+        "rules-dir:rules-file=0:0:644",
+        "rules-dir:pass-done"
+      ],
+      "paths_absent": [
+        "rules-dir:owner-line=none",
+        "rules-dir:owner-line=other",
+        "rules-dir:record-owner=none",
+        "rules-dir:record-owner=other",
+        "rules-dir:record-matches-line=no",
+        "rules-dir:owner-line=root",
+        "rules-dir:record-owner=root"
+      ]
+    },
+    "after_rules_dir_refusals": {
+      "state": "checked",
+      "paths_present": [
+        "refuse:shipped=polkitd-root-0700",
+        "refuse:polkitd-root-0750:exit=6",
+        "refuse:polkitd-root-0750:refused=rules_dir_wrong_mode",
+        "refuse:polkitd-root-0750:unchanged=yes",
+        "refuse:polkitd-root-0750:restored=yes",
+        "refuse:polkitd-polkitd-0700:exit=6",
+        "refuse:polkitd-polkitd-0700:refused=rules_dir_wrong_owner",
+        "refuse:polkitd-polkitd-0700:unchanged=yes",
+        "refuse:polkitd-polkitd-0700:restored=yes",
+        "refuse:unnamed-uid-root-0700:exit=6",
+        "refuse:unnamed-uid-root-0700:refused=rules_dir_wrong_owner",
+        "refuse:unnamed-uid-root-0700:unchanged=yes",
+        "refuse:unnamed-uid-root-0700:restored=yes",
+        "refuse:root-polkitd-0770:exit=6",
+        "refuse:root-polkitd-0770:refused=rules_dir_wrong_mode",
+        "refuse:root-polkitd-0770:unchanged=yes",
+        "refuse:root-polkitd-0770:restored=yes",
+        "refuse:parent-writable:exit=6",
+        "refuse:parent-writable:refused=polkit_dir_writable_by_others",
+        "refuse:parent-writable:unchanged=yes",
+        "refuse:parent-writable:restored=yes",
+        "refuse:final:exit=0",
+        "refuse:final:refused=none",
+        "refuse:final:owner-line=polkitd",
+        "refuse:final:record-format=3",
+        "refuse:final:record-owner=polkitd",
+        "refuse:final:record-matches-line=yes",
+        "refuse:final:rules-file=0:0:644",
+        "refuse:done"
+      ],
+      "paths_absent": [
+        "refuse:shipped=other",
+        "refuse:polkitd-root-0750:exit=0",
+        "refuse:polkitd-root-0750:refused=none",
+        "refuse:polkitd-root-0750:unchanged=no",
+        "refuse:polkitd-root-0750:restored=no",
+        "refuse:polkitd-root-0750:owner-line=polkitd",
+        "refuse:polkitd-root-0750:owner-line=root",
+        "refuse:polkitd-polkitd-0700:exit=0",
+        "refuse:polkitd-polkitd-0700:refused=none",
+        "refuse:polkitd-polkitd-0700:unchanged=no",
+        "refuse:polkitd-polkitd-0700:restored=no",
+        "refuse:polkitd-polkitd-0700:owner-line=polkitd",
+        "refuse:polkitd-polkitd-0700:owner-line=root",
+        "refuse:unnamed-uid-root-0700:exit=0",
+        "refuse:unnamed-uid-root-0700:refused=none",
+        "refuse:unnamed-uid-root-0700:unchanged=no",
+        "refuse:unnamed-uid-root-0700:restored=no",
+        "refuse:unnamed-uid-root-0700:owner-line=polkitd",
+        "refuse:unnamed-uid-root-0700:owner-line=root",
+        "refuse:root-polkitd-0770:exit=0",
+        "refuse:root-polkitd-0770:refused=none",
+        "refuse:root-polkitd-0770:unchanged=no",
+        "refuse:root-polkitd-0770:restored=no",
+        "refuse:root-polkitd-0770:owner-line=polkitd",
+        "refuse:root-polkitd-0770:owner-line=root",
+        "refuse:parent-writable:exit=0",
+        "refuse:parent-writable:refused=none",
+        "refuse:parent-writable:unchanged=no",
+        "refuse:parent-writable:restored=no",
+        "refuse:parent-writable:owner-line=polkitd",
+        "refuse:parent-writable:owner-line=root",
+        "refuse:final:owner-line=root",
+        "refuse:final:owner-line=none",
+        "refuse:final:record-owner=root"
+      ]
+    }
+  }
+}

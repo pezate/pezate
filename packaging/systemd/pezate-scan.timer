@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Starts the discovery scanner once a day, at a random time within an
+# hour, and after boot when a day was missed. Installed as
+# /usr/lib/systemd/system/pezate-scan.timer; enabled and started on the
+# first install, and on the upgrade that brings it.
+
+[Unit]
+Description=pezate discovery scanner, daily
+Documentation=https://github.com/pezate/pezate
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=pezate-scan.service
+
+[Install]
+WantedBy=timers.target

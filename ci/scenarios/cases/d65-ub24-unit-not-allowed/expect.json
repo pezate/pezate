@@ -1,0 +1,25 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submit-refused:none"
+      ],
+      "paths_absent": [
+        "submitted"
+      ]
+    }
+  },
+  "plan_audit_in_order": [
+    "plan_refused[code=unit_not_allowed]"
+  ],
+  "plan_audit_absent": [
+    "plan_made",
+    "plan_submitted",
+    "submit_failed"
+  ],
+  "audit_absent": [
+    "plan_accepted"
+  ],
+  "audit_chains": true
+}

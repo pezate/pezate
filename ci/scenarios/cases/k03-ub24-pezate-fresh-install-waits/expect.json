@@ -1,0 +1,35 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_settle": {
+      "state": "pending",
+      "packages": {
+        "nginx": "@FROM"
+      },
+      "units_active": [
+        "pezated-exec.service",
+        "pezate-fetch.timer",
+        "pezate-notify.path",
+        "pezate-notify.timer"
+      ],
+      "paths_absent": [
+        "/etc/polkit-1/rules.d/50-pezate.rules",
+        "/etc/pezate/polkit-applied"
+      ]
+    }
+  },
+  "status_warnings_contain": [
+    "polkit_rules_not_applied"
+  ],
+  "audit_in_order": [
+    "polkit_applied_check",
+    "plan_accepted",
+    "request_refused[op=approve,code=polkit_rules_not_applied]"
+  ],
+  "audit_absent": [
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "step_started"
+  ],
+  "audit_chains": true
+}

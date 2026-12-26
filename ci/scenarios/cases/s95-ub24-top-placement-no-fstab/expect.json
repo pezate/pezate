@@ -1,0 +1,79 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "start refused: no fstab line for the nested subvolume (not_in_fstab)",
+      "phases": {
+        "after_prepare": {
+          "paths_present": [
+            "placement-setup:fstab-line-removed",
+            "placement-setup:nested-subvolume",
+            "placement-setup:no-fstab",
+            "placement-setup:stack="
+          ]
+        },
+        "after_plan": {
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          },
+          "paths_present": [
+            "exec-start-refused",
+            "exec-unit:failed",
+            "exec-result:exit-code",
+            "exec-status:7",
+            "exec-start-detail:state_inside_snapshot:not_in_fstab",
+            "state:file-missing",
+            "audit:log-missing",
+            "status:rc=1",
+            "status-text:rc=1",
+            "status-text:executor_stopped",
+            "status-service:active=failed"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "exec-new-chain",
+            "audit:has-plan-accepted"
+          ]
+        }
+      }
+    },
+    {
+      "label": "start refused: the nested subvolume is not a mount in the sandbox (not_separately_mounted)",
+      "phases": {
+        "after_prepare": {
+          "paths_present": [
+            "placement-setup:fstab-line-removed",
+            "placement-setup:nested-subvolume",
+            "placement-setup:no-fstab",
+            "placement-setup:stack="
+          ]
+        },
+        "after_plan": {
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          },
+          "paths_present": [
+            "exec-start-refused",
+            "exec-unit:failed",
+            "exec-result:exit-code",
+            "exec-status:7",
+            "exec-start-detail:state_inside_snapshot:not_separately_mounted",
+            "state:file-missing",
+            "audit:log-missing",
+            "status:rc=1",
+            "status-text:rc=1",
+            "status-text:executor_stopped",
+            "status-service:active=failed"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "exec-new-chain",
+            "audit:has-plan-accepted"
+          ]
+        }
+      }
+    }
+  ]
+}

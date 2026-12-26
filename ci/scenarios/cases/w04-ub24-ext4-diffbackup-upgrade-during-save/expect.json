@@ -1,0 +1,147 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "keyring:test-key-appended"
+      ]
+    },
+    "after_dfb_base": {
+      "paths_present": [
+        "publish:same-files=yes",
+        "publish:newer=yes",
+        "publish:candidate=new"
+      ]
+    },
+    "after_dfb_arm_1": {
+      "paths_present": [
+        "watch:armed"
+      ]
+    },
+    "after_dfb_mid_1": {
+      "paths_present": [
+        "watch:stopped=yes",
+        "watch:result-at-stop=absent",
+        "save:state-before=activating",
+        "pkg:a=1.0",
+        "exec:before=active",
+        "upgrade:rc=0",
+        "upgrade:text=yes",
+        "upgrade:installed=new",
+        "exec:after=inactive",
+        "pkg:a-after=1.0",
+        "exec:later=inactive",
+        "status:executor-not-running=yes",
+        "after-start:exec=active",
+        "after-start:pkg:a=1.0"
+      ],
+      "paths_absent": [
+        "upgrade:refused-text=yes",
+        "save:state-after=activating",
+        "save:state-after=active",
+        "save:continued-by-test",
+        "after-start:state=approved",
+        "after-start:state=running",
+        "after-start:state=verifying",
+        "after-start:state=done",
+        "after-start:state=rolled_back"
+      ]
+    },
+    "after_dfb_round_1": {
+      "paths_present": [
+        "kind=upgrade-during-save",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "helper:restore:none",
+        "publish:same-files=yes",
+        "publish:newer=yes",
+        "publish:candidate=new"
+      ],
+      "paths_absent": [
+        "round:state=verifying",
+        "round:state=done",
+        "round:state=rolled_back",
+        "round:state=approved",
+        "round:state=running",
+        "round:state=awaiting_second"
+      ]
+    },
+    "after_dfb_arm_2": {
+      "paths_present": [
+        "exec:before=active",
+        "upgrade:rc=0",
+        "upgrade:text=no",
+        "upgrade:installed=new",
+        "exec:after=active"
+      ],
+      "paths_absent": [
+        "upgrade:refused-text=yes"
+      ]
+    },
+    "after_dfb_mid_2": {
+      "paths_present": [
+        "helper:save:none"
+      ]
+    },
+    "after_run_2": {
+      "state": "invalid",
+      "reason": "inventory_changed",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_2": {
+      "paths_present": [
+        "kind=upgrade-before-save",
+        "round:state=invalid",
+        "round:reason=inventory_changed",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "unit:a=active",
+        "store:plan-dir=no",
+        "helper:save:none",
+        "helper:restore:none"
+      ]
+    },
+    "after_dfb_arm_3": {
+      "paths_present": [
+        "watch:armed"
+      ]
+    },
+    "after_dfb_mid_3": {
+      "paths_present": [
+        "watch:stopped=yes",
+        "save:state-before=activating",
+        "pkg:a=1.0",
+        "remove-plain:rc=100",
+        "remove-plain:busy-refused=yes",
+        "remove-plain:pkg=ii",
+        "remove-plain:exec=active",
+        "remove-plain:save=activating",
+        "remove:rc=0",
+        "remove:force-text=yes",
+        "remove:pkg=rc",
+        "remove:helper=absent",
+        "remove:store=kept",
+        "remove:kept-line=yes",
+        "order:by-time=exec-first",
+        "order:exec:files=present",
+        "order:save:files=present",
+        "exec:after=inactive",
+        "pkg:a-after=1.0",
+        "order:save:exec=inactive"
+      ],
+      "paths_absent": [
+        "remove:refused-text=yes",
+        "remove:busy-refused=yes",
+        "save:continued-by-test",
+        "save:state-after=activating",
+        "save:state-after=active",
+        "remove:stopped-text=yes"
+      ]
+    }
+  },
+  "audit_absent": [
+    "auto_approved"
+  ]
+}

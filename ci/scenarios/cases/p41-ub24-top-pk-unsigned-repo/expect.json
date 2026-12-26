@@ -1,0 +1,60 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:unsigned",
+        "pkx:unsigned:candidate=1.1",
+        "pkx:unsigned:signed-source=absent"
+      ]
+    },
+    "after_pkx_facts": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:bus:format=json",
+        "pkx:bus:simulate:count=1",
+        "pkx:bus:simulate:flags=6",
+        "pkx:bus:simulate:package=scenario-synth-a:1.1:info=23",
+        "pkx:bus:simulate:package=scenario-synth-a:1.1:info=11",
+        "pkx:bus:simulate:exit=1",
+        "pkx:bus:apply:count=0",
+        "pkx:apply-result:count=0",
+        "pkx:state-to:invalid:unexpected_info"
+      ],
+      "paths_absent": [
+        "pkx:bus:*:error-code=*",
+        "pkx:state-to:running*",
+        "pkx:bus:*:signal=RepoSignatureRequired"
+      ],
+      "state": "invalid",
+      "reason": "unexpected_info"
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason": "unexpected_info",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_absent": [
+    "state_changed[to=running]",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=done]"
+  ],
+  "audit_chains": true
+}

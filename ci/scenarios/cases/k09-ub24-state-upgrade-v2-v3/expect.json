@@ -1,0 +1,45 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "before_upgrade": {
+      "state": "pending"
+    },
+    "after_upgrade": {
+      "state": "pending",
+      "paths_present": [
+        "executor-not-restarted"
+      ],
+      "paths_absent": [
+        "event:state_upgraded"
+      ]
+    },
+    "after_restart": {
+      "state": "pending",
+      "paths_present": [
+        "event:state_upgraded",
+        "show-allowed"
+      ],
+      "paths_absent": [
+        "show-refused:audit_missing"
+      ],
+      "units_active": [
+        "pezated-exec.service",
+        "pezate-fetch.timer",
+        "pezate-notify.path",
+        "pezate-notify.timer"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "daemon_start",
+    "state_upgraded"
+  ],
+  "audit_absent": [
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "step_started"
+  ],
+  "plan_audit_first": "audit_genesis_created",
+  "audit_chains": true
+}

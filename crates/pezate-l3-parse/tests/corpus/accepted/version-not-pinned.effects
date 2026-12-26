@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+tool dnf
+tool dpkg
+package install "libssl3"
+package install "openssl"
+package status "openssl"
+package upgrade "kernel-core.x86_64"
+package upgrade "python3-libs"

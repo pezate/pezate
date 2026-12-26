@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-exec-host"
+description = "The executor's real host: state on disk, file writes, sockets, and later D-Bus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "net"] }
+dbus = { version = "0.9.6", default-features = false }
+pezate-config = { path = "../pezate-config" }
+pezate-exec = { path = "../pezate-exec" }
+pezate-healthcheck = { path = "../pezate-healthcheck" }
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+# The boot configuration checks, its files and the mount table, shared
+# with the root rollback helper.
+pezate-rollback-host = { path = "../pezate-rollback-host" }
+# The md5sums comparison, shared with the discovery scanner.
+pezate-pkgverify = { path = "../pezate-pkgverify" }
+# openat2, with the component walk when a sandbox answers ENOSYS.
+pezate-safe-open = { path = "../pezate-safe-open" }
+# The deb822 reader of dpkg's status file, for the diff backup's facts
+# (the same reader the root helper uses).
+pezate-apt-index = { path = "../pezate-apt-index" }
+
+[lints]
+workspace = true

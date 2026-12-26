@@ -1,0 +1,63 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=noble",
+        "deb:target=ubuntu24.04"
+      ]
+    },
+    "after_install_pezate_accounts": {
+      "state": "checked",
+      "paths_present": [
+        "accounts:precreated",
+        "accounts:install-failed",
+        "accounts:said:setup-home-shell",
+        "accounts:said:not-configuring",
+        "accounts:said:not-configuring-full",
+        "accounts:named:pezate-setup",
+        "accounts:problem-lines=1",
+        "accounts:not-installed-ok",
+        "accounts:setup-shell-kept",
+        "accounts:marker-dir=absent",
+        "accounts:marker=absent",
+        "fixed:rc=0",
+        "fixed:problem-lines=0",
+        "fixed:said:review-config",
+        "fixed:dpkg-status=install-ok-installed",
+        "fixed:marker-dir=absent",
+        "fixed:marker=absent",
+        "fixed:unit-enabled:pezated-exec.service=enabled",
+        "fixed:unit-active:pezated-exec.service=active",
+        "fixed:unit-enabled:pezate-fetch.timer=enabled",
+        "fixed:unit-active:pezate-fetch.timer=active",
+        "fixed:unit-enabled:pezate-notify.path=enabled",
+        "fixed:unit-active:pezate-notify.path=active",
+        "fixed:unit-enabled:pezate-notify.timer=enabled",
+        "fixed:unit-active:pezate-notify.timer=active",
+        "primary:precreated",
+        "primary:install-failed",
+        "primary:intruder-named",
+        "primary:said:not-configuring",
+        "primary-fixed:rc=0",
+        "primary-fixed:dpkg-status=install-ok-installed"
+      ],
+      "paths_absent": [
+        "accounts:named-other",
+        "accounts:installed-ok",
+        "accounts:unit-enabled:*=enabled",
+        "accounts:unit-active:*=active",
+        "accounts:socket-present:*",
+        "accounts:cron-deny-has-setup",
+        "accounts:said:review-config",
+        "fixed:said:not-configuring",
+        "*:said:marker-not-written",
+        "primary:skipped",
+        "primary-fixed:skipped-installed",
+        "primary-fixed:said:not-configuring"
+      ]
+    }
+  }
+}

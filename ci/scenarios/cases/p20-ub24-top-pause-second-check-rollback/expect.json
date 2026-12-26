@@ -1,0 +1,114 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pz_pause": {
+      "state": "verifying",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "pz:state-at-pause=verifying",
+        "pause:exit=0",
+        "pause:ok",
+        "status-json:paused=true",
+        "status-json:paused-by-uid=0",
+        "status-json:paused-at=set",
+        "status-warning:second_check_paused",
+        "status-text:second-check-paused-hint",
+        "status-text:paused-since-by=root",
+        "status-text:paused-since-top",
+        "status-text:paused-since-time=json",
+        "audit:paused=1",
+        "audit:paused-already=0",
+        "audit:notify-paused=1"
+      ],
+      "paths_absent": [
+        "pause:refused:*",
+        "status-text:no-paused-since"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_pz_held": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "status-json:paused=true",
+        "status-json:paused-by-uid=0",
+        "status-text:paused-since-by=root",
+        "status-text:paused-since-top",
+        "status-text:paused-since-time=json",
+        "audit:paused-before-second-check",
+        "resume:exit=1",
+        "resume:refused:host_blocked",
+        "held-status-json:paused=true",
+        "held-status-json:paused-by-uid=0",
+        "held-status-text:paused-since-by=root",
+        "held-audit:resumed=0",
+        "audit:resumed-before-rolling-back=0"
+      ],
+      "paths_absent": [
+        "resume:ok",
+        "status-warning:second_check_paused",
+        "held-status-warning:second_check_paused"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    },
+    "after_pz_resume": {
+      "state": "rolled_back",
+      "paths_present": [
+        "before-status-json:paused=true",
+        "before-status-json:paused-by-uid=0",
+        "before-status-text:paused-since-by=root",
+        "before-status-text:paused-since-time=json",
+        "resume1:exit=0",
+        "resume1:ok",
+        "mid-status-json:paused=false",
+        "mid-status-json:paused-by-uid=none",
+        "mid-status-json:paused-at=none",
+        "mid-status-text:no-paused-since",
+        "resume2:exit=0",
+        "resume2:ok",
+        "after-status-json:paused=false",
+        "after-status-text:no-paused-since",
+        "after-audit:resumed=2",
+        "after-audit:resumed-not-paused=1"
+      ],
+      "paths_absent": [
+        "resume1:refused:*",
+        "resume2:refused:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "paused[op=pause,uid=0,paused_by_uid=0,already_paused=None]",
+    "notify_queued[kind=paused]",
+    "second_check_due",
+    "state_changed[from=verifying,to=rolling_back,failure=second_check_failed]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "request_refused[code=host_blocked]",
+    "state_changed[to=rolled_back]",
+    "resumed[op=resume,uid=0,was_paused=True]",
+    "resumed[op=resume,uid=0,was_paused=False]"
+  ],
+  "audit_absent": [
+    "paused[already_paused=True]",
+    "state_changed[to=invalid]",
+    "state_changed[to=needs_attention]",
+    "plan_refused"
+  ],
+  "audit_chains": true
+}

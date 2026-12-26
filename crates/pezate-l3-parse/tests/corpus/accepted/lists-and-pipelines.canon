@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='is-active'
+readonly v2='app'
+readonly v3='reload'
+readonly v4='listen 80'
+readonly v5='/etc/app/app.conf'
+readonly v6='/etc/os-release'
+readonly v7='^ID='
+readonly v8='1'
+readonly v9='/tmp/os-id'
+readonly v10='x'
+readonly v11='/etc/hosts'
+readonly v12='/tmp/err'
+readonly v13='/tmp/sums'
+systemctl "${v1}" "${v2}" && systemctl "${v3}" "${v2}" || true
+! grep -q -e "${v4}" "${v5}"
+cat "${v6}" | grep -e "${v7}" | head -n "${v8}" > "${v9}" 2>&1
+grep -c "${v10}" "${v11}" && true | wc -l >&2
+true
+true
+true
+sha256sum < "${v5}" 2> "${v12}" >> "${v13}"

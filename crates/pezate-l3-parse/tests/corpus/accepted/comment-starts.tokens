@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:72 newline
+4:76 newline
+5:1 word bare"true"
+5:5 op Semi
+5:8 newline
+6:1 word bare"true"
+6:8 newline
+7:1 word bare"true"
+7:5 op Semi
+7:17 newline
+8:1 word bare"cat"
+8:5 word bare"--"
+8:8 word sq"a #b"
+8:15 word dq(lit"#")
+8:19 word dq(lit"a#b")
+8:24 newline

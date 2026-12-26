@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:74 newline
+4:67 newline
+5:72 newline
+6:1 word bare"set"
+6:5 word bare"-euo"
+6:10 word bare"pipefail"
+6:18 newline
+7:1 word bare"conf=/etc/nginx/conf.d/app.conf"
+7:32 newline
+8:1 word bare"mkdir"
+8:7 word bare"-p"
+8:10 word bare"--"
+8:13 word bare"/etc/nginx/conf.d"
+8:30 newline
+9:1 word bare"tee"
+9:5 word bare"--"
+9:8 word dq(param($conf))
+9:16 redir Out
+9:18 word bare"/dev/null"
+9:28 heredoc "EOF" "server {\n\tlisten 8080;\n\tserver_name app.example.test;\n\tlocation / {\n\t\tproxy_pass http://127.0.0.1:9000;\n\t}\n}\n"
+9:35 newline
+18:1 word bare"cat"
+18:5 heredoc "EOF" "LOG_LEVEL=info\n"
+18:13 redir Append
+18:16 word bare"/etc/app/env"
+18:28 newline
+21:1 word bare"if"
+21:4 op DoubleLBracket
+21:7 word bare"-f"
+21:10 word dq(param($conf))
+21:18 op DoubleRBracket
+21:20 op Semi
+21:22 word bare"then"
+21:26 newline
+22:3 word bare"systemctl"
+22:13 word bare"reload"
+22:20 word bare"nginx.service"
+22:33 newline
+23:1 word bare"fi"
+23:3 newline

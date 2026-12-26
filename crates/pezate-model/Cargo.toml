@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-model"
+description = "The model interface and the recorded backend, shared by the planner and the auditor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Only the model interface (Model, Recorded, request_key) and the strict
+# JSON check the recorded backend uses. The readers of untrusted input
+# (advisories, feeds, prompts, the model's answer) stay in the program
+# that reads them. The executor never links this crate. Recordings are
+# opened through pezate-safe-open (rustix only); rustix's process feature
+# gives the default expected owner (geteuid).
+
+[dependencies]
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-safe-open = { path = "../pezate-safe-open" }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process"] }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[lints]
+workspace = true

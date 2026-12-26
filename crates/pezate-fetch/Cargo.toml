@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-fetch"
+description = "The fetcher: downloads the collector's vulnerability sources from fixed HTTPS URLs into its input directory, without parsing them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-fetch"
+path = "src/main.rs"
+
+[dependencies]
+pezate-auditlog = { path = "../pezate-auditlog" }
+pezate-config = { path = "../pezate-config" }
+pezate-plan-model = { path = "../pezate-plan-model", features = ["feed"] }
+pezated-collect = { path = "../pezated-collect" }
+# The run lock (flock on fetch.lock), as the collector opens its files.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+openssl = "0.10.72"
+
+[lints]
+workspace = true

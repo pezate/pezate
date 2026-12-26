@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cp
+tool ln
+tool mv
+write exact ln "/etc/app-profile.sh"
+write or-inside mv "/etc/cron.d/app-cleanup"
+write or-inside cp "/etc/systemd/system"
+write exact mv "/srv/app/app-cleanup"
+write or-inside ln "/srv/app/bin-app"
+write tree cp "/usr/lib"
+link "/etc/app-profile.sh" "/etc/profile.d/app.sh"
+link "/srv/app/bin-app" "/usr/local/bin/app"
+read mv "/srv/app/app-cleanup"
+read cp "/srv/app/app.service"
+read cp "/srv/app/lib"
+flag recursive_write
+flag data_to_code_path

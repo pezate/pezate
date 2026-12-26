@@ -1,0 +1,33 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_status_hints": {
+      "state": "checked",
+      "paths_present": [
+        "status-hints:admin-group-exists",
+        "nogroup:not-in-admin-group",
+        "nogroup:status-rc=1",
+        "nogroup:denied-sentence",
+        "admin:in-admin-group",
+        "admin:status-rc=0",
+        "admin:executor-running",
+        "provoked:collector-status-file:missing",
+        "provoked:check-line:collector_status_missing",
+        "provoked:check-unit:pezate-fetch.timer:cat-rc=0",
+        "provoked:check-unit:pezated-collect.service:cat-rc=0",
+        "provoked:collector-status-file:restored",
+        "status-hints:done"
+      ],
+      "paths_absent": [
+        "nogroup:in-admin-group",
+        "nogroup:plain-connect-failed",
+        "nogroup:executor-running",
+        "admin:not-in-admin-group",
+        "admin:connect-failed",
+        "*:check-unit:*:cat-rc=[1-9]*",
+        "provoked:check-unit:pezated-collect.timer:*",
+        "provoked:skipped-no-status-file"
+      ]
+    }
+  }
+}

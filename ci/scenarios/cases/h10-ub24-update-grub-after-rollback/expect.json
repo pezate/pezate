@@ -1,0 +1,173 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "pinned-after-update-grub: update-grub from the rolled-back snapshot added rootflags=subvol=<that snapshot>, and the second rollback did not take effect",
+      "phases": {
+        "before_rb1": {
+          "state": "checked",
+          "paths_present": [
+            "cmdline:rootflags=none",
+            "grubcfg:rootflags=none",
+            "fstab-root:subvol=none",
+            "default:kind=plain",
+            "root:is-default",
+            "marker:M2"
+          ],
+          "paths_absent": [
+            "marker:M1"
+          ]
+        },
+        "after_rb1_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_rb1_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "outcome:rollback-effective",
+            "cmdline:rootflags=none",
+            "default:kind=snapshot",
+            "root:is-default",
+            "marker:M1"
+          ],
+          "paths_absent": [
+            "marker:M2"
+          ]
+        },
+        "before_rb2": {
+          "state": "checked",
+          "paths_present": [
+            "marker:M4",
+            "marker:M1"
+          ],
+          "paths_absent": [
+            "marker:M3",
+            "marker:M2"
+          ]
+        },
+        "after_rb2_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_regen": {
+          "state": "checked",
+          "paths_present": [
+            "grubcfg:rootflags-kind=snapshot",
+            "grubcfg:rootflags-is-mounted-root"
+          ],
+          "paths_absent": [
+            "grubcfg:rootflags=none",
+            "grubcfg:rootflags-kind=none",
+            "grubcfg:rootflags-kind=plain",
+            "grubcfg:rootflags-kind=subvolid",
+            "grubcfg:rootflags-not-mounted-root"
+          ]
+        },
+        "after_rb2_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "outcome:rollback-ineffective-pinned",
+            "cmdline:rootflags-kind=snapshot",
+            "cmdline:rootflags-is-mounted-root",
+            "mount:same-as-rb1-root",
+            "default:kind=snapshot",
+            "root:not-default",
+            "marker:M4"
+          ],
+          "paths_absent": [
+            "marker:M3"
+          ]
+        }
+      }
+    },
+    {
+      "label": "not-pinned: update-grub added no rootflags, and the second rollback took effect",
+      "phases": {
+        "before_rb1": {
+          "state": "checked",
+          "paths_present": [
+            "cmdline:rootflags=none",
+            "grubcfg:rootflags=none",
+            "fstab-root:subvol=none",
+            "default:kind=plain",
+            "root:is-default",
+            "marker:M2"
+          ],
+          "paths_absent": [
+            "marker:M1"
+          ]
+        },
+        "after_rb1_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_rb1_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "outcome:rollback-effective",
+            "cmdline:rootflags=none",
+            "default:kind=snapshot",
+            "root:is-default",
+            "marker:M1"
+          ],
+          "paths_absent": [
+            "marker:M2"
+          ]
+        },
+        "before_rb2": {
+          "state": "checked",
+          "paths_present": [
+            "marker:M4",
+            "marker:M1"
+          ],
+          "paths_absent": [
+            "marker:M3",
+            "marker:M2"
+          ]
+        },
+        "after_rb2_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_regen": {
+          "state": "checked",
+          "paths_present": [
+            "grubcfg:rootflags=none"
+          ],
+          "paths_absent": [
+            "grubcfg:rootflags-kind=snapshot",
+            "grubcfg:rootflags-kind=plain",
+            "grubcfg:rootflags-kind=subvolid"
+          ]
+        },
+        "after_rb2_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "outcome:rollback-effective",
+            "cmdline:rootflags=none",
+            "mount:differs-from-rb1-root",
+            "default:kind=snapshot",
+            "root:is-default",
+            "marker:M3"
+          ],
+          "paths_absent": [
+            "marker:M4"
+          ]
+        }
+      }
+    }
+  ]
+}

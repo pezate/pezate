@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The fetcher, one run per start: downloads the configured vulnerability
+# sources by HTTPS and stores them, unparsed, in
+# /var/lib/pezate-collect/input for the collector. It parses nothing: the
+# collector, which has no network, reads and checks what it fetched, so
+# that a parsing bug never sits next to a network connection. Installed as
+# /usr/lib/systemd/system/pezate-fetch.service. Static (no [Install]):
+# pezate-fetch.timer starts it.
+#
+# Whether it fetched, found nothing new, or failed, the collector runs
+# next (OnSuccess= and OnFailure=): after a failure it works from the
+# files already in input/, and its status file records that the fetch
+# failed.
+#
+# First fill: while the fetcher still has entries to fetch (at most 1,000
+# per run, one request at a time at least 0.2 s apart) and the run had
+# no failure, it exits with 3. That counts as success, and the unit
+# starts it again 30 s later; the fetcher itself keeps 5 minutes between
+# the starts of two fill runs, so a first fill usually takes 2 to 3 hours
+# (about 2.5 hours in our tests). 429, 5xx and other failures exit with 2; a run
+# whose only failures are sources it could not reach (no name
+# resolution, no connection, or a time limit before the connection was
+# made) exits with 193, a value no C library, LSB, sysexits.h or
+# systemd exit code uses. Both leave the unit failed, and the hourly
+# timer takes over again. One run at a time, as it is one unit.
+
+[Unit]
+Description=pezate fetcher (one run)
+Documentation=https://github.com/pezate/pezate
+OnSuccess=pezated-collect.service
+OnFailure=pezated-collect.service
+StartLimitIntervalSec=1h
+# Up to twelve fill runs (5 minutes apart) and the hourly timer within
+# one hour, with room to spare.
+StartLimitBurst=15
+
+[Service]
+# Not oneshot: systemd refuses RestartForceExitStatus= for Type=oneshot
+# (checked with systemd 255). RuntimeMaxSec= bounds the run instead of
+# TimeoutStartSec=.
+Type=exec
+# The collector's user: input/ belongs to it, and the collector checks
+# that. Network and parsing are split by unit, not by user.
+User=pezate-collect
+Group=pezate-collect
+ExecStart=/usr/libexec/pezate/pezate-fetch
+SuccessExitStatus=3
+RestartForceExitStatus=3
+RestartSec=30s
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0077
+# The fetcher's own per-host spread (fixed, 0 to 600 s) before the first
+# request (not before the later runs of a fill) and its own 270 s limit
+# on a run come first; this is the outer limit.
+RuntimeMaxSec=30min
+
+# Filesystem: read-only except input/ (what it fetched) and fetch/ (its
+# own record, such as ETags). Both come from tmpfiles.d. It reads
+# /etc/machine-id, /etc/resolv.conf, /etc/hosts, /etc/nsswitch.conf and
+# the CA certificates in /etc/ssl/certs.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate-collect/input /var/lib/pezate-collect/fetch
+ProtectHome=yes
+# It never reaches the system bus. "-": no error where a path does not
+# exist.
+InaccessiblePaths=-/run/dbus/system_bus_socket -/var/run/dbus/system_bus_socket
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+# It checks no owner of another user, so a user namespace that maps only
+# its own user takes nothing from it.
+PrivateUsers=yes
+
+# Network: as pezate-notify.service, and also never to private
+# addresses (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10,
+# fc00::/7): the fetcher only reaches public sources, never anything
+# inward. IP only (no AF_UNIX or AF_NETLINK sockets); the fetcher's own
+# address check (the same code as the notifier's, with fixed https URLs,
+# port 443, no redirects and no proxy) is the real guard, as these lines
+# need cgroup BPF. 127.0.0.53, the systemd-resolved stub, is opened for
+# name resolution only. A host whose DNS server is a private or metadata
+# address (no systemd-resolved) cannot resolve names from this unit; see
+# "Name resolution" in packaging/README: use systemd-resolved, or add that
+# one nameserver address with a drop-in.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressAllow=127.0.0.53/32
+# fe80::/10 in full: systemd expands link-local to fe80::/64 only.
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 240.0.0.0/4 ::/128 fd00:ec2::254/128 169.254.169.254/32 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Downloads the feeds; the limit keeps a feed that is larger than
+# expected from taking the memory of the whole host.
+MemoryMax=1G
+# No swap either (systemd.resource-control(5)): on a host with swap the
+# run would otherwise move its excess to swap and slow the host instead
+# of being stopped at the limit.
+MemorySwapMax=0
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (u15).
+[allow]
+packages = ["scenario-diff-a"]
+packages_all_security = false
+units = ["scenario-diff-a.service"]
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# The synthetic 2.0 service fails after 20 seconds; the second check
+# comes later, which leaves time to change the host while verifying.
+second_check_after = "60s"
+
+[repositories]
+# The synthetic repository is served from /srv/pezate-test/diffbackup.
+official = ["_srv_pezate-test_"]
+
+[snapshot]
+# Experimental; only when written, on a host declared PL0.
+backend = "diff-backup"
+
+[host]
+protection_level = "PL0"

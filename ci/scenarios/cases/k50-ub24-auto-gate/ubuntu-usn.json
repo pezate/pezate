@@ -1,0 +1,56 @@
+{
+  "USN-9999-801": {
+    "id": "USN-9999-801",
+    "cves": [
+      "CVE-2026-19801"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "pzt-sec-demo": {
+            "pocket": "security",
+            "version": "1.0-1ubuntu0.1"
+          }
+        }
+      }
+    }
+  },
+  "USN-9999-802": {
+    "id": "USN-9999-802",
+    "cves": [
+      "CVE-2026-19802"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "pzt-sec-demo-all": {
+            "pocket": "security",
+            "version": "1.0-1ubuntu0.1"
+          }
+        }
+      }
+    }
+  },
+  "USN-9999-803": {
+    "id": "USN-9999-803",
+    "cves": [
+      "CVE-2026-19803"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "postgresql-pzt-sec-demo": {
+            "pocket": "security",
+            "version": "1.0-1ubuntu0.1"
+          }
+        }
+      }
+    }
+  }
+}

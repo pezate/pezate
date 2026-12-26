@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/srv/app/incoming'
+readonly v2='/etc/sudoers'
+readonly v3='/var/backups/sudoers'
+readonly v4='/srv/app/app.conf'
+readonly v5='/etc'
+readonly v6='/etc/app/pam-app.bak'
+readonly v7='/var/backups/pam-app'
+readonly v8='/etc/app/app.conf'
+readonly v9='/srv/app/releases/2.1'
+readonly v10='/srv/app/current'
+readonly v11='/srv/app/new.conf'
+readonly v12='/srv/app'
+readonly v13='/var/lib'
+f1() {
+  cp -- "${1}" "${v1}"
+}
+cp -p -- "${v2}" "${v3}"
+cp -- "${v4}" "${v5}"
+mv -- "${v6}" "${v7}"
+ln -s -- "${v8}" "${v4}"
+ln -sfT -- "${v9}" "${v10}"
+f1 "${v11}"
+cp -a -- "${v12}" "${v13}"

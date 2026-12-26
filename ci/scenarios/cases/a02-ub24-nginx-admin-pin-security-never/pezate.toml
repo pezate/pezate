@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests.
+[allow]
+packages = ["nginx", "nginx-common"]
+packages_all_security = false
+units = ["nginx.service"]
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Short, so the scenario does not wait the default five minutes.
+second_check_after = "30s"
+
+[repositories]
+# The test repositories stand in for the official update channel in
+# these scenarios. The image serves them from /srv/pezate-test/<name> in
+# the dists/ layout; apt names their lists from that path. The Ubuntu
+# suites the image was installed from are listed as well, as the default
+# (the sources the OS installed) would list them on a stock host: the
+# installed nginx comes from noble-updates and noble-security, and an
+# upgrade of a version found there is not a locally rebuilt package.
+official = [
+    "archive.ubuntu.com_ubuntu_dists_noble_",
+    "archive.ubuntu.com_ubuntu_dists_noble-updates_",
+    "archive.ubuntu.com_ubuntu_dists_noble-backports_",
+    "security.ubuntu.com_ubuntu_dists_noble-security_",
+    "_srv_pezate-test_",
+]
+
+# Scenario hosts declare a preview protection level.
+[host]
+protection_level = "PL1"

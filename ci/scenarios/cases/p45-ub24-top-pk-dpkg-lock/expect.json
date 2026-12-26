@@ -1,0 +1,78 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:lock",
+        "pkx:lock:holder-started"
+      ]
+    },
+    "after_pkx_facts": {
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:bus:format=json",
+        "pkx:lock:holder-ended",
+        "pkx:lock:trigger=seen",
+        "pkx:lock:frontend=taken",
+        "pkx:lock:dpkg=taken",
+        "pkx:lock:released=yes",
+        "pkx:apply-result:count=1",
+        "pkx:bus:apply:count=1",
+        "pkx:bus:apply:flags=2",
+        "pkx:lock:apply-result-while-held=yes",
+        "pkx:lock:apply-result-code=pk_locked",
+        "pkx:bus:apply:hint=interactive=false",
+        "pkx:bus:apply:error-code=26",
+        "pkx:bus:apply:exit=2",
+        "pkx:apply:code=pk_locked",
+        "pkx:apply:started=true",
+        "pkx:apply:settled=true",
+        "pkx:apply:cancel-asked=false",
+        "pkx:apply:packages-seen=0",
+        "pkx:apply:seconds<=300",
+        "pkx:state-to:rolling_back:pk_locked",
+        "pkx:state-to:awaiting_reboot:pk_locked"
+      ],
+      "state": "awaiting_reboot",
+      "reason": "pk_locked",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_absent": [
+        "pkx:bus:apply:count=[02-9]*",
+        "pkx:lock:*missed*",
+        "pkx:bus:apply:cancel-called"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "reason": "pk_locked",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=running]",
+    "snapshot_recorded",
+    "package_apply_result[code=pk_locked]",
+    "package_manager_wait[after=pk_locked,result=free]",
+    "state_changed[from=running,to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "state_changed[to=done]",
+    "package_apply_result[code=ok]"
+  ],
+  "audit_chains": true
+}

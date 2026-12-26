@@ -1,0 +1,59 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "needrestart:version=*"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_nr_baseline": {
+      "state": "checked",
+      "paths_present": [
+        "nr:conf-shipped",
+        "nr:conf-unmodified",
+        "nr:preload-mapped=pezated-exec.service",
+        "nr:preload-mapped=scenario-synth-user.service",
+        "nr:active=pezated-exec.service"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-lib": "@TO",
+        "scenario-synth-user": "1.0"
+      }
+    },
+    "after_nr_check": {
+      "state": "checked",
+      "paths_present": [
+        "nr:pezate-unchanged=pezated-exec.service",
+        "nr:pezate-all-unchanged",
+        "nr:other-restarted=scenario-synth-user.service",
+        "nr:exec-maps-deleted",
+        "nr:audit-restarted=scenario-synth-user.service"
+      ],
+      "paths_absent": [
+        "nr:pezate-restarted=*",
+        "nr:audit-restarted=pezate*",
+        "nr:audit-restarted=bad",
+        "nr:audit-none",
+        "nr:audit-skipped=*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "units_restarted_outside",
+    "state_changed[to=verifying]",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused"
+  ]
+}

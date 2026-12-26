@@ -1,0 +1,23 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_swapprobe": {
+      "state": "checked",
+      "paths_present": ["swapprobe:done"]
+    }
+  },
+  "outcomes": [
+    {
+      "label": "snapshot-refused-with-swapfile: a swap file is active on / and a snapshot of / is refused",
+      "phases": {"after_swapprobe": {"state": "checked", "paths_present": ["swap:file-active", "btrfs-snapshot:refused"]}}
+    },
+    {
+      "label": "snapshot-ok-with-swapfile: a swap file is active on / and a snapshot of / works",
+      "phases": {"after_swapprobe": {"state": "checked", "paths_present": ["swap:file-active", "btrfs-snapshot:ok"]}}
+    },
+    {
+      "label": "no-swapfile: no swap file is active",
+      "phases": {"after_swapprobe": {"state": "checked", "paths_present": ["swap:no-file-active"]}}
+    }
+  ]
+}

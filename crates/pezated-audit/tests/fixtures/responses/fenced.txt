@@ -1,0 +1,3 @@
+```json
+{"marks":[{"step":2,"line":4,"kind":"writes_sensitive"},{"step":2,"line":0,"kind":"data_as_code"},{"step":1,"line":0,"kind":"unclear"}]}
+```

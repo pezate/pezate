@@ -1,0 +1,39 @@
+{
+  "USN-9999-960": {
+    "id": "USN-9999-960",
+    "cves": [
+      "CVE-2026-19960"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "scenario-synth-a": {
+            "pocket": "security",
+            "version": "@TO:scenario-synth-a@"
+          }
+        }
+      }
+    }
+  },
+  "USN-9999-961": {
+    "id": "USN-9999-961",
+    "cves": [
+      "CVE-2026-19961",
+      "CVE-2026-19962"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "@KERNEL_NEW_PACKAGE@": {
+            "pocket": "security",
+            "version": "@KERNEL_NEW_VERSION@"
+          }
+        }
+      }
+    }
+  }
+}

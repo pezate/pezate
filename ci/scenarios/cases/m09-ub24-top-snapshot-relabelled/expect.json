@@ -1,0 +1,62 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_snap_extra": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "snap-extra:made",
+        "snap-extra:label=pp-20261122-0099"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_rollback": {
+      "state": "needs_attention",
+      "reason": "not_latest",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "extra-older-than-plan-snapshot",
+        "rollback-tamper:relabel-older",
+        "state-snapshot:set-to-extra",
+        "helper:not_latest",
+        "snapper:unchanged",
+        "default:unchanged"
+      ],
+      "paths_absent": [
+        "snapper:changed",
+        "default:changed",
+        "helper:rolled_back",
+        "manual-rollback:refused:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "snapshot_recorded",
+    "state_changed[to=done]",
+    "rollback_issued",
+    "rollback_accepted",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=not_latest]",
+    "state_changed[to=needs_attention,reason=not_latest]"
+  ],
+  "audit_absent": [
+    "rollback_refused",
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=rollback_outcome_unknown]"
+  ],
+  "audit_chains": true
+}

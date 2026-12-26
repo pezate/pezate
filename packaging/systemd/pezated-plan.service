@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The planner, a batch job: one run makes at most one procedure and
+# submits it to the executor's plan.sock, then exits. Installed as
+# /usr/lib/systemd/system/pezated-plan.service. Static (no [Install]): it
+# is started after each successful collector run (OnSuccess= in the
+# collector's unit) or by an administrator. It has no timer of its own; the
+# schedule belongs to the collector's timer.
+#
+# The model is reached at [ai] endpoint in /etc/pezate/pezate.toml (one
+# OpenAI-compatible endpoint over https) with the key below. Before any
+# network request the planner checks its setup: with no endpoint, no
+# model or no key it exits 1 (ai_endpoint_missing, ai_model_missing,
+# ai_key_missing; the code is in its status file and on stderr as
+# "model setup: <code>"). When there is nothing to plan it calls no model
+# and exits 0, so an unset [ai] costs nothing on a quiet host.
+
+[Unit]
+Description=pezate planner (one run)
+Documentation=https://github.com/pezate/pezate
+After=pezated-exec.service
+# Bounds how often it can be started (by hand or by the collector). The
+# collector may run up to fifteen times an hour during a first fill;
+# this is the same limit as pezated-collect.service.
+StartLimitIntervalSec=1h
+StartLimitBurst=15
+# Without the key file (see LoadCredential= below) the run is skipped,
+# not failed: systemd.unit(5) says an unmet condition skips the start and
+# does not put the unit in the "failed" state. Without this line systemd
+# would stop each run with status=243/CREDENTIALS, and a new host (no key
+# yet) would show a failed planner after every collector run. Keep the
+# path the same as in LoadCredential=. `pezate status` shows the skip as
+# ai_key_not_placed (from ConditionResult= in systemctl show).
+ConditionPathExists=/etc/pezate/ai.d/api-key
+
+[Service]
+Type=oneshot
+User=pezate
+Group=pezate
+# The model endpoint's API key: root puts it in /etc/pezate/ai.d/api-key
+# (root:root 0600, in a root-only directory). systemd copies it for each
+# run to a private credentials directory, and the planner reads only
+# $CREDENTIALS_DIRECTORY/ai-api-key; the planner cannot open the
+# original. Never put the key in Environment= or SetCredential=. When
+# the file is missing, ConditionPathExists= above skips the run before
+# this line is reached.
+LoadCredential=ai-api-key:/etc/pezate/ai.d/api-key
+# No core dumps: a dump of the planner would hold the key and the
+# request bytes.
+LimitCORE=0
+# The advisories come from the collector's feeds, for the host's release
+# (VERSION_CODENAME in /etc/os-release). The feeds must belong to the
+# uid of pezate-collect, looked up in /etc/passwd: neither is given as an
+# argument, since the codename and the uid differ from host to host.
+ExecStart=/usr/libexec/pezate/pezated-plan --feed-dir /var/lib/pezate-collect/feeds
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0027
+# Covers the model calls (configured timeout and retries) with margin.
+TimeoutStartSec=17min
+
+# Filesystem: read-only except its state directory. It reads
+# /etc/pezate/pezate.toml, /run/pezate-exec/host_id (written by
+# pezated-exec, owned by pezate-exec), /etc/os-release,
+# /etc/passwd, the package database and the collector's feeds in
+# /var/lib/pezate-collect/feeds (as a member of the group pezate-collect,
+# from sysusers.d; ProtectSystem=strict leaves /var/lib readable and no
+# InaccessiblePaths= hides it), the scanner's summary in
+# /var/lib/pezate-scan/plan (group pezate), dpkg's lists of each
+# affected package's configuration files in /var/lib/dpkg/info, and the
+# mode and owner of those files under /etc and the directories above them
+# (looked at without being opened), the package lists apt downloaded in
+# /var/lib/apt/lists (the *_Packages files and their release files, for
+# the newest version of each affected package; world-readable, never
+# sent to the model), and connects to
+# /run/pezate-exec/plan/plan.sock. The scanner's full facts, with paths
+# and names, are for people only and hidden here as well.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate
+InaccessiblePaths=-/var/lib/pezate-scan/admin
+# The planner uses no D-Bus: the system bus socket is hidden as for
+# pezate-fetch and pezate-notify, since AF_UNIX stays allowed for
+# plan.sock.
+InaccessiblePaths=-/run/dbus/system_bus_socket -/var/run/dbus/system_bus_socket
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# Network: the same deny list as pezate-fetch.service: never the local,
+# link-local, metadata, multicast or private addresses. Public addresses
+# stay open, as the production model backend will reach the endpoint set
+# in [ai] of the configuration, which this static file cannot know; a
+# narrower list from the configuration is to come as a drop-in written
+# by pezate-config-apply. 127.0.0.53, the systemd-resolved stub, is
+# opened for name resolution only. These lines need cgroup BPF; a refused
+# connection times out rather than failing at once. AF_UNIX stays for
+# the executor's socket, which IP lines do not cover.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressAllow=127.0.0.53/32
+# fe80::/10 in full: systemd expands link-local to fe80::/64 only.
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 240.0.0.0/4 ::/128 fd00:ec2::254/128 169.254.169.254/32 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# No PrivateUsers=: a user namespace that maps only the unit's own user
+# and group would show the feeds' owner, pezate-collect, as nobody, and
+# the planner refuses feeds that do not belong to the collector's uid.
+# PrivateUsers=identity keeps the uids, but only newer systemd has it
+# (to be checked: from v257), not the systemd of Debian 12 or Ubuntu
+# 24.04. Use it once every supported release has it.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Holds one encoded feed (at most 32 MiB) and the answers of the AI
+# service; the limit keeps a runaway run from taking the memory of the
+# whole host. A test VM run with a feed at 79% of its limit peaked at
+# 402 MB, so 768M leaves room for a full feed.
+MemoryMax=768M
+# No swap either (systemd.resource-control(5)): on a host with swap the
+# run would otherwise move its excess to swap and slow the host instead
+# of being stopped at the limit.
+MemorySwapMax=0
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

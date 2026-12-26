@@ -1,0 +1,60 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_tamper": {
+      "paths_present": [
+        "tamper:grubenv-repeated-key"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "rollback_boot_config_unknown"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "boot:initrd-same-as-prepare",
+        "boot:tree-changed-since-prepare",
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "default:same-as-step0",
+        "root:is-default",
+        "helper:rollback_boot_config_unknown",
+        "helper:detail=grubenv",
+        "helper:exit-status=48",
+        "helper:default-before-subvolume",
+        "helper:default-before-id-matches-step0"
+      ],
+      "paths_absent": [
+        "helper:new-default-id-is-default"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rollback_boot_config_unknown,helper_code=rollback_boot_config_unknown]",
+    "state_changed[to=needs_attention,reason=rollback_boot_config_unknown]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=boot_changed_since_snapshot]",
+    "rollback_result[code=boot_compare_failed]",
+    "rollback_result[code=rollback_outcome_unknown]"
+  ],
+  "audit_chains": true
+}

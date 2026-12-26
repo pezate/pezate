@@ -1,0 +1,27 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "phases": {
+    "after_approve": {
+      "state": "invalid",
+      "reason_in": [
+        "installed_version_changed"
+      ],
+      "paths_present": [
+        "show-refused:installed_version_changed"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=invalid,reason=installed_version_changed]"
+  ],
+  "audit_absent": [
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "package_apply_result"
+  ]
+}

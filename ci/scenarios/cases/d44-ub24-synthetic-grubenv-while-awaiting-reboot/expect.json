@@ -1,0 +1,70 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "helper:rolled_back"
+      ],
+      "paths_absent": [
+        "audit-count:boot_changed_while_awaiting_reboot=[1-9]*",
+        "audit-count:boot_watch_unavailable=[1-9]*"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "before-reboot:rewrite-grubenv",
+        "grubenv:was-present",
+        "grubenv:set-by-grub-editenv",
+        "grubenv:changed",
+        "boot:tree-changed-since-prepare",
+        "waited:timed-out",
+        "waited-secs:720",
+        "boot-inventory:at-switch-recorded",
+        "audit-count:boot_changed_while_awaiting_reboot=0",
+        "audit-count:boot_watch_unavailable=0",
+        "grubenv:unset-by-grub-editenv",
+        "grubenv:restored",
+        "grubenv:boot-tree-same-as-prepare"
+      ],
+      "paths_absent": [
+        "status-warning:boot_changed_while_awaiting_reboot",
+        "status-warning:boot_watch_unavailable",
+        "audit-seen:boot_changed_while_awaiting_reboot",
+        "waited:<=720"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:boot_changed_while_awaiting_reboot=0",
+        "audit-count:boot_watch_unavailable=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[from=running,boot_inventory_changed=False]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]"
+  ],
+  "audit_chains": true,
+  "audit_absent": [
+    "boot_changed_while_awaiting_reboot",
+    "boot_watch_unavailable",
+    "rollback_result[code=rollback_kernel_mismatch]",
+    "state_changed[reason=rollback_kernel_mismatch]",
+    "state_changed[boot_inventory_changed=True]"
+  ]
+}

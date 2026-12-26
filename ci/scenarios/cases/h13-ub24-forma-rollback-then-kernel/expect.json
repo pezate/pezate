@@ -1,0 +1,136 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "all rounds ran: rollback, second kernel, second rollback (facts recorded)",
+      "phases": {
+        "setup": {
+          "state": "checked"
+        },
+        "before_rb1": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "default:kind=top",
+            "mount:top-level",
+            "root:is-default",
+            "marker:M2"
+          ],
+          "paths_absent": [
+            "marker:M1"
+          ]
+        },
+        "after_rb1_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_rb1_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "outcome:rollback-effective",
+            "default:kind=snapshot",
+            "root:is-default",
+            "marker:M1"
+          ],
+          "paths_absent": [
+            "marker:M2"
+          ]
+        },
+        "before_kernel": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done"
+          ]
+        },
+        "after_kernel_install": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done"
+          ]
+        },
+        "after_kernel_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done"
+          ]
+        },
+        "snapper_rb2": {
+          "state": "checked"
+        },
+        "before_rb2": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "marker:M4"
+          ],
+          "paths_absent": [
+            "marker:M3"
+          ]
+        },
+        "after_rb2_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "default:kind=snapshot",
+            "root:not-default"
+          ]
+        },
+        "after_rb2_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "h13:done"
+          ]
+        }
+      }
+    },
+    {
+      "label": "stopped: the first rollback did not boot the snapshot copy (facts recorded)",
+      "phases": {
+        "setup": {
+          "state": "checked"
+        },
+        "before_rb1": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "default:kind=top",
+            "mount:top-level",
+            "marker:M2"
+          ]
+        },
+        "after_rb1_cmd": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done",
+            "default:kind=snapshot"
+          ]
+        },
+        "after_rb1_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "facts:done"
+          ],
+          "paths_absent": [
+            "outcome:rollback-effective"
+          ]
+        },
+        "after_kernel_reboot": {
+          "paths_present": [
+            "skipped:first-rollback-not-booted"
+          ]
+        },
+        "after_rb2_reboot": {
+          "paths_present": [
+            "skipped:first-rollback-not-booted"
+          ]
+        }
+      }
+    }
+  ]
+}

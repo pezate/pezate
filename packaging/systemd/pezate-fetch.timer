@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Runs the fetcher once an hour; the collector follows each run (see
+# pezate-fetch.service). Installed as
+# /usr/lib/systemd/system/pezate-fetch.timer; the package enables and
+# starts it on the first install only. No RandomizedDelaySec=: the
+# fetcher spreads its requests itself, by a delay fixed per host.
+
+[Unit]
+Description=pezate fetcher, hourly
+Documentation=https://github.com/pezate/pezate
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=pezate-fetch.service
+
+[Install]
+WantedBy=timers.target

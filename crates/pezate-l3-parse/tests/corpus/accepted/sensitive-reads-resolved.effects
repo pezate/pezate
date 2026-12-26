@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool sha256sum
+read sha256sum "/etc/hostname"
+read sha256sum "/etc/ssh/ssh_host_ed25519_key"
+flag loop
+flag sensitive_read

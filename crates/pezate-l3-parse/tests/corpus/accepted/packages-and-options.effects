@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+tool chown
+tool dpkg
+tool mkdir
+tool rm
+tool systemctl
+builtin exit
+builtin export
+write tree chown "/srv/app"
+write exact mkdir "/srv/app"
+write exact rm "/srv/app/--"
+write exact rm "/srv/app/-odd-name"
+write exact 2>> "/tmp/dpkg.log"
+unit restart "app.service"
+package install "app=1.2.3-1"
+package list "app"
+package update all
+flag recursive_write
+flag version_pinned

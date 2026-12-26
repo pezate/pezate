@@ -1,0 +1,98 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:cancel-dpkg",
+        "pkx:fault:watcher-started"
+      ]
+    },
+    "after_pkx_facts": {
+      "state": "awaiting_reboot",
+      "reason": "apply_timeout",
+      "paths_present": [
+        "pkx:bus:format=json",
+        "pkx:fault:watcher-ended",
+        "pkx:fault:result=seen",
+        "pkx:fault:result-code=apply_timeout",
+        "pkx:fault:at-result-postinst=running",
+        "pkx:apply-result:count=1",
+        "pkx:apply:code=apply_timeout",
+        "pkx:apply:started=true",
+        "pkx:apply:cancel-asked=true",
+        "pkx:bus:apply:count=1",
+        "pkx:bus:apply:flags=2",
+        "pkx:bus:apply:hint=interactive=false",
+        "pkx:bus:apply:cancel-called",
+        "pkx:state-to:rolling_back:apply_timeout",
+        "pkx:state-to:awaiting_reboot:apply_timeout",
+        "pkx:bus:apply:status-at-cancel=9",
+        "pkx:bus:apply:allow-cancel-at-cancel=false",
+        "pkx:bus:apply:info-at-cancel=12",
+        "pkx:bus:apply:cancel-reply=ok",
+        "pkx:bus:apply:cancel-to-finished<=10",
+        "pkx:bus:apply:exit=3",
+        "pkx:apply:settled=true",
+        "pkx:fault:at-result-pm-proc=running",
+        "pkx:fault:at-result-status=install-ok-half-configured",
+        "pkx:fault:at-result-audit=not-clean",
+        "pkx:fault:at-result-version=1.1",
+        "pkx:fault:leave-running-to=rolling_back",
+        "pkx:fault:at-leave-running-pm-proc=none",
+        "pkx:fault:at-leave-running-postinst=done",
+        "pkx:unexpected:total=1",
+        "pkx:unexpected:scenario-synth-a:version:1.0:*:1.1"
+      ],
+      "paths_absent": [
+        "pkx:bus:apply:count=[02-9]*",
+        "pkx:bus:apply:error-code=*",
+        "pkx:bus:apply:finished-after-cancel=no",
+        "pkx:bus:owner:lost=[1-9]*"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "reason": "apply_timeout"
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    },
+    "after_pkx_boot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:boot:postinst-started=absent"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=running]",
+    "snapshot_recorded",
+    "package_apply_result[code=apply_timeout]",
+    "package_manager_wait[after=apply_timeout,result=free]",
+    "state_changed[from=running,to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[from=awaiting_reboot,to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "state_changed[to=done]",
+    "package_apply_result[code=ok]"
+  ],
+  "audit_chains": true
+}

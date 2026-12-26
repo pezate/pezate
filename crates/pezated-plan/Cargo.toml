@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezated-plan"
+description = "The planner: builds the model request from typed facts, checks the procedure the model returns, and submits it to plan.sock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-auditlog = { path = "../pezate-auditlog" }
+pezate-config = { path = "../pezate-config" }
+pezate-ipc = { path = "../pezate-ipc" }
+# The fixed sentences of the executor's refusals (gate 1), printed after
+# a refused submit; no dependencies of its own.
+pezate-render = { path = "../pezate-render" }
+# The model interface and the recorded backend, shared with the auditor.
+pezate-model = { path = "../pezate-model" }
+# The API key, the answer envelope, the request head and the transport's
+# codes and limits, shared with the other programs that call the model.
+pezate-ai-client = { path = "../pezate-ai-client" }
+# Reads the scripts of L3 steps that the model writes. The executor
+# and the runner never link it (pezated-exec/tests/no_l3_parse.rs).
+pezate-l3-parse = { path = "../pezate-l3-parse" }
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+# openat2 without following links, for the collector's feeds (as the
+# executor reads its configuration); pezate-safe-open walks the path when
+# a sandbox answers openat2 with ENOSYS. `system` for uname(2): the
+# running kernel's release, which ProcSubset=pid hides in /proc.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "system"] }
+pezate-safe-open = { path = "../pezate-safe-open" }
+# Unit names as systemctl reads them (`nginx` is `nginx.service`), for
+# matching steps against allow.units. No dependencies of its own.
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+pezate-plan-model = { path = "../pezate-plan-model", features = ["feed", "plan-status", "collect-status"] }
+serde = { version = "1.0.195", features = ["derive"] }
+# The HTTPS client of the Chat Completions backend: the notifier's
+# https.rs, taken with #[path] as pezate-fetch does, on the system's
+# OpenSSL (no features, not vendored). Only the planner links it; the
+# executor, the runner, the auditor and the root helpers never do.
+openssl = "0.10.72"
+serde_json = "1.0.111"
+
+[lints]
+workspace = true

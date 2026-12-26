@@ -1,0 +1,86 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_perms": {
+      "state": "checked",
+      "readable_by": {
+        "pezate": [
+          "/run/pezate-exec/host_id",
+          "/var/lib/pezate-collect/feeds",
+          "/var/lib/pezate-collect/feeds/ubuntu-usn.json",
+          "/var/lib/pezate-collect/status",
+          "/var/lib/pezate-collect/status/collect-status.json",
+          "/run/pezate-exec/plan"
+        ],
+        "nobody": [
+          "/var/lib/pezate-collect/status",
+          "/var/lib/pezate-collect/status/collect-status.json"
+        ],
+        "pezate-notify": [
+          "/run/pezate-exec/host_id"
+        ]
+      },
+      "unreadable_by": {
+        "pezate": [
+          "/var/lib/pezate-collect/input",
+          "/var/lib/pezate-collect/input/ubuntu-usn.json",
+          "/var/lib/pezate-collect/audit.jsonl",
+          "/var/lib/pezate-collect/audit.genesis",
+          "/run/pezate-exec/admin",
+          "/run/pezate-exec/audit"
+        ],
+        "nobody": [
+          "/var/lib/pezate-collect/feeds",
+          "/var/lib/pezate-collect/feeds/ubuntu-usn.json",
+          "/var/lib/pezate-collect/input",
+          "/var/lib/pezate-collect/input/ubuntu-usn.json",
+          "/var/lib/pezate-collect/audit.jsonl",
+          "/var/lib/pezate-collect/audit.genesis",
+          "/run/pezate-exec/plan",
+          "/run/pezate-exec/admin",
+          "/run/pezate-exec/audit"
+        ],
+        "pezate-notify": [
+          "/var/lib/pezate-collect/feeds",
+          "/var/lib/pezate-collect/feeds/ubuntu-usn.json",
+          "/var/lib/pezate-collect/input",
+          "/var/lib/pezate-collect/input/ubuntu-usn.json",
+          "/var/lib/pezate-collect/audit.jsonl",
+          "/var/lib/pezate-collect/audit.genesis",
+          "/run/pezate-exec/plan",
+          "/run/pezate-exec/admin",
+          "/run/pezate-exec/audit"
+        ]
+      },
+      "paths_present": [
+        "/run/pezate-exec/host_id",
+        "/var/lib/pezate-collect/feeds",
+        "/var/lib/pezate-collect/feeds/ubuntu-usn.json",
+        "/var/lib/pezate-collect/input",
+        "/var/lib/pezate-collect/input/ubuntu-usn.json",
+        "/var/lib/pezate-collect/audit.jsonl",
+        "/var/lib/pezate-collect/audit.genesis",
+        "/var/lib/pezate-collect/status",
+        "/var/lib/pezate-collect/status/collect-status.json"
+      ],
+      "modes": {
+        "/run/pezate-exec": "pezate-exec:pezate-exec:755",
+        "/var/lib/pezate": "pezate:pezate:751",
+        "/var/lib/pezate-collect": "pezate-collect:pezate-collect:751",
+        "/var/lib/pezate-collect/feeds": "pezate-collect:pezate-collect:750",
+        "/var/lib/pezate-collect/input": "pezate-collect:pezate-collect:700",
+        "/var/lib/pezate-collect/fetch": "pezate-collect:pezate-collect:700",
+        "/var/lib/pezate-collect/status": "pezate-collect:pezate-collect:755",
+        "/var/lib/pezate-collect/input/ubuntu-osv": "pezate-collect:pezate-collect:700",
+        "/run/pezate-exec/plan": "pezate-exec:pezate:2750",
+        "/run/pezate-exec/admin": "pezate-exec:pezate-admin:2750",
+        "/run/pezate-exec/audit": "pezate-exec:pezate-audit:2750",
+        "/run/pezate-exec/notify": "pezate-exec:pezate-notify:2750",
+        "/run/pezate-exec/plan/plan.sock": "pezate-exec:pezate:660",
+        "/run/pezate-exec/admin/admin.sock": "pezate-exec:pezate-admin:660",
+        "/run/pezate-exec/audit/audit.sock": "pezate-exec:pezate-audit:660"
+      }
+    }
+  },
+  "audit_chains": true
+}

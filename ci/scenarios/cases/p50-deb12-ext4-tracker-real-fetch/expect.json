@@ -1,0 +1,277 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=bookworm",
+        "deb:target=deb12"
+      ]
+    },
+    "after_install_pezate_install": {
+      "state": "checked",
+      "paths_present": [
+        "install:exit=0",
+        "install:pezate-installed"
+      ]
+    },
+    "after_install_pezate_os": {
+      "state": "checked",
+      "paths_present": [
+        "installed-version:target=deb12"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    },
+    "after_trk_real_setup": {
+      "state": "checked",
+      "paths_present": [
+        "trk-setup:release=bookworm",
+        "trk-setup:pezate-fetch.timer=enabled",
+        "trk-setup:hosts-line=tracker",
+        "trk-setup:on-success-cleared",
+        "trk-setup:jitter-0",
+        "trk-setup:done"
+      ]
+    },
+    "after_trk_real_spread": {
+      "state": "checked",
+      "paths_present": [
+        "spread:seed:crates",
+        "spread:fetch-result=success",
+        "spread:fetch-exit=0",
+        "spread:started:tracker=listed",
+        "spread:tracker=skipped:first_spread",
+        "spread:skipped:wait-secs=*",
+        "spread:tracker-requests=0",
+        "spread:other-requests=0"
+      ],
+      "paths_absent": [
+        "spread:not-run=*",
+        "spread:tracker=written",
+        "spread:tracker=not-modified",
+        "spread:tracker=failed:*",
+        "spread:http=*"
+      ]
+    },
+    "after_trk_real_first": {
+      "state": "checked",
+      "paths_present": [
+        "first:seed:first",
+        "first:check-exit=0",
+        "first:driven=check",
+        "first:fetch-result=success",
+        "first:fetch-exit=0",
+        "first:fetch-elapsed-ms=*",
+        "first:started:tracker=listed",
+        "first:tracker=written",
+        "first:http=200",
+        "first:bytes=*",
+        "first:file=debian-tracker.json.gz",
+        "first:tracker-requests=1",
+        "first:other-requests=0",
+        "first:said:fetch-written=*",
+        "first:state:last_modified=present",
+        "first:state:last_success=set",
+        "first:state:failures=0",
+        "first:state:off=false",
+        "first:gz:file=present",
+        "first:gz:magic=ok",
+        "first:gz:sha256=matches",
+        "first:gz:read=ok",
+        "first:gz:uncompressed=*",
+        "first:gz:json-start=object",
+        "first:record:schema=pezate-fetch-record/1",
+        "first:record:url=product",
+        "first:record:sha256=matches",
+        "first:collect-result=success",
+        "first:collect-exit=0",
+        "first:said:collect-written=*",
+        "first:said:collect-counts",
+        "first:status:entry=present",
+        "first:status:last_result=written",
+        "first:status:records-positive",
+        "first:status:last_success=set",
+        "first:status:counts=present",
+        "first:status:skipped_keys=*",
+        "first:status:unreadable_fixed=*",
+        "first:status-text:line=present",
+        "first:status-text:result=written",
+        "first:status-text:credit-line",
+        "first:status-text:counts-line=matches-status-file",
+        "first:status-text:other-no-vuln-lines=0",
+        "first:caudit:source_read",
+        "first:caudit:source_read:skipped_keys=*",
+        "first:caudit:source_read:skipped_key_names=shape-ok",
+        "first:caudit:source_read:unreadable_fixed=*",
+        "first:caudit:feed_written=*",
+        "first:feed:source=debian-tracker",
+        "first:feed:releases=1",
+        "first:feed:release=bookworm",
+        "first:feed:input-sha256=matches"
+      ],
+      "paths_absent": [
+        "first:tracker=skipped:*",
+        "first:tracker=failed:*",
+        "first:tracker=not-modified",
+        "first:gz:uncompressed=over-512MiB",
+        "first:gz:read=error",
+        "first:collect=not-run",
+        "first:status-text:off-line",
+        "first:status-text:no-fixed-line",
+        "first:caudit:source_refused=*",
+        "first:caudit:release_refused=*",
+        "first:feed:unreadable",
+        "first:status:skipped_keys=bad",
+        "first:caudit:source_read:skipped_keys=absent",
+        "first:caudit:source_read:skipped_keys=bad",
+        "first:status:unreadable_fixed=bad",
+        "first:caudit:source_read:unreadable_fixed=absent",
+        "first:caudit:source_read:unreadable_fixed=bad",
+        "first:said:collect-refused=*"
+      ]
+    },
+    "after_trk_real_keys": {
+      "state": "checked",
+      "paths_present": [
+        "keys:read=ok",
+        "keys:skippable=*",
+        "keys:skip:audit-matches-file",
+        "keys:skip:status-matches-audit",
+        "keys:skip:status-field-ok",
+        "keys:skip:said-matches-audit",
+        "keys:skip:feed-names-absent",
+        "unfix:audit-positive",
+        "unfix:status-matches-audit",
+        "unfix:status-field-ok",
+        "unfix:said-matches-audit"
+      ],
+      "paths_absent": [
+        "keys:helper-exit=*",
+        "keys:skip:helper-exit=*",
+        "keys:skip:*-differs",
+        "keys:skip:audit-unknown",
+        "keys:skip:feed-names-present=*",
+        "keys:skip:feed-unreadable",
+        "unfix:helper-exit=*",
+        "unfix:*-differs",
+        "unfix:audit-unknown"
+      ]
+    },
+    "after_trk_real_again": {
+      "state": "checked",
+      "paths_present": [
+        "again:seed:crates",
+        "again:fetch-result=success",
+        "again:fetch-exit=0",
+        "again:tracker=skipped:interval",
+        "again:said:fetch-not-due",
+        "again:tracker-requests=0",
+        "again:other-requests=0",
+        "again:state:last_modified=present",
+        "again:state:off=false"
+      ],
+      "paths_absent": [
+        "again:tracker=written",
+        "again:tracker=not-modified",
+        "again:tracker=older-copy",
+        "again:tracker=failed:*",
+        "again:http=*",
+        "again:status-text:off-line"
+      ]
+    },
+    "after_trk_real_off": {
+      "state": "checked",
+      "paths_present": [
+        "off:execstart-has-off",
+        "off:seed:rewind",
+        "off:fetch-result=success",
+        "off:fetch-exit=0",
+        "off:started:tracker=not-listed",
+        "off:source-off-logged",
+        "off:tracker=none",
+        "off:tracker-requests=0",
+        "off:other-requests=0",
+        "off:state:off=true",
+        "off:state:last_modified=present",
+        "off:caudit:source_refused=source_off",
+        "off:status:entry=present",
+        "off:status:last_result=source_off",
+        "off:status-text:line=present",
+        "off:status-text:result=source_off",
+        "off:status-text:credit-line",
+        "off:status-text:off-line",
+        "off:status-text:other-no-vuln-lines=0"
+      ],
+      "paths_absent": [
+        "off:tracker=written",
+        "off:tracker=not-modified",
+        "off:tracker=older-copy",
+        "off:tracker=failed:*",
+        "off:tracker=skipped:*",
+        "off:http=*",
+        "off:status-text:no-fixed-line",
+        "off:caudit:source_read",
+        "off:caudit:feed_written=*",
+        "off:collect=not-run"
+      ]
+    },
+    "after_trk_real_cond": {
+      "state": "checked",
+      "paths_present": [
+        "cond:execstart-without-off",
+        "cond:ims-preconditions=met",
+        "cond:seed:rewind",
+        "cond:fetch-result=success",
+        "cond:fetch-exit=0",
+        "cond:started:tracker=listed",
+        "cond:tracker-requests=1",
+        "cond:other-requests=0",
+        "cond:conditional-honored",
+        "cond:state:off=false",
+        "cond:state:failures=0",
+        "cond:state:last_modified=present"
+      ],
+      "paths_absent": [
+        "cond:result=written-same",
+        "cond:tracker=failed:*",
+        "cond:tracker=skipped:*",
+        "cond:last-modified=older",
+        "cond:status-text:off-line"
+      ]
+    },
+    "after_trk_real_end": {
+      "state": "checked",
+      "paths_present": [
+        "end:tracker-requests=2",
+        "end:case-tracker-requests=2",
+        "end:case-other-source-requests=0",
+        "end:tracker-data-deleted",
+        "end:out-tracker-copies=0",
+        "end:out-no-copy",
+        "end:unfix:read=ok",
+        "end:unfix:entries=*",
+        "end:unfix:feed-records=0",
+        "end:unfix:feed-values=0",
+        "end:unfix:status-values=0",
+        "end:unfix:status-ids=0",
+        "end:unfix:status-packages=0",
+        "end:unfix:caudit-values=0",
+        "end:unfix:caudit-ids=0",
+        "end:unfix:caudit-packages=0",
+        "end:unfix:out-value-files=0",
+        "end:unfix:out-id-files=0",
+        "end:unfix:out-tool-package-files=0"
+      ],
+      "paths_absent": [
+        "end:unfix:helper-exit=*",
+        "end:unfix:file=absent",
+        "end:unfix:feed=unreadable",
+        "end:unfix:status=unreadable",
+        "end:unfix:caudit=unreadable"
+      ]
+    }
+  }
+}

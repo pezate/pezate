@@ -1,0 +1,36 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_feed_too_large": {
+      "state": "checked",
+      "paths_present": [
+        "feed-before:present",
+        "fetch-timer:stopped",
+        "gen:ok",
+        "collect-exit-status=2",
+        "collect-unit:failed",
+        "collect-unit-result:exit-code",
+        "collect-listed-failed",
+        "collect-said:refused-too-large",
+        "feed:sha256-unchanged",
+        "feed:mtime-unchanged",
+        "audit:refused-too-large",
+        "audit:refused-input-sha256-matches",
+        "collect-status:ubuntu-usn:last_result=too_large",
+        "status-collector-warning:feed_never:ubuntu-usn:too_large",
+        "status-text:ubuntu-usn:result=too_large",
+        "status-text-warning:feed_never:ubuntu-usn:too_large"
+      ],
+      "paths_absent": [
+        "feed:tmp-left"
+      ]
+    }
+  },
+  "collect_audit_in_order": [
+    "feed_written[source=ubuntu-usn]",
+    "collect_started",
+    "source_read",
+    "source_refused[source=ubuntu-usn,code=too_large]",
+    "collect_status_written"
+  ]
+}

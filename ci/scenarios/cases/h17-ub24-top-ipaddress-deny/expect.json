@@ -1,0 +1,75 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "v6-listening",
+      "phases": {
+        "after_ipprobe": {
+          "state": "checked",
+          "paths_present": [
+            "ipdeny:none:ran",
+            "ipdeny:none:127.0.0.1:ok",
+            "ipdeny:none:127.0.0.2:ok",
+            "ipdeny:none:127.0.0.53:ok",
+            "ipdeny:none:192.0.2.10:ok",
+            "ipdeny:none:169.254.169.254:ok",
+            "ipdeny:none:10.123.0.1:ok",
+            "ipdeny:v6:listening",
+            "ipdeny:none:__1:ok",
+            "ipdeny:none:fd00__10:ok",
+            "ipdeny:none:2001_db8__1:ok",
+            "ipdeny:none:fd00_ec2__254:ok",
+            "ipdeny:denyany:ran",
+                "ipdeny:fetchunit:ran",
+            "ipdeny:fetchunit-dropin:ran",
+            "ipdeny:fetchunit-dropin-add:ran",
+            "ipdeny:fetchunit-dropin-reset:ran",
+            "ipdeny:fetch-list:deb",
+            "ipdeny:dummy-removed",
+            "ipdeny:done"
+          ],
+          "paths_absent": [
+            "ipdeny:none:*:refused",
+            "ipdeny:v6-addr-left",
+            "loadcred-fixed:user-left",
+            "loadcred-missing:unit-left",
+            "loadcred-missing:file-left"
+          ]
+        }
+      }
+    },
+    {
+      "label": "v6-listen-failed",
+      "phases": {
+        "after_ipprobe": {
+          "state": "checked",
+          "paths_present": [
+            "ipdeny:none:ran",
+            "ipdeny:none:127.0.0.1:ok",
+            "ipdeny:none:127.0.0.2:ok",
+            "ipdeny:none:127.0.0.53:ok",
+            "ipdeny:none:192.0.2.10:ok",
+            "ipdeny:none:169.254.169.254:ok",
+            "ipdeny:none:10.123.0.1:ok",
+            "ipdeny:v6:listen-failed",
+            "ipdeny:denyany:ran",
+                "ipdeny:fetchunit:ran",
+            "ipdeny:fetchunit-dropin:ran",
+            "ipdeny:fetchunit-dropin-add:ran",
+            "ipdeny:fetchunit-dropin-reset:ran",
+            "ipdeny:fetch-list:deb",
+            "ipdeny:dummy-removed",
+            "ipdeny:done"
+          ],
+          "paths_absent": [
+            "ipdeny:none:*:refused",
+            "ipdeny:v6-addr-left",
+            "loadcred-fixed:user-left",
+            "loadcred-missing:unit-left",
+            "loadcred-missing:file-left"
+          ]
+        }
+      }
+    }
+  ]
+}

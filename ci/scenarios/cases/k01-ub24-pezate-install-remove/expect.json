@@ -1,0 +1,58 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "before_remove": {
+      "state": "installed",
+      "units_active": [
+        "pezated-exec.service",
+        "pezate-fetch.timer",
+        "pezate-notify.path",
+        "pezate-notify.timer"
+      ]
+    },
+    "after_remove": {
+      "state": "removed",
+      "paths_absent": [
+        "/etc/polkit-1/rules.d/*pezate*",
+        "/usr/share/polkit-1/rules.d/*pezate*",
+        "/etc/pezate/polkit-applied"
+      ]
+    },
+    "after_install": {
+      "paths_present": [
+        "/etc/pezate/pezate.toml",
+        "same-as-example:/etc/pezate/pezate.toml",
+        "runner-host-id:present",
+        "runner-host-id:type=regular",
+        "runner-host-id:owner=root:root",
+        "runner-host-id:mode=644",
+        "runner-host-id:size=33",
+        "status-read:ok"
+      ],
+      "paths_absent": [
+        "runner-host-id:absent",
+        "exec-answer-wait:timed-out",
+        "status-warning:runner_host_id*"
+      ],
+      "modes": {
+        "/etc/pezate/pezate.toml": "root:root:644"
+      }
+    },
+    "after_purge": {
+      "state": "purged",
+      "paths_absent": [
+        "/etc/polkit-1/rules.d/*pezate*",
+        "/usr/share/polkit-1/rules.d/*pezate*",
+        "/etc/pezate/polkit-applied",
+        "/etc/pezate/pezate.toml"
+      ],
+      "paths_present": [
+        "/var/log/pezate-exec",
+        "/var/lib/pezate-exec"
+      ]
+    }
+  },
+  "audit_in_order": [],
+  "audit_absent": [],
+  "audit_chains": true
+}

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/systemd/system/app.service.d'
+readonly v3='/override.conf'
+readonly v4='/dev/null'
+readonly v5='/etc/cron.d/app-cleanup'
+readonly v7='/etc/apt/sources.list.d/app.list'
+readonly v8='/etc/app/app.conf'
+v1="${v2}"
+mkdir -p -- "${v1}"
+tee -- "${v1}${v3}" > "${v4}" < "${PEZATE_DATA}/d1"
+cat > "${v5}" < "${PEZATE_DATA}/d2"
+for v6 in "${v7}"; do
+  tee -a -- "${v6}" > "${v4}" < "${PEZATE_DATA}/d3"
+done
+cat > "${v8}" 2> "${v4}" < "${PEZATE_DATA}/d4"

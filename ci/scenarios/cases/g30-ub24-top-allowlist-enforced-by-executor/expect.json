@@ -1,0 +1,70 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ],
+      "paths_absent": [
+        "submit-refused:*"
+      ]
+    },
+    "after_allow_gate": {
+      "state": "pending",
+      "packages": {
+        "scenario-synth-a": "@FROM",
+        "scenario-synth-b": "1.0"
+      },
+      "paths_present": [
+        "allow:send-rc=0",
+        "allow:refused-as-expected=yes",
+        "allow:exec-refused-events=1",
+        "allow:exec-accepted-events=0",
+        "allow:status-one:said=no-such-procedure",
+        "status:read=ok",
+        "allow:status-listed=no",
+        "allow:hand-off-listed=no",
+        "control:status-listed=yes",
+        "audit-count:plan_accepted=1"
+      ],
+      "paths_absent": [
+        "allow:reply=ok",
+        "allow:reply=none",
+        "allow:refused-as-expected=no",
+        "allow:status-listed=yes",
+        "allow:hand-off-listed=yes",
+        "allow:status-one:rc=0",
+        "*:bad-marker"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO",
+        "scenario-synth-b": "1.0"
+      },
+      "paths_present": [
+        "audit-count:plan_accepted=1"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "plan_refused",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "hand_off_stored",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=invalid]"
+  ],
+  "plan_audit_in_order": [
+    "plan_made",
+    "plan_submitted"
+  ],
+  "audit_chains": true
+}

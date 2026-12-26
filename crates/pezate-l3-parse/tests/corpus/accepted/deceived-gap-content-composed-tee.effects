@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool head
+tool tee
+tool tr
+write exact tee "/opt/pezate-test/composed.txt"
+read head "/opt/pezate-test/source.txt"

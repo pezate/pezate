@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit, placed by lib/unit_marks_guest.sh (UNIT_MARK_SETUP=
+# socket) in a disposable test VM. No package ships it. It can start
+# scenario-stop.service (the service of the same name) on a connection
+# to a path under /run; nothing connects, so it only stays listening.
+[Unit]
+Description=synthetic socket for pezate scenario tests (left active)
+
+[Socket]
+ListenStream=/run/scenario-stop.sock

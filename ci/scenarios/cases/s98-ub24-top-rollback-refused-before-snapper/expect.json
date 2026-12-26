@@ -1,0 +1,73 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_lbx_arm": {
+      "state": "pending",
+      "paths_present": [
+        "lbx:standin=none"
+      ],
+      "paths_absent": [
+        "lbx:standin:installed"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "boot_compare_failed",
+      "packages": {
+        "scenario-synth-a": "1.1"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "default:same-as-step0",
+        "root:is-default",
+        "helper:boot_compare_failed",
+        "helper:detail=snapshot_not_n",
+        "helper:exit-status=51"
+      ],
+      "paths_absent": [
+        "default:differs-from-step0"
+      ]
+    },
+    "after_lbx_after": {
+      "state": "needs_attention",
+      "reason": "boot_compare_failed",
+      "paths_present": [
+        "lbx:result=present",
+        "lbx:result:v=1",
+        "lbx:result:code=boot_compare_failed",
+        "lbx:result:exit_status=none",
+        "lbx:result:left_behind=absent",
+        "lbx:result:left_behind_unread=absent",
+        "lbx:journal:left_behind=absent",
+        "lbx:journal:left_behind_unread=absent",
+        "lbx:new:rollback-backup=0",
+        "lbx:new:writable-copy=0",
+        "lbx:plan-json:reason=boot_compare_failed",
+        "lbx:plan-json:left_behind=null",
+        "lbx:plan-json:left_behind_unread=null",
+        "lbx:all-json:left_behind=null",
+        "lbx:plan-text:line=absent",
+        "lbx:plan-text:hint=no",
+        "lbx:plan-text:unread-hint=no",
+        "lbx:all-text:line=absent",
+        "lbx:all-text:hint=no",
+        "lbx:all-text:unread-hint=no",
+        "lbx:audit:left_behind=absent",
+        "lbx:audit:left_behind_unread=absent",
+        "lbx:default-same-as-before=yes",
+        "lbx:snapper-log:delete-lines=0",
+        "lbx:snapper-log:modify-lines=0",
+        "lbx:list-same-after-status=yes",
+        "lbx:list-same-after-exec-restart=yes"
+      ],
+      "paths_absent": [
+        "lbx:pair-kept=*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "snapshot_recorded",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

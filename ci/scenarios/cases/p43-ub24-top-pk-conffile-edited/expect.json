@@ -1,0 +1,68 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "pkx:conffile:edited=local",
+        "pkx:conffile:untouched=1.0"
+      ]
+    },
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:conffile",
+        "pkx:conffile:edited=local",
+        "pkx:conffile:untouched=1.0"
+      ]
+    },
+    "after_pkx_facts": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:bus:format=json",
+        "pkx:apply-result:count=1",
+        "pkx:apply:code=ok",
+        "pkx:apply:seconds<=300",
+        "pkx:conffile:edited=local",
+        "pkx:conffile:untouched=1.1",
+        "pkx:bus:apply:count=1",
+        "pkx:bus:apply:flags=2",
+        "pkx:bus:apply:hint=interactive=false",
+        "pkx:conffile:edited.dpkg-dist=present",
+        "pkx:conffile:edited.dpkg-new=absent",
+        "pkx:conffile:edited.dpkg-old=absent",
+        "pkx:conffile:untouched.dpkg-dist=absent",
+        "pkx:conffile:untouched.dpkg-new=absent",
+        "pkx:conffile:untouched.dpkg-old=absent",
+        "pkx:dpkg-log:edited=keep",
+        "pkx:apply:settled=true",
+        "pkx:apply:cancel-asked=false"
+      ],
+      "paths_absent": [
+        "pkx:bus:apply:count=[02-9]*",
+        "pkx:bus:*:error-code=*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,266 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "keyring:test-key-appended",
+        "lists:dist-aside"
+      ],
+      "paths_absent": [
+        "lists:image-lists-aside"
+      ]
+    },
+    "after_dfb_base": {
+      "paths_present": [
+        "pkg:a=1.0",
+        "status-warning:auto_restore_partial",
+        "base:status-auto-restore-partial-line=yes",
+        "dracut:install-pkg=ii",
+        "dracut:usr-lib=present"
+      ]
+    },
+    "after_dfb_pre_1": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:restore-line=yes",
+        "show:diff-rollback=yes",
+        "show:edits-kept=yes",
+        "show:at-once=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:scope=partial",
+        "show-json:packages=1",
+        "show-json:conffiles=1",
+        "show-json:notice-sha256=set",
+        "pre:state-after-wait=pending",
+        "status-warning:auto_restore_partial"
+      ],
+      "paths_absent": [
+        "audit:auto_approved"
+      ]
+    },
+    "after_dfb_mid_1": {
+      "paths_present": [
+        "pkg:a=2.0",
+        "store:plan-dir=yes",
+        "helper:save:code=saved",
+        "helper:restore:none"
+      ],
+      "paths_absent": [
+        "helper:save:raw-prefix=yes"
+      ]
+    },
+    "after_run": {
+      "state": "rolled_back",
+      "reason": "second_check_failed",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_1": {
+      "paths_present": [
+        "kind=stock-dracut",
+        "round:state=rolled_back",
+        "round:reason=second_check_failed",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "unit:a=active",
+        "helper:save:code=saved",
+        "helper:restore:code=restored",
+        "status:rolled-back-line=yes",
+        "setup:lists-a-1.0=absent"
+      ],
+      "paths_absent": [
+        "helper:save:code=diff_kernel_boot",
+        "helper:restore:raw-prefix=yes",
+        "audit:snapshot_recorded"
+      ]
+    },
+    "after_dfb_pre_2": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:restore-line=yes",
+        "show:diff-rollback=yes",
+        "show:edits-kept=yes",
+        "show:at-once=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:scope=partial",
+        "show-json:packages=1",
+        "show-json:conffiles=1",
+        "show-json:notice-sha256=set",
+        "pre:state-after-wait=pending",
+        "status-warning:auto_restore_partial"
+      ],
+      "paths_absent": [
+        "audit:auto_approved"
+      ]
+    },
+    "after_run_2": {
+      "state": "invalid",
+      "reason": "diff_previous_deb_missing",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_2": {
+      "paths_present": [
+        "kind=missing-deb",
+        "round:state=invalid",
+        "round:reason=diff_previous_deb_missing",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "helper:save:code=diff_previous_deb_missing",
+        "helper:restore:none",
+        "store:plan-dir=no",
+        "undo:missing-deb",
+        "sha1:validsig-hash=2"
+      ],
+      "paths_absent": [
+        "helper:save:code=saved",
+        "audit:snapshot_recorded"
+      ]
+    },
+    "after_dfb_pre_3": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:restore-line=yes",
+        "show:diff-rollback=yes",
+        "show:edits-kept=yes",
+        "show:at-once=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:scope=partial",
+        "show-json:packages=1",
+        "show-json:conffiles=1",
+        "show-json:notice-sha256=set",
+        "pre:state-after-wait=pending",
+        "status-warning:auto_restore_partial"
+      ],
+      "paths_absent": [
+        "audit:auto_approved"
+      ]
+    },
+    "after_run_3": {
+      "state": "invalid",
+      "reason": "diff_previous_deb_missing",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_3": {
+      "paths_present": [
+        "kind=sha1",
+        "round:state=invalid",
+        "round:reason=diff_previous_deb_missing",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "helper:save:code=diff_previous_deb_missing",
+        "helper:restore:none",
+        "store:plan-dir=no",
+        "helper:save:detail=inrelease_malformed:validsig_hash_weak",
+        "undo:sha1",
+        "divert:add-rc=0"
+      ],
+      "paths_absent": [
+        "helper:save:code=saved",
+        "audit:snapshot_recorded"
+      ]
+    },
+    "after_dfb_pre_4": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:restore-line=yes",
+        "show:diff-rollback=yes",
+        "show:edits-kept=yes",
+        "show:at-once=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:scope=partial",
+        "show-json:packages=1",
+        "show-json:conffiles=1",
+        "show-json:notice-sha256=set",
+        "pre:state-after-wait=pending",
+        "status-warning:auto_restore_partial"
+      ],
+      "paths_absent": [
+        "audit:auto_approved"
+      ]
+    },
+    "after_run_4": {
+      "state": "invalid",
+      "reason": "diff_previous_deb_missing",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_4": {
+      "paths_present": [
+        "kind=diverted",
+        "round:state=invalid",
+        "round:reason=diff_previous_deb_missing",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "helper:save:code=diff_previous_deb_missing",
+        "helper:restore:none",
+        "store:plan-dir=no",
+        "helper:save:detail=gpgv_failed:gpgv_diverted",
+        "divert:remove-rc=0",
+        "divert:restored=yes",
+        "gpgv-mode:set=775"
+      ],
+      "paths_absent": [
+        "helper:save:code=saved",
+        "audit:snapshot_recorded"
+      ]
+    },
+    "after_dfb_pre_5": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:restore-line=yes",
+        "show:diff-rollback=yes",
+        "show:edits-kept=yes",
+        "show:at-once=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:scope=partial",
+        "show-json:packages=1",
+        "show-json:conffiles=1",
+        "show-json:notice-sha256=set",
+        "pre:state-after-wait=pending",
+        "status-warning:auto_restore_partial"
+      ],
+      "paths_absent": [
+        "audit:auto_approved"
+      ]
+    },
+    "after_run_5": {
+      "state": "invalid",
+      "reason": "diff_previous_deb_missing",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_5": {
+      "paths_present": [
+        "kind=gpgv-gw",
+        "round:state=invalid",
+        "round:reason=diff_previous_deb_missing",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "helper:save:code=diff_previous_deb_missing",
+        "helper:restore:none",
+        "store:plan-dir=no",
+        "helper:save:detail=gpgv_failed:program_writable",
+        "gpgv-mode:after=755"
+      ],
+      "paths_absent": [
+        "helper:save:code=saved",
+        "audit:snapshot_recorded"
+      ]
+    }
+  },
+  "audit_absent": [
+    "auto_approved"
+  ]
+}

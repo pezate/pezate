@@ -1,0 +1,5 @@
+# Synthetic apt preferences for a pezate scenario test: keep every
+# version from the noble-security suite out (apt_preferences(5)).
+Package: *
+Pin: release a=noble-security
+Pin-Priority: -1

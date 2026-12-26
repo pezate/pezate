@@ -1,0 +1,30 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "transient-probe:subject:pezate-exec",
+        "transient-probe:template-present",
+        "transient-probe:rollback-name:refused",
+        "transient-probe:rollback-name:transient=no",
+        "transient-probe:rollback-name:started=no",
+        "transient-probe:rollback-name-user-root:refused",
+        "transient-probe:rollback-name-user-root:transient=no",
+        "transient-probe:rollback-name-user-root:started=no",
+        "transient-probe:other-name:refused",
+        "transient-probe:other-name:reason=access-denied",
+        "transient-probe:other-name:transient=no",
+        "transient-probe:done"
+      ],
+      "paths_absent": [
+        "transient-probe:rollback-name:created",
+        "transient-probe:rollback-name-user-root:created",
+        "transient-probe:other-name:created",
+        "transient-probe:*:timeout",
+        "transient-probe:*:after-cleanup=active",
+        "transient-probe:*:after-cleanup=activating",
+        "transient-probe:*:after-cleanup=deactivating"
+      ]
+    }
+  }
+}

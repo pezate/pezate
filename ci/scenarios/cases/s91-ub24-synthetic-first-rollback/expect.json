@@ -1,0 +1,54 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=256",
+        "step0:path=/@",
+        "step0:kind=plain",
+        "step0:matches-root-mount",
+        "default:differs-from-step0",
+        "default:is-rollback-new-default",
+        "helper:rolled_back",
+        "helper:default-before-subvolume",
+        "helper:default-before-id-matches-step0",
+        "helper:new-default-id-is-default"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "rollback_result[code=default_unknown]",
+    "rollback_result[code=default_changed]",
+    "rollback_result[code=default_not_recorded]"
+  ],
+  "audit_chains": true
+}

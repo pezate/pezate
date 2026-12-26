@@ -1,0 +1,63 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan_oom": {
+      "state": "checked",
+      "paths_present": [
+        "big-feed:gen-ok",
+        "big-feed:collect-rc=0",
+        "drop-in:memory-max=67108864",
+        "drop-in:memory-swap-max=0",
+        "oom:result=oom-kill",
+        "oom:exit=9",
+        "oom:active=failed",
+        "oom:unit-said-oom",
+        "oom:kernel-killed=pezated-plan",
+        "oom:planner-tree-unchanged",
+        "oom:plan-status-unchanged",
+        "oom:planner-audit-whole",
+        "oom:exec-tree-unchanged",
+        "oom:status-plans=0",
+        "oom:status-plan-id=0",
+        "oom:status-planner-result=oom-kill",
+        "oom:status-planner-warning:planner_oom_killed",
+        "oom:status-text-oom-killed=exact",
+        "oom:status-text-says-oom",
+        "oom:show-rc=1",
+        "oom:show-code=unknown_plan",
+        "rerun:drop-in-removed",
+        "rerun:memory-max=805306368",
+        "rerun:start-rc=0",
+        "rerun:result=success",
+        "rerun:submitted",
+        "rerun:status-planner-result=success",
+        "rerun:status-plans=*"
+      ],
+      "paths_absent": [
+        "oom:result=success",
+        "oom:planner-tree-changed",
+        "oom:plan-status-changed",
+        "oom:planner-audit-torn",
+        "oom:exec-tree-changed",
+        "oom:tmp-left=*",
+        "oom:plan-audit-event=plan_made",
+        "oom:plan-audit-event=plan_submitted",
+        "oom:plan-audit-event=unparsed",
+        "oom:exec-audit-event=plan_accepted",
+        "oom:status-json-unreadable",
+        "oom:status-text-oom-killed=other",
+        "oom:status-planner-warning:planner_oom_killed=*",
+        "oom:status-warning:planner_oom_killed",
+        "oom:notify-kind=*oom*",
+        "rerun:status-planner-warning:planner_oom_killed",
+        "rerun:status-planner-warning:planner_oom_killed=*",
+        "rerun:status-text-oom-killed=*",
+        "rerun:status-json-unreadable"
+      ]
+    },
+    "after_plan_oom_rerun": {
+      "state": "pending"
+    }
+  },
+  "audit_chains": true
+}

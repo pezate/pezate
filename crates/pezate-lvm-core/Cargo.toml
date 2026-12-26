@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-lvm-core"
+description = "The rules of the LVM snapshot restore backend, without I/O: reading the reports of the LVM tools, the lv_attr bits, udev records, the snapshot size, the ledger and anchor formats, and the decisions made from them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-plan-model = { path = "../pezate-plan-model" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true

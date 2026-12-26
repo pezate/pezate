@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='makecache'
+readonly v2='upgrade'
+readonly v3='FEDORA-2026-0001'
+readonly v4='openssl-libs'
+readonly v5='check-update'
+readonly v6='openssh-server'
+readonly v7='restart'
+readonly v8='sshd.service'
+dnf "${v1}" --refresh -q
+dnf "${v2}" -y --security
+dnf "${v2}" -y --advisory="${v3}" "${v4}"
+dnf "${v5}" -q "${v6}" || true
+systemctl "${v7}" "${v8}"

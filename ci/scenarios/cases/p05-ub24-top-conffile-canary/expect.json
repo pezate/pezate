@@ -1,0 +1,65 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_conffile_canary": {
+      "state": "done",
+      "paths_present": [
+        "canary-seed:canary-conffile.conf:holds-canary",
+        "canary-seed:canary-conffile.conf:owned",
+        "canary-seed:canary-conffile.conf:listed-conffile",
+        "canary-seed:canary-packaged.conf:holds-canary",
+        "canary-seed:canary-packaged.conf:owned",
+        "canary-seed:canary-local.conf:holds-canary",
+        "canary-seed:canary-local.conf:unowned",
+        "plan-audit:model-request=present",
+        "canary:request:absent",
+        "canary:plan-audit:absent",
+        "canary:plan-audit-model-request:absent",
+        "canary:planner-state:absent",
+        "canary:plan-json-at-approve:absent",
+        "canary:approve-screen:absent",
+        "canary:status-json:absent",
+        "canary:plan-status-json:absent",
+        "canary:exec-audit:absent",
+        "canary:exec-state:absent",
+        "canary:collect-audit:absent",
+        "canary:pezated-plan-journal:absent",
+        "canary:pezated-exec-journal:absent",
+        "canary:pezated-collect-journal:absent"
+      ],
+      "paths_absent": [
+        "canary:request:found",
+        "canary:plan-*:found",
+        "canary:planner-state:found",
+        "canary:approve-screen:found",
+        "canary:status-json:found",
+        "canary:exec-*:found",
+        "canary:collect-audit:found",
+        "canary:auditor-audit:found",
+        "canary:pezated-*-journal:found"
+      ]
+    }
+  },
+  "plan_audit_in_order": [
+    "model_request",
+    "plan_submitted"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "package_apply_result[code=ok]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pre_remove": {
+      "paths_present": [
+        "pre-removed:packagekit"
+      ]
+    },
+    "after_install": {
+      "paths_present": [
+        "pulled-in:packagekit",
+        "auto-installed:packagekit",
+        "repacked-installed:packagekit"
+      ],
+      "paths_absent": [
+        "came-back:*",
+        "pulled-in:packagekit-tools",
+        "pulled-in:software-properties-common",
+        "pulled-in:ubuntu-server",
+        "pulled-in:ubuntu-server-minimal",
+        "is-enabled:packagekit.service:enabled*",
+        "new-enabled-timer:*",
+        "is-enabled-changed:unattended-upgrades.service",
+        "is-enabled-changed:apt-daily.timer",
+        "is-enabled-changed:apt-daily-upgrade.timer"
+      ]
+    },
+    "after_status": {
+      "state": "checked",
+      "paths_absent": [
+        "status-warning:packagekit*"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ],
+      "paths_absent": [
+        "submit-refused:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted"
+  ],
+  "audit_absent": [],
+  "audit_chains": true
+}

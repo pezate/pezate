@@ -1,0 +1,203 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "synth-from:other-repo"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_pause": {
+      "state": "pending",
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_key_passphrase": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "kp:approve:exit=1",
+        "kp:approve:refused:approval_key_no_passphrase",
+        "kp:approve:sentence:no-passphrase",
+        "kp:approve:lines=2",
+        "kp:dangerous:exit=1",
+        "kp:dangerous:refused:approval_key_no_passphrase",
+        "kp:dangerous:sentence:no-passphrase",
+        "kp:dangerous:lines=2",
+        "kp:rollback:exit=1",
+        "kp:rollback:refused:approval_key_no_passphrase",
+        "kp:rollback:sentence:no-passphrase",
+        "kp:rollback:lines=2",
+        "kp:keep:exit=1",
+        "kp:keep:refused:approval_key_no_passphrase",
+        "kp:keep:sentence:no-passphrase",
+        "kp:keep:lines=2",
+        "kp:default:exit=1",
+        "kp:default:refused:approval_key_no_passphrase",
+        "kp:default:sentence:no-passphrase",
+        "kp:default:lines=2",
+        "kp:notty:exit=1",
+        "kp:notty:refused:approval_key_no_passphrase",
+        "kp:notty:sentence:no-passphrase",
+        "kp:notty:lines=2",
+        "kp:link:exit=1",
+        "kp:link:refused:approval_key_no_passphrase",
+        "kp:link:sentence:no-passphrase",
+        "kp:link:lines=2",
+        "kp:liar:exit=1",
+        "kp:liar:refused:unknown_signer",
+        "kp:liar:lines=1",
+        "kp:sk:exit=1",
+        "kp:sk:refused:approval_key_kind_not_supported",
+        "kp:sk:sentence:kind",
+        "kp:sk:lines=2",
+        "kp:skpub:exit=1",
+        "kp:skpub:refused:approval_key_kind_not_supported",
+        "kp:skpub:sentence:kind",
+        "kp:skpub:lines=2",
+        "kp:refusals:state=pending",
+        "kp:fix:exit=0",
+        "kp:fix:typed=2",
+        "kp:fix:empty-passphrase-refused",
+        "kp:notty-pass:exit=1",
+        "kp:notty-pass:said:needs-terminal",
+        "kp:wrong:exit=1",
+        "kp:wrong:asked-passphrase",
+        "kp:wrong:refused:ssh_keygen_failed",
+        "kp:empty:exit=1",
+        "kp:empty:asked-passphrase",
+        "kp:empty:refused:ssh_keygen_failed",
+        "kp:agent:exit=1",
+        "kp:agent:asked-passphrase",
+        "kp:agent:refused:ssh_keygen_failed",
+        "kp:agent:added",
+        "kp:agent:control-signed-without-typing",
+        "kp:swap:swapped",
+        "kp:swap:exit=1",
+        "kp:swap:refused:approval_key_no_passphrase",
+        "kp:swap:sentence:no-passphrase",
+        "kp:failed-tries:state=pending",
+        "kp:good:exit=0",
+        "kp:good:asked-passphrase",
+        "kp:good:said:stage-1",
+        "kp:good:state=awaiting_second",
+        "kp:dangerous-nopass:exit=1",
+        "kp:dangerous-nopass:refused:approval_key_no_passphrase",
+        "kp:dangerous-nopass:sentence:no-passphrase",
+        "kp:dangerous-nopass:lines=2",
+        "kp:dangerous-nopass:state=awaiting_second",
+        "kp:dangerous-good:exit=0",
+        "kp:dangerous-good:asked-passphrase",
+        "kp:dangerous-good:said:stage-2",
+        "kp:dangerous-good:state=approved",
+        "kp:argv:sign-seen:every-try",
+        "kp:env:sign-read:every-try",
+        "kp:secret:not-in-transcripts",
+        "kp:secret:not-on-disk",
+        "kp:secret:not-in-journal",
+        "kp:cleanup:done"
+      ],
+      "paths_absent": [
+        "kp:approve:asked-passphrase",
+        "kp:approve:said-approved",
+        "kp:dangerous:asked-passphrase",
+        "kp:dangerous:said-approved",
+        "kp:rollback:asked-passphrase",
+        "kp:rollback:said-approved",
+        "kp:keep:asked-passphrase",
+        "kp:keep:said-approved",
+        "kp:default:asked-passphrase",
+        "kp:default:said-approved",
+        "kp:notty:asked-passphrase",
+        "kp:notty:said-approved",
+        "kp:link:asked-passphrase",
+        "kp:link:said-approved",
+        "kp:liar:asked-passphrase",
+        "kp:liar:said-approved",
+        "kp:liar:sentence:no-passphrase",
+        "kp:sk:asked-passphrase",
+        "kp:sk:said-approved",
+        "kp:skpub:asked-passphrase",
+        "kp:skpub:said-approved",
+        "kp:wrong:said-approved",
+        "kp:empty:said-approved",
+        "kp:agent:said-approved",
+        "kp:notty-pass:said-approved",
+        "kp:swap:asked-passphrase",
+        "kp:swap:said-approved",
+        "kp:dangerous-nopass:asked-passphrase",
+        "kp:dangerous-nopass:said-approved",
+        "kp:agent:askpass-ran",
+        "kp:fix:empty-passphrase-opens",
+        "kp:*:timeout",
+        "kp:*:signal=*",
+        "kp:argv:new-passphrase-option",
+        "kp:argv:passphrase-option-not-empty",
+        "kp:argv:secret-on-command-line",
+        "kp:env:sign-has:*",
+        "kp:env:check-has:*",
+        "kp:keyread:other-opened-key",
+        "kp:secret:in-transcript",
+        "kp:secret:on-disk",
+        "kp:secret:in-journal"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=1"
+      ]
+    },
+    "after_key_passphrase_done": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "kp:rollback-nopass:exit=1",
+        "kp:rollback-nopass:refused:unknown_signer",
+        "kp:rollback-nopass:lines=1",
+        "kp:rollback-empty:exit=1",
+        "kp:rollback-empty:asked-passphrase",
+        "kp:rollback-empty:refused:ssh_keygen_failed",
+        "kp:done-tries:state=done"
+      ],
+      "paths_absent": [
+        "kp:rollback-nopass:asked-passphrase",
+        "kp:rollback-nopass:sentence:no-passphrase",
+        "kp:*:timeout",
+        "kp:*:signal=*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=awaiting_second]",
+    "state_changed[from=awaiting_second,to=approved]",
+    "resumed",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "request_refused",
+    "state_changed[to=invalid]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

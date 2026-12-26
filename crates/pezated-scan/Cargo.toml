@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezated-scan"
+description = "Discovery scanner: dpkg's file registry and a walk of the configured places, without following links"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezated-scan"
+path = "src/main.rs"
+
+# Read only and offline: no network crate, no AI crate. The executor side
+# does not link this crate.
+[dependencies]
+# The scanner's own hash-chained audit log.
+pezate-auditlog = { path = "../pezate-auditlog" }
+# `process` (setrlimit) and `thread` (PR_SET_NO_NEW_PRIVS) for the ELF
+# parser child.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "thread"] }
+# The `[scan] paths` list (read only). `secret-files` for its reader of
+# `pezate.toml` (no link, owner and mode checked), as the notifier reads it;
+# no secret file is read.
+pezate-config = { path = "../pezate-config", features = ["secret-files"] }
+# dpkg package names in the `info/*.list` file names.
+pezate-pkgver = { path = "../pezate-pkgver" }
+# The merged-/usr link test, shared with the md5sums check.
+pezate-pkgverify = { path = "../pezate-pkgverify" }
+# openat2 without following links, with the component walk on ENOSYS.
+pezate-safe-open = { path = "../pezate-safe-open" }
+# The result files and the audit data.
+serde_json = "1.0.111"
+
+[lints]
+workspace = true

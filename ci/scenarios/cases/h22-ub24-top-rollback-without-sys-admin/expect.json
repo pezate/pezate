@@ -1,0 +1,53 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "default_unknown",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "default:same-as-step0",
+        "helper:default_unknown",
+        "helper:detail=btrfs_failed",
+        "helper:exit-status=40"
+      ],
+      "paths_absent": [
+        "helper:new-default-id-is-default",
+        "helper:rolled_back"
+      ]
+    },
+    "after_rollback_caps_check": {
+      "state": "needs_attention",
+      "reason": "default_unknown",
+      "paths_present": [
+        "caps:unit-bounding=chown,dac_read_search",
+        "caps:tombstone=absent",
+        "caps:snapper-rollback-backup=0",
+        "caps:snapper-writable-copy=0",
+        "caps:result-file=present",
+        "caps:result-code=default_unknown",
+        "caps:result-tmp-left=no"
+      ],
+      "paths_absent": []
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=default_unknown,helper_code=default_unknown,job=job_failed]",
+    "state_changed[to=needs_attention,reason=default_unknown]"
+  ],
+  "audit_absent": [
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]",
+    "rollback_result[code=rolled_back]"
+  ],
+  "audit_chains": true
+}

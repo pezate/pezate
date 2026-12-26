@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cp
+write tree cp "/var/backups/ssh"
+read cp "/etc/ssh"
+flag recursive_write
+flag sensitive_read

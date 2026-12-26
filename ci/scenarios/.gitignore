@@ -1,0 +1,5 @@
+__pycache__/
+# Written by lib/standin_run.sh for one VM run and removed after it.
+/lib/setup-ai-standin.bin
+/lib/setup-ai-standin.build
+/lib/i18n-ja.txt

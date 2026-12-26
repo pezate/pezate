@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+tool cat
+tool cp
+tool rm
+tool systemctl
+builtin exit
+write tree rm "/srv/app"
+write or-inside cp "/srv/app/b"
+write or-inside cp "/var/backups/app"
+read cat "/etc/app.conf"
+read cp "/srv/app/a"
+read cp dynamic
+unit is-active "app.service"
+unit is-active "worker.service"
+unit restart "app.service"
+unit start "app.service"
+unit start "worker.service"
+package install "app"
+flag loop
+flag recursive_write
+flag dynamic_read

@@ -1,0 +1,137 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "old-deb:commit=79af5139"
+      ]
+    },
+    "before_kill": {
+      "state": "running",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "old-state:v=18",
+        "old-state:auditor-outcome=no_script_steps"
+      ]
+    },
+    "after_kill": {
+      "paths_present": [
+        "exec:killed",
+        "exec:not-restarted",
+        "default:unchanged-at-kill"
+      ]
+    },
+    "after_upgrade": {
+      "paths_present": [
+        "exec:not-started-by-upgrade"
+      ]
+    },
+    "after_restart": {
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "exec-answer-wait:*",
+        "state-upgraded:from=18",
+        "state-upgraded:set-aside-reason=plan_words_renamed",
+        "state-upgraded:set-aside-count=1",
+        "state-upgraded:set-aside-invalidated-count=0",
+        "state-upgraded:hand-offs-dropped-count=0",
+        "state-upgraded:set-aside:pp-20261122-0001",
+        "new-state:v=19",
+        "new-state:auditor=null",
+        "new-state:stage1=null",
+        "new-state:no-old-word"
+      ],
+      "paths_absent": [
+        "exec-answer-wait:timed-out",
+        "new-state:old-word-left"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "audit-count:rollback_result=1"
+      ]
+    },
+    "after_reboot": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "pezate-version:old",
+        "exec-journal:state_from_newer_version",
+        "exec-journal:state-v=19",
+        "exec-journal:supported-v=18",
+        "exec-journal:update-again-text",
+        "reboot-state:v=19",
+        "reboot-state:state=awaiting_reboot",
+        "status-warning:state_from_newer_version",
+        "status-text:warning-state-from-newer-version",
+        "status-text:update-again-sentence",
+        "old-exec:state-unchanged",
+        "old-exec:audit-unchanged",
+        "audit-count:rollback_result=1"
+      ],
+      "paths_absent": [
+        "old-exec:*-changed"
+      ]
+    },
+    "before_reupgrade": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "pezate-version:old",
+        "old-exec:state-unchanged",
+        "old-exec:audit-unchanged"
+      ]
+    },
+    "after_reupgrade": {
+      "state": "rolled_back",
+      "reason": "interrupted",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "pezate-version:new",
+        "reupgrade-state:v=19",
+        "reupgrade-state:state=rolled_back",
+        "audit-count:rollback_result=1"
+      ],
+      "paths_absent": [
+        "status-warning:state_from_newer_version",
+        "new-exec-journal:state_from_newer_version"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "restore_started",
+    "state_changed[from=running,to=rolling_back,failure=interrupted]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[from=awaiting_reboot,to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=verifying]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "status_warnings_contain": [
+    "state_from_newer_version"
+  ],
+  "audit_chains": true
+}

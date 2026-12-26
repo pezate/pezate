@@ -1,0 +1,59 @@
+# Data sources and attribution
+
+> [!NOTE]
+> This page lists the sources this version of pezate fetches, and the sources planned for later versions. It is updated when the list changes.
+
+pezate reads vulnerability data published by the organizations below. It does not redistribute their data; each pezate installation downloads it directly from the publisher. Their data stays under their own terms, which are summarized here. These terms apply to the data, not to pezate's code, which is licensed under the Apache License 2.0.
+
+When pezate shows information from a source, the AI-written parts are pezate's, not the source's: pezate does not present an AI summary as the source's own text.
+
+## Sources this version fetches
+
+This version fetches Ubuntu data, and the advisories and malicious-package reports for Rust crates.
+
+| Source | Where pezate fetches it | What pezate uses it for | Terms |
+|---|---|---|---|
+| Ubuntu Security Notices (in OSV format), via OSV.dev | The Ubuntu records in the public OSV.dev data bucket, `https://storage.googleapis.com/osv-vulnerabilities/Ubuntu/`: the index `modified_id.csv`, then each changed `USN-*` record (`UBUNTU-CVE-*` and `LSN-*` records are not fetched) | Which packages are affected, and fixed versions (Ubuntu) | Copyright Canonical Ltd. Licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Credited as "Ubuntu Security Notices (Canonical), via OSV.dev". OSV.dev may add fields to these records; pezate does not present those fields as Canonical's text. |
+| Ubuntu Security Notices database | `https://usn.ubuntu.com/usn-db/database.json` | The same, as a fallback. Off by default. In this version, do not turn it on: the file is larger than the fetcher accepts (128 MiB), so each attempt fails with `fetch_too_large`, which can stop automatic approval and may cause an applied plan to be rolled back (see the known issues in the [README](../README.md#known-issues)). Use the OSV.dev copy instead. The two settings act separately (see [packaging/README](../packaging/README)): with `PEZATE_FETCH_USN_DB=on` the fetcher downloads the file, and with `PEZATE_COLLECT_USN_DB=on` the collector reads it only when the OSV.dev copy is not complete, good and fresh. With both off (the default), pezate reads Ubuntu notices from the OSV.dev copy only | Copyright Canonical Ltd. Ubuntu Security Notices data is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Credited as "Ubuntu Security Notices (Canonical)". |
+| RustSec Advisory Database (in OSV format), via OSV.dev | The crates.io records in the public OSV.dev data bucket, `https://storage.googleapis.com/osv-vulnerabilities/crates.io/`: the index `modified_id.csv`, then each changed `RUSTSEC-*`, `GHSA-*` or `MAL-*` record (records with any other ID form are not fetched). Always fetched; no setting turns it off | Which versions of Rust crates are affected. `pezate integrity` compares it with the dependency lists that Rust programs built with cargo-auditable carry (report only) | RustSec Advisory Database (CC0-1.0; advisories imported from GitHub Advisory Database are CC BY 4.0, and such a record names that license and links to the original advisory), via OSV.dev. |
+| OpenSSF Malicious Packages (in OSV format), via OSV.dev | The `MAL-*` records among the crates.io records in the same OSV.dev bucket, fetched with them | Which versions of Rust crates are listed as malicious. `pezate integrity` reports a program whose embedded crate list includes one, separately from vulnerabilities, with the listing's ID, for you to check (report only). Withdrawn listings are not used | OpenSSF Malicious Packages (Apache-2.0; some reports are imported from GitHub Advisory Database, CC BY 4.0), via OSV.dev. |
+
+pezate also reads the release end dates in the `distro-info-data` package already installed on your server (`/usr/share/distro-info/`), to tell you when your release is close to the end of its support. This is a local file; pezate does not contact any server for it. Its terms are in `/usr/share/doc/distro-info-data/copyright`.
+
+## How pezate fetches
+
+- Only the sources built into pezate are fetched. No setting adds a source or changes an address; configuration can only turn the Ubuntu Security Notices database on (it is off by default).
+- The fetcher runs once an hour, and only one run goes on at a time. Before the first request of a run, each server waits a delay of up to 10 minutes (by default) that is fixed for that server while `/etc/machine-id` is readable and well-formed (otherwise it is drawn at random for each run), so that servers do not all ask at the same moment.
+- OSV.dev (the Ubuntu records and the crates.io records alike, each source on its own): once the first fill is done, the index `modified_id.csv` at most once an hour, then only the records that are new or changed, one request at a time, at least 0.2 seconds apart. Once the copy is complete, the index is requested conditionally (`If-None-Match` / `If-Modified-Since`), so an unchanged index is not downloaded again. The fetcher keeps the newest time of the last index it accepted, and refuses an index whose newest entry is older than that (`fetch_index_rollback`): the copy it holds stays as it is, and the attempt counts as a failed one (see below). On a new host, or when the fetcher has to start its list of the copy again, no time is kept yet and the index is accepted.
+- OSV.dev, first fill: on a new host the fetcher first fills its copy (for the Ubuntu records, about 8,500 in November 2026) in runs of at most 1,000 records, each run starting at least 5 minutes after the previous one, with the same 0.2 second spacing and a limit of 270 seconds per run; each run requests the index again. A first fill usually takes 2 to 3 hours (about 2.5 hours in our tests). For the crates.io records, a run of a fill is at most 500 records and 120 seconds. A later run of a fill skips the per-server delay; the delay applies again when another source is due in the same run, after a failed run, when the fetcher's own record was lost or the clock went back, or when the previous run of the fill started more than an hour earlier.
+- Ubuntu Security Notices database, when turned on: at most once a day, counted from the last attempt, with a conditional request; a `304 Not Modified` reply counts as a success and nothing is downloaded. After a download or a `304`, the fetcher compares the file's `Last-Modified` time from the server with the `upstream-old-hours` setting (see below); when it is older, the fetcher reports `upstream_old` in its audit log and the journal. This is a warning, not a failure, and `pezate status` does not show it. When the server sends no `Last-Modified`, or a date that is not in the standard HTTP date format, the age is not checked.
+- On a `429`, a `5xx` or any other failed reply, pezate stops that attempt (an OSV.dev fill keeps the records already fetched) and waits before trying the source again: after the first failure, the source's normal interval; from the second failure in a row, that interval doubled for each further failure, at most a day. For a `429` or `5xx` it honours a longer `Retry-After`, also at most a day.
+- Fetched files go to `/var/lib/pezate-collect/input`, and the fetcher's state and audit log to `/var/lib/pezate-collect/fetch`. Fetched files are mode 0600. Each failure is reported as a `fetch_*` code (such as `fetch_too_large` or `fetch_timeout`) in the audit log and the journal. An OSV.dev index whose newest entry is older than the `upstream-old-hours` setting (`PEZATE_FETCH_UPSTREAM_OLD_HOURS`, default 72, 24 to 168) is reported as `upstream_old`; this is not counted as a failure.
+- Every request carries the same `User-Agent`, `pezate-fetch/<version> (+https://github.com/pezate/pezate)`, with no details of your server.
+
+## Planned sources (not fetched by this version)
+
+| Source | What pezate will use it for | Terms |
+|---|---|---|
+| Debian Security Tracker | Which packages are affected, and fixed versions (Debian) | Published by the Debian Security Team. See https://security-team.debian.org/security_tracker.html |
+| Red Hat Security Data (CSAF/VEX) | Which packages are affected, and fixed versions (Red Hat Enterprise Linux), planned for 1.1 | Copyright Red Hat, Inc. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Source: https://access.redhat.com/security/data |
+| Rocky Linux security advisories (in OSV format), via OSV.dev | Which packages are affected, and fixed versions (Rocky Linux), planned for 1.1 | Published by the Rocky Linux project under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The advisory text is based on Red Hat's advisories (Copyright Red Hat, Inc., CC BY 4.0); pezate will credit both. |
+| AlmaLinux security advisories (in OSV format), via OSV.dev | Which packages are affected, and fixed versions (AlmaLinux), planned for 1.1 | AlmaLinux OSV database (MIT). The advisory text is based on Red Hat's advisories (Copyright Red Hat, Inc., CC BY 4.0); pezate will credit both. |
+| Fedora update information | Which packages are affected, and fixed versions (Fedora), planned for 1.1 | Read from the update metadata that dnf has already downloaded on your server; pezate will not contact Fedora's update service for this. |
+| CISA Known Exploited Vulnerabilities (KEV) catalog | Raising the priority of vulnerabilities known to be exploited | Released under CC0 1.0 by CISA. pezate is not endorsed by CISA or DHS. |
+| FIRST EPSS | Estimating how likely a vulnerability is to be exploited | Exploit Prediction Scoring System (EPSS) scores are published by FIRST at https://www.first.org/epss/ |
+| NVD (NIST) | CVSS scores, for reference only | When pezate starts using the NVD API, it will show NVD's notice: "This product uses the NVD API but is not endorsed or certified by the NVD." |
+| Other OSV.dev ecosystems | Cross-checking advisories for installed packages | Limited to the distributions listed on this page. Each record keeps the license of its original source. |
+
+**NVD API key** *(planned)*. pezate will work without an NVD API key, within NVD's public rate limit. If you want a higher limit, you will be able to request your own key from NVD. The key will not go in `/etc/pezate/pezate.toml`, which every user on the host can read and in which pezate refuses secrets; where it is kept is not decided yet. pezate does not ship a shared key.
+
+**Sources shown with explanations** *(planned)*. When pezate summarizes an advisory, it will show which source the advisory came from and link to the original.
+
+**Debuginfod lookups** *(planned after 1.0)*. To recognize software that was not installed by the package manager, pezate will be able to ask the Debian or Ubuntu debuginfod server whether it knows a program's build ID.
+
+- **What is sent:** only the build ID (a hash that identifies one build of a program), for programs the package manager does not manage. No paths, file names or file contents.
+- **Where:** only the built-in servers, debuginfod.debian.net and debuginfod.ubuntu.com.
+- **What the server learns:** your server's IP address, and that a file with that build ID exists on it. A program you built yourself usually has a build ID nobody else has, so it can help tell your server apart from others.
+- **What pezate does not do:** it does not download debug information; it only checks whether the server knows the build ID. It asks about each build ID once, in small batches, one request at a time, and waits longer when the server is busy.
+- **On or off:** whether these lookups are on by default will be decided before they are added; there will be a setting to turn them on or off.
+- **The servers' privacy policies:** [Debian](https://www.debian.org/legal/privacy), [Canonical](https://ubuntu.com/legal/data-privacy).

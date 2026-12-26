@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The notifier, one run per start: reads new notifications from the
+# executor's spool (/run/pezate-exec/notify, through its group
+# pezate-notify) and the collector's status file, and sends them on.
+# Installed as /usr/lib/systemd/system/pezate-notify.service. Static (no
+# [Install]): pezate-notify.path starts it on new input, and
+# pezate-notify.timer every minute to retry what could not be sent.
+#
+# It writes to the journal (stderr) and, when [notify] webhook is set,
+# sends each notification by HTTPS (port 443) to an allowed host. The
+# notifier's own address check (check_address) is the real guard: it
+# refuses loopback, link-local, metadata, multicast and the like for every
+# address a name resolves to, and connects to the address it checked. The
+# network lines below are a second guard.
+
+[Unit]
+Description=pezate notifier (one run)
+Documentation=https://github.com/pezate/pezate
+# The start limit counts every start, also those from the path unit and
+# the one-minute timer (systemd.unit(5)), so it is set above what the
+# timer alone uses in its window; a short window lets the notifier start
+# again soon if the limit is reached.
+StartLimitIntervalSec=10min
+StartLimitBurst=60
+
+[Service]
+Type=oneshot
+User=pezate-notify
+Group=pezate-notify
+ExecStart=/usr/libexec/pezate/pezate-notify
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0077
+
+# Filesystem: read-only except its own state directory and its status
+# directory /run/pezate-notify-status, both from tmpfiles.d (no
+# StateDirectory= or RuntimeDirectory=, so systemd never changes their
+# owner or mode, nor removes the status when a run ends). It reads the spool, the collector's status file, /etc/passwd,
+# /etc/pezate/pezate.toml, its secret files in /etc/pezate/notify.d
+# (root:pezate-notify 0640, through its primary group) and
+# /run/pezate-exec/host_id (written by pezated-exec, owned by
+# pezate-exec).
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate-notify /run/pezate-notify-status
+ProtectHome=yes
+# It never reaches the system bus. "-": no error where a path does not
+# exist.
+InaccessiblePaths=-/run/dbus/system_bus_socket -/var/run/dbus/system_bus_socket
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# No PrivateUsers=: a user namespace that maps only the unit's own user
+# would show the owners of the spool (pezate-exec) and of the status file
+# (pezate-collect) as nobody, and the notifier refuses files that do not
+# belong to them. PrivateUsers=identity keeps the uids, but only newer
+# systemd has it (to be checked: from v257), not the systemd of Debian 12
+# or Ubuntu 24.04. Use it once every supported release has it.
+
+# Network: IP only (no AF_UNIX or AF_NETLINK sockets), and never to the
+# addresses below. Everything else is allowed here and narrowed by the
+# notifier's own check. IPAddressAllow= wins over IPAddressDeny=: it opens
+# only 127.0.0.53, the systemd-resolved stub that /etc/resolv.conf points
+# to by default on Ubuntu, so that names can be resolved; the notifier
+# itself never connects to 127.0.0.0/8. A host whose DNS server is on
+# another loopback, link-local or metadata address (no systemd-resolved)
+# cannot resolve names from this unit; see "Name resolution" in
+# packaging/README. These lines need cgroup BPF; where it is missing (some
+# containers) systemd does not enforce them, and only the notifier's own
+# check remains. It reads /etc/resolv.conf, /etc/hosts,
+# /etc/nsswitch.conf and the CA certificates in /etc/ssl/certs.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressAllow=127.0.0.53/32
+# fe80::/10 in full: systemd expands link-local to fe80::/64 only.
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 240.0.0.0/4 ::/128 fd00:ec2::254/128 169.254.169.254/32 fe80::/10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

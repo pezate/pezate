@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Starts the notifier when the executor adds a notification to its spool
+# or the collector or the planner rewrites its status file. Installed as
+# /usr/lib/systemd/system/pezate-notify.path; the package enables and
+# starts it on the first install only.
+#
+# PathChanged=, not DirectoryNotEmpty=: the notifier never deletes the
+# spool files (the executor prunes them), so a non-empty directory would
+# start it again and again. The writers make their files by a temporary
+# file and a rename, which PathChanged= sees. The notifier keeps its own
+# record of what it has sent, so a run with nothing new does nothing.
+
+[Unit]
+Description=pezate notifier trigger
+Documentation=https://github.com/pezate/pezate
+
+[Path]
+PathChanged=/run/pezate-exec/notify
+PathChanged=/var/lib/pezate-collect/status/collect-status.json
+PathChanged=/var/lib/pezate/status/plan-status.json
+Unit=pezate-notify.service
+
+[Install]
+WantedBy=paths.target

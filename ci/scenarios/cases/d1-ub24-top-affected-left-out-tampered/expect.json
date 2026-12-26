@@ -1,0 +1,131 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_not_planned": {
+      "paths_present": [
+        "show-text:not-planned-headings=1",
+        "show-text:not-planned-heading",
+        "show-text:not-planned-blank-before",
+        "show-text:not-planned-lead",
+        "show-text:not-planned-line:scenario-synth-b:1",
+        "show-text:not-planned-lines=1",
+        "show-text:not-planned-where",
+        "show-text:not-planned-after-steps",
+        "show-text:not-planned-before-claims",
+        "show-text:not-planned-before-ai",
+        "show-text:not-planned-no-ai-text",
+        "show-text:ai-text-shown",
+        "show-json:warning=affected_not_planned",
+        "show-json:not-planned-total=1",
+        "show-json:not-planned-pkg=scenario-synth-b:1",
+        "plan-audit:not-planned-events=1",
+        "plan-audit:not-planned:total=1",
+        "plan-audit:not-planned:scenario-synth-b:1.0:1.1:1"
+      ],
+      "paths_absent": [
+        "show-text:not-planned-absent",
+        "show-text:not-planned-line:scenario-synth-a:*",
+        "show-text:not-planned-more=*",
+        "show-json:not-planned-absent",
+        "show-json:not-planned-pkg=scenario-synth-a:*",
+        "plan-audit:not-planned:scenario-synth-a:*"
+      ]
+    },
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_tamper": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM",
+        "scenario-synth-b": "1.0"
+      },
+      "paths_present": [
+        "tamper:drop-not-planned",
+        "not-planned-tamper:had:scenario-synth-b",
+        "not-planned-tamper:dropped",
+        "not-planned-tamper:state=approved",
+        "audit-count:snapshot_recorded=0"
+      ],
+      "paths_absent": [
+        "not-planned-tamper:had:scenario-synth-a",
+        "not-planned-tamper:had:bad"
+      ]
+    },
+    "after_resume": {
+      "paths_present": [
+        "resumed"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "approval_does_not_match"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM",
+        "scenario-synth-b": "1.0"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0",
+        "audit-count:package_apply_result=0"
+      ]
+    },
+    "after_no_ai_text": {
+      "state": "invalid",
+      "paths_present": [
+        "ai-text:in-recording",
+        "ai-text:status-text:absent",
+        "ai-text:status-json:absent",
+        "ai-text:status-plan-json:absent",
+        "ai-text:plan-status-file:absent",
+        "ai-text:notify-journal:absent",
+        "ai-text:notify-audit:absent"
+      ],
+      "paths_absent": [
+        "ai-text:*:present"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=approval_does_not_match]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]"
+  ],
+  "plan_audit_first": "audit_genesis_created",
+  "plan_audit_in_order": [
+    "affected_not_planned[total=1,part=1,parts=1]",
+    "plan_made",
+    "plan_submitted"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "== Affected packages not in this plan ==",
+    "pezate found these packages affected by vulnerabilities that have a fix. This plan does not update them, so they stay vulnerable after it runs.",
+    "  scenario-synth-b  open CVEs: 1",
+    "The full list is in the planner's audit log (event affected_not_planned). As root: grep affected_not_planned /var/lib/pezate/audit.jsonl"
+  ],
+  "approve_screen_absent": [
+    "  scenario-synth-a  open CVEs: 1"
+  ],
+  "collect_audit_in_order": [
+    "collect_started",
+    "source_read[source=ubuntu-usn]",
+    "feed_written[source=ubuntu-usn]"
+  ],
+  "collect_audit_absent": [
+    "source_refused",
+    "feed_failed"
+  ]
+}

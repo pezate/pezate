@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-path-policy"
+description = "The places a standard file step may never write, in one place"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies, on purpose: the procedure format and the step summary
+# check both link this crate, and the summary check must stay free of
+# third-party code.
+
+[lints]
+workspace = true

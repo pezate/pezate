@@ -1,0 +1,43 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_reboot": {
+      "paths_present": [
+        "probe:root-is-snapshot",
+        "probe:root-subvolid=*",
+        "probe:root-dev-kind=*",
+        "probe:dev-major=*",
+        "probe:dev-class=*",
+        "probe:dev-class-other=*",
+        "probe:disk-bus-seen=*",
+        "probe:kernel-release=*",
+        "probe:modules-*",
+        "probe:snap-grubcfg-mode:*",
+        "probe:mount-top-baseline:*",
+        "probe:mount-top-devpolicy-closed:*",
+        "probe:mount-top-devpolicy-class:*",
+        "probe:mount-top-devpolicy-class-other:*",
+        "probe:mount-top-r:*",
+        "probe:mount-top-rw:*",
+        "probe:mount-top-r-bind:*",
+        "probe:mount-top-no-deviceallow:*",
+        "probe:top-*in-host-mountinfo",
+        "probe:grubcfg-mode:*",
+        "probe:esp-*",
+        "probe:get-default-root:*",
+        "probe:get-default-unpriv:*",
+        "probe:invocationid-subject:*",
+        "probe:invocationid-unpriv:*",
+        "probe:snapshots-mount:*",
+        "probe:snapshots-subvol=*",
+        "probe:top-boot-kernels=*",
+        "probe:root-boot-kernels=*",
+        "probe:top-boot-[dmu]*",
+        "probe:done"
+      ],
+      "paths_absent": [
+        "probe:root-not-snapshot"
+      ]
+    }
+  }
+}

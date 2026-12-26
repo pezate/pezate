@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:73 newline
+4:72 newline
+5:63 newline
+6:1 word bare"tee"
+6:5 word bare"--"
+6:8 word bare"/etc/app/a.conf"
+6:24 redir Out
+6:26 word bare"/dev/null"
+6:36 heredoc "EOF" "enabled=true\n"
+6:43 newline
+9:1 word bare"write_b"
+9:8 op LParen
+9:9 op RParen
+9:11 op LBrace
+9:12 newline
+10:3 word bare"tee"
+10:7 word bare"-a"
+10:10 word bare"--"
+10:13 word bare"/etc/app/b.conf"
+10:29 redir Out
+10:31 word bare"/dev/null"
+10:41 heredoc "EOF" "mode=strict\n"
+10:48 newline
+13:1 op RBrace
+13:2 newline
+14:1 word bare"write_b"
+14:8 newline
+15:1 word bare"cat"
+15:5 redir Out
+15:7 word bare"/etc/app/c.conf"
+15:23 heredoc "EOF" "enabled=true\n"
+15:30 newline
+18:1 word bare"cat"
+18:5 redir Out
+18:7 word bare"/etc/app/empty.conf"
+18:27 heredoc "EOF" ""
+18:34 newline

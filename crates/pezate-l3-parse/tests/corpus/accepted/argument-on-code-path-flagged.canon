@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/srv/app/app.conf'
+readonly v2='0644'
+readonly v3='/srv/app/out/app.conf'
+readonly v4='/etc/cron.d/app'
+f1() {
+  cat -- "${v1}" > "${1}"
+  chmod "${v2}" -- "${1}"
+}
+f1 "${v3}"
+f1 "${v4}"

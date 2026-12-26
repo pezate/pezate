@@ -1,0 +1,74 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_unit_mark_setup": {
+      "state": "checked",
+      "paths_present": [
+        "failed-units=0"
+      ]
+    },
+    "after_run": {
+      "state_in": [
+        "awaiting_reboot",
+        "rolled_back"
+      ],
+      "reason": "failed_units_increased"
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "failed-units=2",
+        "prop:scenario-failstop.service:active-state=failed",
+        "prop:scenario-partof.service:active-state=failed",
+        "prop:scenario-partof.service:result=exit-code",
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one-json:check-marks:scenario-failstop.service=unit_stopped_failed",
+        "status-all-json:check-marks:scenario-failstop.service=unit_stopped_failed",
+        "status-one:reason=failed_units_increased",
+        "status-all:plan-reason=failed_units_increased",
+        "audit:check-marks-events=1",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:events=1",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:mark=unit_stopped_failed",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:active-state=failed",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:plan-hash=sha256",
+        "audit:failed-units-excused-events=0",
+        "notice:*:code=failed_units_increased"
+      ],
+      "paths_absent": [
+        "status-one:line:*",
+        "status-all:line:*",
+        "status-one-json:check-marks:scenario-partof.service=*",
+        "status-all-json:check-marks:scenario-partof.service=*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning",
+        "audit:check-marks:scenario-failstop.service:by:unit_inactive:*",
+        "audit:check-marks:scenario-partof.service:*",
+        "notice:kind=done",
+        "notice:*:code=unit_stopped_failed",
+        "notice:*:names-unit"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "check_marks[unit=scenario-failstop.service,check=unit_stop]",
+    "state_changed[from=running,to=rolling_back,failure=failed_units_increased]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=verifying]",
+    "state_changed[to=done]",
+    "check_marks[check=unit_inactive]",
+    "check_marks[unit=scenario-partof.service]",
+    "failed_units_excused"
+  ],
+  "audit_chains": true
+}

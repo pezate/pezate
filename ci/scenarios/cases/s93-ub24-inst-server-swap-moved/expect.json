@@ -1,0 +1,57 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "swap-move:old-active",
+        "swap-move:subvolume-created",
+        "swap-move:mode=root:root:600",
+        "swap-move:new-on",
+        "swap-move:old-off",
+        "swap-move:verified",
+        "swap-move:old-removed",
+        "swap-move:fstab-updated",
+        "swap-move:probe-snapshot-ok",
+        "swap:active:/swap/swapfile",
+        "swap:still-active"
+      ],
+      "paths_absent": [
+        "swap:active:/swap.img"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:matches-root-mount",
+        "default:same-as-step0",
+        "default:same-as-prepare",
+        "swap:active:/swap/swapfile",
+        "swap:still-active"
+      ],
+      "paths_absent": [
+        "swap:active:/swap.img",
+        "default:differs-from-prepare"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,140 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Used by the test and the preview packages. Follows packaging/README "Removal and purge".
+set -e
+
+# Removes the line $2, exactly, from the cron deny file $1, which the
+# postinst added it to (cron_deny_add). The other lines are written to a
+# file beside it that takes its mode and owner and is then renamed over
+# it; a file left with nothing at all is removed. An absent file, or one
+# without the line, is left as it is.
+cron_deny_remove() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    rc=0
+    grep -qx -- "$2" "$1" || rc=$?
+    case $rc in
+        0) ;;
+        1) return 0 ;;
+        *) return 1 ;;
+    esac
+    tmp="$1.pezate-tmp"
+    rm -f -- "$tmp" || return 1
+    rc=0
+    (umask 077 && set -C && grep -vx -- "$2" "$1" > "$tmp") || rc=$?
+    if [ "$rc" = 1 ] && [ -f "$tmp" ] && [ ! -s "$tmp" ]; then
+        # Only the line was there.
+        rm -f -- "$tmp" "$1" && return 0
+    elif [ "$rc" = 0 ] &&
+        chown --reference="$1" -- "$tmp" &&
+        chmod --reference="$1" -- "$tmp" &&
+        mv -f -T -- "$tmp" "$1"; then
+        return 0
+    fi
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+}
+
+# The version of this package, filled in at build time
+# (packaging/build-test-deb.sh). The marker below records it.
+PKG_VERSION=@VERSION@
+# The marker of a "remove" for the next postinst (packaging/README:
+# "Removal and purge"), as the postinst reads it.
+PKG_STATE_DIR=/var/lib/pezate-package
+REMOVED_MARK=/var/lib/pezate-package/removed
+PKG_STATE_OWNER=0:0
+VERSION_MAX=64
+
+# Succeeds when $1 is a Debian version (Debian Policy 5.6.12) of plain
+# characters: it starts with a digit, holds only letters, digits and
+# . + ~ - :, and has at most VERSION_MAX characters.
+valid_version() {
+    case $1 in
+        [0-9]*) ;;
+        *) return 1 ;;
+    esac
+    case $1 in
+        *[!0-9A-Za-z.+~:-]*) return 1 ;;
+    esac
+    [ "${#1}" -le "$VERSION_MAX" ]
+}
+
+# Succeeds when the marker's directory may be trusted: a directory, not a
+# symlink, owned by PKG_STATE_OWNER with mode 0700 (nobody else can put
+# a marker there).
+pkg_state_trusted() {
+    [ -d "$PKG_STATE_DIR" ] && [ ! -L "$PKG_STATE_DIR" ] || return 1
+    [ "$(stat -c '%u:%g:%a' -- "$PKG_STATE_DIR")" = "$PKG_STATE_OWNER:700" ]
+}
+
+# Leaves the marker for the next postinst: a reinstall after this remove
+# gets the removed version in its "configure" call, like an upgrade
+# (Debian Policy 6.5), and a marker holding that same version tells it
+# to enable the units again, which the prerm disabled. The directory is
+# made by root in /var/lib with mode 0700, the marker with 0600, holding
+# the version and a newline. An existing directory that is not trusted
+# (a symlink, another owner or mode) is left alone, and fails.
+mark_removed() {
+    valid_version "$PKG_VERSION" || return 1
+    if [ ! -e "$PKG_STATE_DIR" ] && [ ! -L "$PKG_STATE_DIR" ]; then
+        (umask 077 && mkdir -- "$PKG_STATE_DIR") || return 1
+    fi
+    pkg_state_trusted || return 1
+    rm -f -- "$REMOVED_MARK" || return 1
+    (umask 077 && set -C && printf '%s\n' "$PKG_VERSION" > "$REMOVED_MARK")
+}
+
+case "$1" in
+    remove|purge)
+        # Never on an upgrade: drop the rights pezate-config-apply granted.
+        rm -f /etc/polkit-1/rules.d/50-pezate.rules /etc/pezate/polkit-applied
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+        fi
+        ;;
+esac
+
+# Only on remove: dpkg runs "remove" before "purge" too (Debian Policy
+# 6.6), and the purge below deletes the marker again.
+if [ "$1" = remove ]; then
+    mark_removed ||
+        echo "pezate: could not write $REMOVED_MARK (its directory must be owned by root:root with mode 0700, not a symlink); after installing pezate again, enable its units with: sudo systemctl enable --now pezated-exec.service pezate-fetch.timer pezate-notify.path pezate-notify.timer pezated-audit.path pezated-audit.timer pezate-scan.timer" >&2
+fi
+
+# A remove keeps the diff-backup helper's copies (purge deletes them
+# below) and says so, since they may hold secrets.
+if [ "$1" = remove ] && [ -d /var/lib/pezate-diffbackup ]; then
+    echo "pezate: kept: /var/lib/pezate-diffbackup (copies of earlier package versions and of configuration files, which may hold secrets); purge removes it" >&2
+fi
+
+if [ "$1" = purge ]; then
+    # The configuration postinst copied. The audit log, the executor
+    # state, the hold record and the used approvals are kept on purge too:
+    # without the record a reinstalled pezate could not release the holds
+    # it placed, and without the used approvals one could run again.
+    rm -f /etc/pezate/pezate.toml
+    # The signed auto-approval policy: a reinstall after a purge has none,
+    # so every plan waits for a person until a new policy is signed. A
+    # remove keeps it.
+    rm -f /etc/pezate/auto-approval/policy.json /etc/pezate/auto-approval/policy.json.sig
+    # The diff-backup helper's copies: earlier .deb files and copies of
+    # configuration files, which may hold secrets. Only on purge; a
+    # remove keeps them.
+    rm -rf /var/lib/pezate-diffbackup
+    # Only on purge: after a remove the user still exists, and so does
+    # the guard. The user itself is kept, like the other pezate users.
+    cron_deny_remove /etc/cron.deny pezate-setup ||
+        echo "pezate: could not remove pezate-setup from /etc/cron.deny; remove that line by hand" >&2
+    rmdir /etc/pezate/notify.d /etc/pezate/ai.d /etc/pezate/healthcheck.d /etc/pezate/auto-approval /etc/pezate 2>/dev/null || true
+    # The marker of the remove above: a purged package is installed again
+    # as a first install (no version in the postinst's "configure").
+    if pkg_state_trusted; then
+        rm -f -- "$REMOVED_MARK"
+        rmdir -- "$PKG_STATE_DIR" 2>/dev/null || true
+    fi
+    echo "pezate: kept: /var/log/pezate-exec and /var/lib/pezate-exec (audit log and executor state), /var/lib/pezate and /var/lib/pezate-collect, /var/lib/pezate-hold and /var/lib/pezate-runner/hold-used (the record of the packages pezate holds and the approvals already used), and /etc/pezate/notify.d and /etc/pezate/ai.d if they still hold secret files; delete them by hand if no longer needed" >&2
+fi
+
+exit 0

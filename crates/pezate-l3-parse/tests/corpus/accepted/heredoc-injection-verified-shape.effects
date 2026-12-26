@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool grep
+tool tee
+tool true
+write exact tee "/opt/pezate-test/note.txt"
+read grep "/opt/pezate-test/note.txt"
+data d1
+data_write d1 tee "/opt/pezate-test/note.txt"
+flag data_to_file

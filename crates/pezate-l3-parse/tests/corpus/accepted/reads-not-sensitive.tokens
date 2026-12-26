@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:60 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"cat"
+5:5 word bare"/etc/passwd"
+5:16 newline
+6:1 word bare"cat"
+6:5 word bare"/etc/ssh/ssh_host_ed25519_key.pub"
+6:38 newline
+7:1 word bare"cat"
+7:5 word bare"/etc/ssh/sshd_config"
+7:25 newline
+8:1 word bare"ls"
+8:4 word bare"/rootfs"
+8:12 word bare"/homes"
+8:19 word bare"/etc/pezatex"
+8:31 newline
+9:1 word bare"cp"
+9:4 word bare"-a"
+9:7 word bare"/etc/app"
+9:16 word bare"/var/backups/app"
+9:32 newline

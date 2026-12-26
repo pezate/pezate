@@ -1,0 +1,37 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "units_active": [
+        "ssh.service"
+      ],
+      "paths_present": [
+        "unit-state:scenario-stop.service=inactive",
+        "unit-state:ssh.service=active"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

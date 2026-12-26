@@ -1,0 +1,27 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "one / line in the executor's namespace",
+      "phases": {
+        "after_mountinfo": {
+          "state": "checked",
+          "paths_present": [
+            "exec-root-mount-lines:1"
+          ]
+        }
+      }
+    },
+    {
+      "label": "several / lines, all of one kind (type, subvolid, subvol=)",
+      "phases": {
+        "after_mountinfo": {
+          "state": "checked",
+          "paths_present": [
+            "exec-root-mount-kinds:1"
+          ]
+        }
+      }
+    }
+  ]
+}

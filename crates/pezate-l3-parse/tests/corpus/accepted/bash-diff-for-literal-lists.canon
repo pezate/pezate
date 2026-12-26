@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/app/a.conf'
+readonly v3='/etc/app/b c.conf'
+readonly v4='/etc/app/d.conf'
+readonly v5='/var/backups/app'
+readonly v7='1'
+readonly v8='2'
+readonly v9='3'
+readonly v11='app.service'
+readonly v12='worker.service'
+readonly v13='restart'
+for v1 in "${v2}" "${v3}" "${v4}"; do
+  cp -p -- "${v1}" "${v5}"
+done
+for v6 in "${v7}" "${v8}" "${v9}"; do
+  for v10 in "${v11}" "${v12}"; do
+    systemctl "${v13}" "${v10}"
+  done
+  cat -- "${v6}"
+done
+for v10 in; do
+  systemctl "${v13}" "${v10}"
+done

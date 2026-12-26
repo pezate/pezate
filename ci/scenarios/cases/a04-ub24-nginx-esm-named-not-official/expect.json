@@ -1,0 +1,76 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "esm-named:ready",
+        "esm-named:inrelease-listed"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "nginx": "@TO"
+      },
+      "units_active": [
+        "nginx.service"
+      ],
+      "paths_present": [
+        "pins-journal:counted",
+        "pins-journal:preferences.d/ubuntu-pro-esm-infra:not_official"
+      ],
+      "paths_absent": [
+        "pins-journal:bad-item",
+        "pins-journal:more",
+        "pins-journal:preferences.d/ubuntu-pro-esm-apps:*",
+        "pins-journal:preferences.d/ubuntu-pro-esm-infra:priority_out_of_range",
+        "pins-journal:preferences.d/ubuntu-pro-esm-infra:unknown_*",
+        "pins-journal:preferences.d/ubuntu-pro-esm-infra:lists_unknown"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "second_check_due",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_changed[to=rolling_back]"
+  ],
+  "approve_screen_contains": [
+    "What will change (facts computed by pezate)",
+    "Packages, after resolving dependencies",
+    "nginx",
+    "nginx.service",
+    "If any step fails, pezate starts a rollback to the snapshot taken first.",
+    "Units restarted",
+    "Cannot be rolled back",
+    "Claims from the planner (checked by the planner only)",
+    "CVEs the plan says it fixes (checked by the planner, not by the host)",
+    "CVE-2026-19001",
+    "Default checks (always run)",
+    "Needs second-stage approval (pezate approve --dangerous, after pezate approve):",
+    "apt preferences pin packages by a pattern (pins may not be followed)",
+    "Approved (stage 1). The second stage is needed",
+    "Approved (stage 2)."
+  ],
+  "collect_audit_in_order": [
+    "collect_started",
+    "source_read[source=ubuntu-usn]",
+    "feed_written[source=ubuntu-usn]"
+  ],
+  "collect_audit_absent": [
+    "source_refused",
+    "feed_failed"
+  ],
+  "audit_chains": true,
+  "approve_screen_absent": [
+    "No step needs second-stage approval.",
+    "replaces a build found only in a repository that is not official"
+  ]
+}

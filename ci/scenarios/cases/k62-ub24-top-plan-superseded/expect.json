@@ -1,0 +1,193 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_sup_submit": {
+      "state": "checked",
+      "paths_present": [
+        "sup:1:planner-rc=0",
+        "sup:1:result=success",
+        "sup:1:exit=0",
+        "sup:1:plan-audit:plan_submitted",
+        "sup:1:exec:plan_accepted",
+        "sup:2:planner-rc=0",
+        "sup:2:result=success",
+        "sup:2:exit=0",
+        "sup:2:plan-audit:plan_submitted",
+        "sup:2:exec:plan_accepted",
+        "sup:3:planner-rc=0",
+        "sup:3:result=success",
+        "sup:3:exit=0",
+        "sup:3:plan-audit:plan_submitted",
+        "sup:3:exec:plan_accepted",
+        "sup:after-1:pp-20261122-0001=pending",
+        "sup:after-2:pp-20261122-0001=pending",
+        "sup:after-2:pp-20261122-0002=pending",
+        "sup:3:exec:superseded:from=pending:overlap=1:was_shown=false",
+        "sup:after-3:pp-20261122-0001=superseded",
+        "sup:after-3:pp-20261122-0001:superseded_by=pp-20261122-0003",
+        "sup:after-3:pp-20261122-0001:supersedes=none",
+        "sup:after-3:pp-20261122-0002=superseded",
+        "sup:after-3:pp-20261122-0002:superseded_by=pp-20261122-0003",
+        "sup:after-3:pp-20261122-0002:supersedes=none",
+        "sup:after-3:pp-20261122-0003=pending",
+        "sup:after-3:pp-20261122-0003:superseded_by=null",
+        "sup:after-3:pp-20261122-0003:supersedes=pp-20261122-000[12]+pp-20261122-000[12]"
+      ],
+      "paths_absent": [
+        "sup:*:planner-rc=[1-9]*",
+        "sup:*:plan-audit:submit_failed:*",
+        "sup:*:exec:plan_refused:*",
+        "sup:1:exec:superseded:*",
+        "sup:2:exec:superseded:*",
+        "sup:*:journal:*",
+        "sup:after-1:*=superseded",
+        "sup:after-2:*=superseded",
+        "sup:*:status-json:none",
+        "sup:3:exec:superseded:*:was_shown=true"
+      ]
+    },
+    "after_sup_old": {
+      "state": "checked",
+      "paths_present": [
+        "sup:status:pp-20261122-0001=superseded",
+        "sup:status:pp-20261122-0001:superseded_by=pp-20261122-0003",
+        "sup:status:pp-20261122-0001:supersedes=none",
+        "sup:status:pp-20261122-0002=superseded",
+        "sup:status:pp-20261122-0002:superseded_by=pp-20261122-0003",
+        "sup:status:pp-20261122-0002:supersedes=none",
+        "sup:status:pp-20261122-0003=pending",
+        "sup:status:pp-20261122-0003:superseded_by=null",
+        "sup:status:pp-20261122-0003:supersedes=pp-20261122-000[12]+pp-20261122-000[12]",
+        "sup:restart:pp-20261122-0001=superseded",
+        "sup:restart:pp-20261122-0001:superseded_by=pp-20261122-0003",
+        "sup:restart:pp-20261122-0001:supersedes=none",
+        "sup:restart:pp-20261122-0002=superseded",
+        "sup:restart:pp-20261122-0002:superseded_by=pp-20261122-0003",
+        "sup:restart:pp-20261122-0002:supersedes=none",
+        "sup:restart:pp-20261122-0003=pending",
+        "sup:restart:pp-20261122-0003:superseded_by=null",
+        "sup:restart:pp-20261122-0003:supersedes=pp-20261122-000[12]+pp-20261122-000[12]",
+        "sup:text:row:pp-20261122-0001=superseded:by=pp-20261122-0003",
+        "sup:text:row:pp-20261122-0002=superseded:by=pp-20261122-0003",
+        "sup:text:row:pp-20261122-0003=pending:by=none",
+        "sup:text-1:line:state=superseded",
+        "sup:text-1:line:superseded_by=pp-20261122-0003",
+        "sup:text-2:line:state=superseded",
+        "sup:text-2:line:superseded_by=pp-20261122-0003",
+        "sup:text-3:line:state=pending",
+        "sup:text-3:line:supersedes=pp-20261122-000[12]+pp-20261122-000[12]",
+        "sup:list:list-row:pp-20261122-0001=superseded:by=pp-20261122-0003",
+        "sup:list:list-row:pp-20261122-0002=superseded:by=pp-20261122-0003",
+        "sup:list:list-row:pp-20261122-0003=pending:by=none",
+        "sup:list:list-json:pp-20261122-0001=superseded:superseded_by=pp-20261122-0003:supersedes=none",
+        "sup:list:list-json:pp-20261122-0002=superseded:superseded_by=pp-20261122-0003:supersedes=none",
+        "sup:list:list-json:pp-20261122-0003=pending:superseded_by=null:supersedes=pp-20261122-000[12]+pp-20261122-000[12]",
+        "sup:show-1:exit=1",
+        "sup:show-1:refused:plan_superseded",
+        "sup:show-1:detail-names-newer",
+        "sup:show-2:exit=1",
+        "sup:show-2:refused:plan_superseded",
+        "sup:show-2:detail-names-newer",
+        "sup:approve-1:exit=1",
+        "sup:approve-1:refused:plan_superseded",
+        "sup:approve-1:detail-names-newer"
+      ],
+      "paths_absent": [
+        "sup:show-*:exit=0",
+        "sup:approve-1:exit=0",
+        "sup:approve-1:asked-passphrase",
+        "sup:text-1:line:supersedes=*",
+        "sup:text-2:line:supersedes=*",
+        "sup:text-3:line:superseded_by=*",
+        "sup:*:status-json:none",
+        "sup:*:status-text:none",
+        "sup:*:list-text:none",
+        "sup:*:list-json:none",
+        "sup:status:pp-20261122-0001=pending",
+        "sup:status:pp-20261122-0002=pending",
+        "sup:restart:pp-20261122-0001=pending",
+        "sup:restart:pp-20261122-0002=pending"
+      ]
+    },
+    "after_approve": {
+      "paths_present": [
+        "sup:show-new:supersedes=pp-20261122-000[12]+pp-20261122-000[12]"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO",
+        "scenario-synth-b": "1.1"
+      }
+    },
+    "after_sup_new": {
+      "state": "checked",
+      "paths_present": [
+        "sup:status-end:pp-20261122-0001=superseded",
+        "sup:status-end:pp-20261122-0001:superseded_by=pp-20261122-0003",
+        "sup:status-end:pp-20261122-0001:supersedes=none",
+        "sup:status-end:pp-20261122-0002=superseded",
+        "sup:status-end:pp-20261122-0002:superseded_by=pp-20261122-0003",
+        "sup:status-end:pp-20261122-0002:supersedes=none",
+        "sup:status-end:pp-20261122-0003=done",
+        "sup:status-end:pp-20261122-0003:superseded_by=null",
+        "sup:status-end:pp-20261122-0003:supersedes=pp-20261122-000[12]+pp-20261122-000[12]",
+        "sup:list-end:list-row:pp-20261122-0001=superseded:by=pp-20261122-0003",
+        "sup:list-end:list-row:pp-20261122-0002=superseded:by=pp-20261122-0003",
+        "sup:list-end:list-row:pp-20261122-0003=done:by=none",
+        "sup:whole:plan_accepted:plan1",
+        "sup:whole:plan_accepted:plan2",
+        "sup:whole:plan_accepted:plan3",
+        "sup:whole:superseded:plan1:by=plan3:overlap=1:was_shown=false",
+        "sup:whole:superseded:plan2:by=plan3:overlap=1:was_shown=false",
+        "sup:whole:state_changed:pending->superseded:plan1",
+        "sup:whole:state_changed:pending->superseded:plan2",
+        "sup:whole:count:superseded=2",
+        "sup:whole:count:snapshot_recorded=1",
+        "sup:whole:count:package_apply_result=1",
+        "sup:whole:snapshot_recorded:plan3",
+        "sup:whole:package_apply_result:plan3",
+        "sup:whole:state_changed:*->done:plan3"
+      ],
+      "paths_absent": [
+        "sup:whole:step_started:plan[12]",
+        "sup:whole:snapshot_recorded:plan[12]",
+        "sup:whole:package_apply_result:plan[12]",
+        "sup:whole:state_changed:*->approved:plan[12]",
+        "sup:whole:state_changed:*->running:plan[12]",
+        "sup:whole:state_changed:superseded->*",
+        "sup:whole:superseded:plan3:*",
+        "sup:whole:plan_refused:*",
+        "sup:*:status-json:none",
+        "sup:*:list-json:none"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "plan_accepted",
+    "state_changed[from=pending,to=superseded]",
+    "state_changed[from=pending,to=superseded]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=invalid]",
+    "state_changed[from=superseded]",
+    "notify_queued[kind=superseded]"
+  ],
+  "plan_audit_absent": [
+    "submit_failed"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "This procedure replaces pp-20261122-0001, which was not approved. It may differ from what you reviewed before; read all of it.",
+    "This procedure replaces pp-20261122-0002, which was not approved. It may differ from what you reviewed before; read all of it."
+  ]
+}

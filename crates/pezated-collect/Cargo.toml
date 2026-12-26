@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezated-collect"
+description = "The collector: reads vulnerability sources, checks them strictly and writes normalised pezate-feed/1 feeds for the planner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-auditlog = { path = "../pezate-auditlog" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezate-plan-model = { path = "../pezate-plan-model", features = ["feed", "collect-status"] }
+# Opening the fetcher's state file and records without following links,
+# as the planner's status file is read (pezate-plan-model, plan-status).
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+# The os-release file, read as the planner reads it: no link followed,
+# root's, not writable by group or others (links only rustix).
+pezate-safe-open = { path = "../pezate-safe-open" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+# gzip (RFC 1952) with the pure-Rust backend only (miniz_oxide): no C
+# zlib is built or linked.
+flate2 = { version = "1.1.0", default-features = false, features = ["rust_backend"] }
+# The Debian releases os-release names (ID, VERSION_ID and
+# VERSION_CODENAME), the same table the apt index reader uses.
+pezate-apt-index = { path = "../pezate-apt-index" }
+
+[dev-dependencies]
+pezate-config = { path = "../pezate-config" }
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+pezated-plan = { path = "../pezated-plan" }
+
+[lints]
+workspace = true

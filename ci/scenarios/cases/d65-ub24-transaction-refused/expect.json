@@ -1,0 +1,37 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_tamper": {
+      "paths_present": [
+        "tamper:pending-job"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "rollback_manual_required"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "job:scenario-conflict-b.service:start",
+        "unit-state:scenario-conflict-b.service=activating"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=needs_attention,failure=transaction_refused]"
+  ],
+  "audit_absent": [
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

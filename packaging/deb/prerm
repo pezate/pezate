@@ -1,0 +1,231 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Used by the test and the preview packages. On an upgrade nothing is
+# stopped, except while the diff-backup helper is copying the current
+# package versions (see below).
+set -e
+
+# Never remove the package in the middle of a run. The executor keeps a
+# marker beside its state file, /var/lib/pezate-exec/busy, holding one
+# fixed line: "idle", or "busy" and the state of the first procedure that
+# is running, verifying, rolling back or awaiting the reboot that
+# completes a rollback. It writes the marker before the state when it
+# becomes busy and again after every state write, so the marker is never
+# older than the state file. Root reads only that line here, with plain
+# shell; the executor's state file is never parsed as root, and
+# `pezated-exec --busy` refuses to run as root.
+#   0 idle (also before the executor ever started), 1 busy, 2 unknown:
+#   no marker beside a state file (an executor that predates the marker
+#   still runs; the postinst removes the marker at every configure, and
+#   the executor writes it again at its next commit or start), a state
+#   file newer than the marker, or a marker that is not as the executor
+#   writes it.
+#   - The executor is active and the answer is 1 or 2: refuse (dpkg then
+#     keeps the package).
+#   - The executor is not active: remove; on 1 or 2, say that a procedure
+#     may have been left in the middle.
+#   - PEZATE_FORCE_REMOVE=1 removes anyway, and says so.
+EXEC_DIR=/var/lib/pezate-exec
+EXEC_STATE=/var/lib/pezate-exec/state.json
+BUSY_MARKER=/var/lib/pezate-exec/busy
+EXEC_USER=pezate-exec
+
+# Succeeds when $1 is a time as stat -c %.9Y prints it after 1970: one
+# to 15 decimal digits of seconds, a dot and nine decimal digits, so
+# that test(1) compares it as a number. Anything else (a sign, a missing
+# or second dot, other characters) fails.
+stat_time() {
+    s=${1%.*} n=${1#*.}
+    [ "$s.$n" = "$1" ] || return 1
+    case $s in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    case $n in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    [ "${#s}" -le 15 ] && [ "${#n}" -eq 9 ]
+}
+
+# Succeeds when the mtime of $1 is later than that of $2, and also when
+# either time cannot be read or is not as stat_time expects: the caller
+# then answers unknown (fails closed).
+newer_than() {
+    a=$(stat -c %.9Y -- "$1") && b=$(stat -c %.9Y -- "$2") || return 0
+    stat_time "$a" && stat_time "$b" || return 0
+    as=${a%.*} an=${a#*.} bs=${b%.*} bn=${b#*.}
+    [ "$as" -gt "$bs" ] || { [ "$as" -eq "$bs" ] && [ "$an" -gt "$bn" ]; }
+}
+
+# Prints the answer and returns 0, 1 or 2 as above.
+exec_busy() {
+    if [ ! -e "$EXEC_DIR" ] && [ ! -L "$EXEC_DIR" ]; then
+        echo idle; return 0
+    fi
+    if [ -L "$EXEC_DIR" ] || [ ! -d "$EXEC_DIR" ]; then
+        echo "unknown state_dir_invalid"; return 2
+    fi
+    if [ ! -e "$BUSY_MARKER" ] && [ ! -L "$BUSY_MARKER" ]; then
+        if [ ! -e "$EXEC_STATE" ] && [ ! -L "$EXEC_STATE" ]; then
+            echo idle; return 0
+        fi
+        echo "unknown marker_missing"; return 2
+    fi
+    if [ -L "$BUSY_MARKER" ] || [ ! -f "$BUSY_MARKER" ] ||
+        [ "$(stat -c %U -- "$BUSY_MARKER")" != "$EXEC_USER" ]; then
+        echo "unknown marker_invalid"; return 2
+    fi
+    size=$(stat -c %s -- "$BUSY_MARKER") || { echo "unknown marker_unreadable"; return 2; }
+    # Only a plain decimal size is compared; test(1) fails on anything
+    # else, which the checks below would take as "not larger".
+    case $size in
+        '' | *[!0-9]*) echo "unknown marker_unreadable"; return 2 ;;
+    esac
+    if [ "${#size}" -gt 10 ]; then
+        echo "unknown marker_invalid"; return 2
+    fi
+    if [ "$size" -gt 32 ]; then
+        echo "unknown marker_invalid"; return 2
+    fi
+    if { [ -e "$EXEC_STATE" ] || [ -L "$EXEC_STATE" ]; } && newer_than "$EXEC_STATE" "$BUSY_MARKER"; then
+        echo "unknown marker_older_than_state"; return 2
+    fi
+    # The directory belongs to the executor: read without following a link
+    # and without waiting on a FIFO put there after the checks above.
+    word=$(dd if="$BUSY_MARKER" iflag=nofollow,nonblock bs=33 count=1 2>/dev/null) ||
+        { echo "unknown marker_unreadable"; return 2; }
+    # $(...) drops the newline; the size says it was there, and only one.
+    if [ "$size" -ne $((${#word} + 1)) ]; then
+        echo "unknown marker_invalid"; return 2
+    fi
+    case $word in
+        idle) echo idle; return 0 ;;
+        "busy running"|"busy verifying"|"busy rolling_back"|"busy awaiting_reboot")
+            echo "$word"; return 1 ;;
+    esac
+    echo "unknown marker_invalid"; return 2
+}
+
+if [ "$1" = remove ]; then
+    rc=0
+    answer=$(exec_busy) || rc=$?
+    active=no
+    if [ -d /run/systemd/system ] && systemctl is-active --quiet pezated-exec.service; then
+        active=yes
+    fi
+    if [ "$rc" -ne 0 ] && [ "${PEZATE_FORCE_REMOVE:-}" = 1 ]; then
+        echo "pezate: PEZATE_FORCE_REMOVE=1: removing although the executor's marker says: $answer" >&2
+    elif [ "$rc" -ne 0 ] && [ "$active" = yes ]; then
+        echo "pezate: not removing: the executor's marker says: $answer. See: pezate status. If no procedure is in progress, restart the executor (sudo systemctl restart pezated-exec.service) and try again; PEZATE_FORCE_REMOVE=1 removes anyway" >&2
+        exit 1
+    elif [ "$rc" -ne 0 ]; then
+        echo "pezate: the executor is stopped and its marker says: $answer; a procedure may have been left in the middle. See: pezate status" >&2
+    fi
+fi
+
+# Succeeds when a unit matching the pattern $1 is running: its job is in
+# progress in any of the ACTIVE states activating, active, deactivating
+# or reloading. The diff-backup units are Type=oneshot, so a running one
+# is "activating" (systemd.service(5)), and "systemctl is-active", which
+# succeeds only for "active", would miss it. systemctl(1): list-units
+# takes patterns and shows only the matching units in memory, --state=
+# takes a comma-separated list of LOAD, SUB or ACTIVE states, --plain
+# prints a list and --legend=no leaves out the column headers and the
+# footer; the output is empty when no unit matches. A template instance
+# is <prefix>@<instance>.service (systemd.unit(5)).
+# A list-units that fails (systemctl(1): a non-zero exit status) prints
+# no unit, so this check takes it as "not running"; the stop of the save
+# units below uses it, so that an upgrade never ends with exit 1 because
+# systemctl failed. The restore refusal must not take a failure as "not
+# running", so it uses diffbackup_restore_running (below), which tells
+# the failure apart.
+diffbackup_running() {
+    [ -n "$(systemctl list-units --plain --legend=no --state=activating,active,deactivating,reloading "$1")" ]
+}
+
+# As diffbackup_running, but returns 0 when a matching unit is running,
+# 1 when none is, and 2 when list-units fails (pezate cannot tell). The
+# remove block below refuses on every status but 1 (fails closed). Used
+# only on "remove".
+diffbackup_restore_running() {
+    out=$(systemctl list-units --plain --legend=no --state=activating,active,deactivating,reloading "$1") || return 2
+    [ -n "$out" ] || return 1
+}
+
+# Never remove the package while the diff-backup helper is installing the
+# earlier package versions again (pezate-diffbackup-restore@<plan id>):
+# its dpkg run and its record would be left in the middle. Only on
+# "remove": dpkg runs the prerm with "remove" before a purge as well
+# (Debian Policy 6.5 and 6.6), and never refuses an "upgrade" or a
+# "failed-upgrade" here, so an upgrade can always go on. The check is
+# diffbackup_restore_running (above): the unit is Type=oneshot, so it is
+# "activating" while it runs. A list-units that fails refuses too, with a
+# fixed sentence of its own; the forced removal above does not apply. The
+# status is taken with "|| restore_rc=$?" so that set -e does not end
+# the script on a non-zero status.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    restore_rc=0
+    diffbackup_restore_running 'pezate-diffbackup-restore@*' || restore_rc=$?
+    case $restore_rc in
+        0)
+            echo "pezate: not removing: pezate is rolling back a plan by installing the earlier package versions again (pezate-diffbackup-restore); wait until it ends (see: pezate status) and try again" >&2
+            exit 1
+            ;;
+        1) ;;
+        *)
+            echo "pezate: not removing: pezate cannot tell whether it is rolling back a plan (systemctl list-units failed), and removing it during a rollback could leave the rollback unfinished; check with: systemctl list-units 'pezate-diffbackup-restore@*' and try again" >&2
+            exit 1
+            ;;
+    esac
+fi
+
+# Stop a copy of the current package versions that the diff-backup
+# helper is making before a plan is applied
+# (pezate-diffbackup-save@<plan id>.service) on "remove", "upgrade" and
+# "deconfigure" (Debian Policy 6.5 and 6.6: the prerm runs before the
+# files are removed or replaced). The executor started it and waits for
+# its job: the executor is stopped first, so it never reads the end of a
+# stopped copy and goes on to apply the plan. Then the copies are
+# stopped. The check is diffbackup_running (above), as the unit is
+# "activating" while it runs; a list-units that fails counts as not
+# running here. systemctl(1): stop takes unit name patterns.
+# A stop that fails ends the prerm with exit 1 and one fixed sentence.
+# On an upgrade or a deconfigure the postinst does not start the executor
+# again; one fixed sentence says how to.
+case "$1" in
+    remove|upgrade|deconfigure)
+        if [ -d /run/systemd/system ] &&
+            diffbackup_running 'pezate-diffbackup-save@*.service'; then
+            if ! systemctl stop pezated-exec.service; then
+                echo "pezate: not going on with the $1: could not stop the executor (pezated-exec.service) while pezate is copying the current package versions (pezate-diffbackup-save); see: systemctl status pezated-exec.service and try again" >&2
+                exit 1
+            fi
+            if ! systemctl stop 'pezate-diffbackup-save@*.service'; then
+                echo "pezate: not going on with the $1: could not stop the copy of the current package versions (pezate-diffbackup-save); see: systemctl status 'pezate-diffbackup-save@*.service' and try again" >&2
+                exit 1
+            fi
+            if [ "$1" != remove ]; then
+                echo "pezate: stopped the executor and the copy of the current package versions (pezate-diffbackup-save); the plan was not applied. Start the executor again with: sudo systemctl start pezated-exec.service" >&2
+            fi
+        fi
+        ;;
+esac
+
+# Holds that pezate placed stay in the dpkg database after removal: the
+# package scripts never run apt-mark (dpkg holds its lock while they run,
+# and a removal must not release a hold without a person deciding). The
+# record /var/lib/pezate-hold/held.json is not parsed here; when it is
+# a non-empty regular file, one fixed sentence says how to see and
+# release the holds.
+HOLD_RECORD=/var/lib/pezate-hold/held.json
+if [ "$1" = remove ] && [ ! -L "$HOLD_RECORD" ] && [ -f "$HOLD_RECORD" ] && [ -s "$HOLD_RECORD" ]; then
+    echo "pezate: packages held by pezate stay held after removal; see them with: apt-mark showhold, release with: sudo apt-mark unhold <name>" >&2
+fi
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now pezate-scan.timer pezated-audit.timer pezated-audit.path pezate-notify.timer pezate-notify.path pezate-fetch.timer pezated-exec.service || true
+    systemctl stop pezate-scan.service pezated-audit.service pezate-notify.service pezate-fetch.service pezated-collect.service pezated-plan.service || true
+fi
+
+exit 0

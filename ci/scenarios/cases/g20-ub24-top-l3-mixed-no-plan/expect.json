@@ -1,0 +1,124 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_l3_baseline": {
+      "paths_present": [
+        "l3-marker:absent",
+        "level-b-config:apply-exit=0",
+        "level-b-config:exec-active=yes",
+        "level-b-config:line=present"
+      ],
+      "paths_absent": [
+        "level-b-config:line=absent",
+        "level-b-config:exec-active=no"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submit-refused:none",
+        "planner-said:refusal-read"
+      ],
+      "paths_absent": [
+        "submitted"
+      ]
+    },
+    "after_l3_gate": {
+      "paths_present": [
+        "planner-said:refused=level_b_disabled",
+        "planner-said:refused-step=2",
+        "planner-file:refused=present",
+        "planner-file:refused-code=level_b_disabled",
+        "planner-file:refused-step=2",
+        "planner-file:plan=absent",
+        "planner-prompt:no-scripts=yes",
+        "plan-status:result=answer_refused",
+        "direct:send-rc=0",
+        "direct:reply-refused=level_b_unsupported",
+        "direct:exec-refused=level_b_unsupported",
+        "direct:exec-refused-events=1",
+        "planned:show:rc=1",
+        "planned:show:refused=unknown_plan",
+        "planned:show-json:rc=1",
+        "planned:show-json:refused=unknown_plan",
+        "planned:approve:refused=unknown_plan",
+        "planned:approve-dangerous:refused=unknown_plan",
+        "planned:status-one:rc=1",
+        "planned:status-one:said=no-such-procedure",
+        "planned:hand-off:rc=1",
+        "planned:hand-off:refused=not_hand_off",
+        "planned:hand-off:folder=absent",
+        "planned:status-listed=no",
+        "planned:hand-off-listed=no",
+        "direct:show:rc=1",
+        "direct:show:refused=unknown_plan",
+        "direct:show-json:rc=1",
+        "direct:show-json:refused=unknown_plan",
+        "direct:approve:refused=unknown_plan",
+        "direct:approve-dangerous:refused=unknown_plan",
+        "direct:status-one:rc=1",
+        "direct:status-one:said=no-such-procedure",
+        "direct:hand-off:rc=1",
+        "direct:hand-off:refused=not_hand_off",
+        "direct:hand-off:folder=absent",
+        "direct:status-listed=no",
+        "direct:hand-off-listed=no",
+        "status:read=ok",
+        "status:plans=0",
+        "status:hand-offs=0",
+        "list:plans=0",
+        "list-text:no-plans=yes",
+        "dpkg-status:unchanged",
+        "subvolumes:unchanged",
+        "l3-marker:absent",
+        "level-b-config:line=present"
+      ],
+      "paths_absent": [
+        "submitted",
+        "direct:reply=ok",
+        "direct:reply=none",
+        "*:screen-said-approved",
+        "*:approve:rc=0",
+        "*:approve-dangerous:rc=0",
+        "*:hand-off:folder=present",
+        "*:status-listed=yes",
+        "*:hand-off-listed=yes",
+        "dpkg-status:changed",
+        "subvolumes:changed=*",
+        "l3-marker:present",
+        "*:bad-marker",
+        "planner-file:plan=present",
+        "direct:exec-refused=script_bundle_*",
+        "level-b-config:line=absent"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    }
+  },
+  "plan_audit_in_order": [
+    "model_request",
+    "plan_refused[code=level_b_disabled,step=2]"
+  ],
+  "plan_audit_absent": [
+    "plan_made",
+    "script_bundle_made",
+    "plan_retry",
+    "plan_submitted",
+    "submit_failed",
+    "submit_withheld",
+    "plan_stored_for_hand_off"
+  ],
+  "audit_in_order": [
+    "plan_refused[code=level_b_unsupported]"
+  ],
+  "audit_absent": [
+    "plan_accepted",
+    "hand_off_stored",
+    "hand_off_fetched",
+    "state_changed",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result"
+  ],
+  "audit_chains": true
+}

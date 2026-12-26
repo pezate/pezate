@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Every job but third-party-notices calls ci/check.sh, so a local
+# `sh ci/check.sh` runs the same checks. Actions: actions/checkout, and
+# actions/upload-artifact in third-party-notices only, each pinned to a
+# full commit SHA checked with git ls-remote (the same commits as in
+# release.yml). Rust is installed with rustup, which is preinstalled on
+# GitHub-hosted Ubuntu runners.
+
+name: CI
+
+# Not on every push to main: commits land there many times a day and
+# each run costs about 10 billed minutes of a private repository's
+# monthly Actions allowance. Every contributor runs `sh ci/check.sh`
+# before pushing; CI runs main once a night, on pull requests, and by
+# hand (workflow_dispatch) on the commit a release tag will name.
+on:
+  schedule:
+    # 18:17 UTC every day. Off the hour, as GitHub delays scheduled
+    # runs at busy times.
+    - cron: "17 18 * * *"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Only superseded pull request runs are cancelled; a nightly or
+  # by-hand run on main keeps its result, which release tagging relies
+  # on (tag only a commit with a passing run).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Tests that need these tools fail instead of skipping when they are set.
+  # ssh-keygen: openssh-client is preinstalled on ubuntu runners.
+  PEZATE_REQUIRE_SSH_KEYGEN: "1"
+  # The runner's temp dir is on ext4, which supports user xattrs. If a
+  # runner image ever lacks them, the fs test fails here instead of
+  # silently skipping the xattr case; remove this line only if that is
+  # confirmed to be a runner limitation.
+  PEZATE_REQUIRE_XATTR: "1"
+  # GitHub-hosted ubuntu runners are full VMs with systemd and a system bus.
+  # The gated D-Bus tests only read unit state (dbus.service), so they are
+  # safe to require here.
+  PEZATE_REQUIRE_DBUS: "1"
+  # The bash differential test (pezate-l3-parse) runs bash inside bwrap
+  # with no network and only its own work directory writable. Without a
+  # working bwrap it would run unsandboxed; here it must fail instead.
+  PEZATE_BASH_DIFF_REQUIRE_BWRAP: "1"
+
+jobs:
+  lint:
+    name: lint (SPDX, ASCII, invisible characters)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # actions/checkout v4.4.0 (tag v4), SHA checked with git ls-remote
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: sh ci/check.sh --lint-only
+
+  stable:
+    name: stable (fmt, clippy, test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Pinned stable toolchain. Bump the version by hand (here and in the
+      # install step below) and fix any new clippy findings in the same commit.
+      PEZATE_STABLE: "1.97.1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install build dependencies (libdbus, libssl, bwrap for the bash test)
+        # From the runner's Ubuntu archive only; no other source is added.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev libssl-dev pkg-config bubblewrap
+      - name: Let bwrap make user namespaces (throwaway runner only)
+        # Never on a self-hosted runner: that machine is not discarded.
+        if: runner.environment == 'github-hosted'
+        # Ubuntu 24.04 restricts unprivileged user namespaces through
+        # AppArmor. If bwrap cannot start here, lift that restriction on
+        # this runner, which is discarded after the job, and try again.
+        run: |
+          probe() { bwrap --unshare-all --ro-bind / / true; }
+          if ! probe; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            probe
+          fi
+      - name: Install Rust 1.97.1 (pinned stable)
+        run: |
+          rustup toolchain install "$PEZATE_STABLE" --profile minimal --component rustfmt,clippy
+          rustup default "$PEZATE_STABLE"
+          rustc --version
+          command -v ssh-keygen
+      - run: sh ci/check.sh --stable-only
+
+  msrv:
+    name: msrv (1.85 test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install build dependencies (libdbus, libssl, bwrap for the bash test)
+        # From the runner's Ubuntu archive only; no other source is added.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev libssl-dev pkg-config bubblewrap
+      - name: Let bwrap make user namespaces (throwaway runner only)
+        # Never on a self-hosted runner: that machine is not discarded.
+        if: runner.environment == 'github-hosted'
+        # Ubuntu 24.04 restricts unprivileged user namespaces through
+        # AppArmor. If bwrap cannot start here, lift that restriction on
+        # this runner, which is discarded after the job, and try again.
+        run: |
+          probe() { bwrap --unshare-all --ro-bind / / true; }
+          if ! probe; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            probe
+          fi
+      - name: Install Rust 1.85
+        run: |
+          rustup toolchain install 1.85 --profile minimal
+          rustup run 1.85 rustc --version
+      - run: sh ci/check.sh --msrv-only
+
+  third-party-notices:
+    name: third-party notices (cargo-about output matches the commit)
+    # packaging/THIRD_PARTY_NOTICES is the cargo-about output for
+    # Cargo.lock, committed so that release.yml installs and generates
+    # nothing. This job regenerates it the way packaging/README says and
+    # fails when the committed file is missing or differs; then the
+    # generated file is kept as an artifact for a person to review and
+    # commit. It never commits or pushes, and uses no secret.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # Same pinned toolchain as the stable job and release.yml.
+      PEZATE_STABLE: "1.97.1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install build dependencies for cargo-about (libssl, pkg-config)
+        # From the runner's Ubuntu archive only; no other source is added.
+        # The same packages were present when release.yml built
+        # cargo-about, so its build environment does not change.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
+      - name: Install Rust 1.97.1 (pinned stable)
+        run: |
+          rustup toolchain install "$PEZATE_STABLE" --profile minimal
+          rustup default "$PEZATE_STABLE"
+          rustc --version
+      - name: Install cargo-about 0.9.3 (pinned, locked)
+        # From crates.io, with the lock file of that release. It only
+        # writes license texts; it is not part of any package. Its binary
+        # needs the cli feature (required-features in its Cargo.toml).
+        run: |
+          cargo install --locked --features cli cargo-about --version 0.9.3
+      - name: Fetch the locked crates (the last step that uses the network)
+        run: |
+          cargo fetch --locked
+      - name: Generate the license texts of the linked crates (cargo-about)
+        # Offline (--frozen, after cargo fetch): the result depends only on
+        # Cargo.lock and the crate sources, not on an online service.
+        # --fail: stop when a crate's license cannot be determined.
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          mkdir "$HOME/pezate-notices"
+          cargo about generate --frozen --workspace --fail \
+            -c packaging/about.toml -o "$HOME/pezate-notices/THIRD_PARTY_NOTICES" \
+            packaging/about.hbs
+          wc -l "$HOME/pezate-notices/THIRD_PARTY_NOTICES"
+      - name: Compare with packaging/THIRD_PARTY_NOTICES
+        id: compare
+        run: |
+          msg="packaging/THIRD_PARTY_NOTICES is out of date with Cargo.lock: regenerate it with cargo-about 0.9.3 (see packaging/README) and commit it"
+          if [ ! -f packaging/THIRD_PARTY_NOTICES ]; then
+            echo "::error::$msg (the file is missing; the generated file is in the artifact third-party-notices)"
+            exit 1
+          fi
+          if ! cmp packaging/THIRD_PARTY_NOTICES "$HOME/pezate-notices/THIRD_PARTY_NOTICES"; then
+            diff -u packaging/THIRD_PARTY_NOTICES "$HOME/pezate-notices/THIRD_PARTY_NOTICES" | head -n 200 || true
+            echo "::error::$msg (the generated file is in the artifact third-party-notices)"
+            exit 1
+          fi
+      - name: Upload the generated file for review (only when it differs)
+        if: failure() && steps.compare.outcome == 'failure'
+        # actions/upload-artifact v7.0.2, the same commit as release.yml,
+        # SHA checked with git ls-remote
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-notices
+          path: ~/pezate-notices/THIRD_PARTY_NOTICES
+          if-no-files-found: error
+          retention-days: 7

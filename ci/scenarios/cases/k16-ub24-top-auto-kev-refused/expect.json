@@ -1,0 +1,193 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "synth-from:other-repo"
+      ]
+    },
+    "after_no_auto_approve": {
+      "state": "pending",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "noauto:unit:pezated-exec.service",
+        "noauto:unit:pezated-plan.service",
+        "noauto:unit:pezate-fetch.timer",
+        "noauto:unit-exec:pezated-exec.service:pezated-exec",
+        "noauto:bin:pezate",
+        "noauto:bin:pezate-config-apply",
+        "noauto:bin:pezated-exec",
+        "noauto:bin-auto-policy:pezate-config-apply",
+        "noauto:signers-shipped:none",
+        "noauto:cli-yes:exit=2",
+        "noauto:cli-yes:said:unknown-option",
+        "noauto:cli-no-key:exit=1",
+        "noauto:cli-no-key:said:key-missing",
+        "noauto:cli-pipe:exit=1",
+        "noauto:cli-pipe:said:needs-terminal",
+        "noauto:cli-pipe-dangerous:exit=1",
+        "noauto:cli-pipe-dangerous:said:second-stage-needs-terminal",
+        "noauto:state-after-cli=pending",
+        "noauto:mode:manual:exit=0",
+        "noauto:mode:auto:exit=4",
+        "noauto:mode:auto:refused:config_invalid",
+        "noauto:mode:auto:refused:config_invalid:bad_toml",
+        "noauto:mode:auto-kev:exit=4",
+        "noauto:mode:auto-kev:refused:config_invalid:auto_approval_not_available",
+        "noauto:mode:auto-kev:field:approval.mode",
+        "noauto:mode:auto-low-risk:exit=0",
+        "noauto:mode:auto-kev-none:exit=4",
+        "noauto:mode:auto-kev-none:refused:config_invalid:auto_approval_not_available",
+        "noauto:mode:auto-kev-none:field:approval.mode",
+        "noauto:mode:auto-low-risk-none:exit=4",
+        "noauto:mode:auto-low-risk-none:refused:config_invalid:auto_approval_needs_restore_point",
+        "noauto:mode:auto-low-risk-none:field:approval.mode",
+        "noauto:mode:auto-low-risk-rollback-manual:exit=4",
+        "noauto:mode:auto-low-risk-rollback-manual:refused:config_invalid:auto_approval_needs_auto_rollback",
+        "noauto:mode:auto-low-risk-rollback-manual:field:approval.mode",
+        "noauto:live:apply:exit=0",
+        "noauto:live:status:not-in-force:policy_missing",
+        "noauto:live:status:data-package-notice",
+        "noauto:live:state=pending",
+        "noauto:config-restored",
+        "noauto:apply-help:exit=0",
+        "noauto:apply-help-auto-policy"
+      ],
+      "paths_absent": [
+        "noauto:unit-runs-approver:*",
+        "noauto:bin-string:*",
+        "noauto:shipped-signer:*",
+        "noauto:cli-approve-without-key",
+        "noauto:cli-approve-lines=0",
+        "noauto:mode:manual:refused:*",
+        "noauto:mode:auto:field:*",
+        "noauto:mode:auto-low-risk:refused:*",
+        "noauto:mode:auto-low-risk:field:*",
+        "noauto:live:status:in-force",
+        "noauto:live:status:no-approval-line",
+        "noauto:live:status:other",
+        "noauto:restored:status-approval-line",
+        "noauto:mode:auto-kev-none:refused:config_invalid:auto_approval_needs_restore_point",
+        "noauto:apply-help-option:--auto*",
+        "noauto:apply-help-option:--yes"
+      ]
+    },
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_approve": {
+      "paths_present": [
+        "screen:found-in=*(not+official)"
+      ],
+      "paths_absent": [
+        "screen:found-in=not+measured*",
+        "screen:found-in=none*"
+      ]
+    },
+    "after_config_tamper": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-tamper:auto-approval",
+        "config-apply:exit=4",
+        "config-apply:refused:config_invalid",
+        "config-apply:refused:config_invalid:auto_approval_not_available",
+        "config-apply:refused-field:approval.mode",
+        "notify-event:config-invalid:auto_approval_not_available",
+        "notify-event:config-invalid-field:approval.mode",
+        "planner:status=1",
+        "planner:refused:auto_approval_not_available",
+        "planner:refused-field:approval.mode",
+        "scan:status=1",
+        "scan:refused:config_invalid",
+        "scan:refused:config_invalid:auto_approval_not_available",
+        "audit-count:snapshot_recorded=0"
+      ],
+      "paths_absent": [
+        "config-apply:exit=0",
+        "notify-event:config-dropped-key:*",
+        "notify-event:config-replaced-key:*",
+        "planner:request-written",
+        "scan:timeout"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "config_unreadable_at_run"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_config_restart": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-state:active=failed",
+        "exec-state:status=4",
+        "exec-refused:config_invalid",
+        "exec-refused:config_invalid:auto_approval_not_available",
+        "exec-refused-field:approval.mode",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged"
+      ],
+      "paths_absent": [
+        "exec-state:active=active",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "after_config_restore": {
+      "state": "invalid",
+      "reason_in": [
+        "config_unreadable_at_run"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-restored:auto-approval",
+        "exec-state:active=active",
+        "audit-count:snapshot_recorded=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "auto_policy_refused[code=policy_missing]",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=config_unreadable_at_run]"
+  ],
+  "audit_absent": [
+    "auto_policy_loaded",
+    "auto_approved",
+    "auto_apply_started",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "restore_backend_changed"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "replaces a build found only in a repository that is not official"
+  ],
+  "approve_screen_absent": [
+    "installed versions found only in the dpkg status"
+  ]
+}

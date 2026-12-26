@@ -1,0 +1,39 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "placement-setup:fstab-automount",
+        "placement-setup:automount",
+        "automount:stack-before-probe=autofs",
+        "automount:probe-rc=0",
+        "automount:stack-before-install=autofs"
+      ]
+    },
+    "after_plan": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-start-refused",
+        "exec-unit:failed",
+        "exec-result:exit-code",
+        "exec-status:7",
+        "exec-start-detail:state_inside_snapshot:fstab_automount",
+        "state:file-missing",
+        "audit:log-missing",
+        "status:rc=1",
+        "status-text:rc=1",
+        "status-text:executor_stopped",
+        "status-service:active=failed"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "exec-new-chain",
+        "audit:has-plan-accepted",
+        "exec-start-detail:state_inside_snapshot:fs_type_not_allowed"
+      ]
+    }
+  }
+}

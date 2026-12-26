@@ -1,0 +1,39 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "btrfs_not_found"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:state-id=5",
+        "step0:state-path=/",
+        "step0:state-matches-audit",
+        "default:same-as-step0",
+        "helper:btrfs_not_found"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=btrfs_not_found]",
+    "state_changed[to=needs_attention,reason=btrfs_not_found]"
+  ],
+  "audit_absent": [
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=rollback_outcome_unknown]"
+  ],
+  "audit_chains": true
+}

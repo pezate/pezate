@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:52 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"apt-get"
+5:9 word bare"install"
+5:17 word bare"-y"
+5:20 word sq"openssl=3.0.15-1~deb12u1"
+5:46 newline
+6:1 word bare"pkg=" sq"libssl3=3.0.15-1~deb12u1"
+6:31 newline
+7:1 word bare"apt-get"
+7:9 word bare"install"
+7:17 word bare"-y"
+7:20 word bare"--only-upgrade"
+7:35 word dq(param($pkg))
+7:41 newline

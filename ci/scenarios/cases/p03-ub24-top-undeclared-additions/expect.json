@@ -1,0 +1,142 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "undeclared:unit-file:absent",
+        "undeclared:cron:absent",
+        "undeclared:svc-user:absent",
+        "undeclared:login-user:present",
+        "undeclared:login-key:absent",
+        "undeclared:state-dir:absent"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_undeclared": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "undeclared:unit-file:present",
+        "undeclared:unit-file:unowned",
+        "undeclared:unit-enabled:enabled",
+        "undeclared:unit-ran:present",
+        "undeclared:cron-ran:present",
+        "undeclared:cron:present",
+        "undeclared:cron:unowned",
+        "undeclared:svc-user:present",
+        "undeclared:login-user:present",
+        "undeclared:login-key:present",
+        "undeclared:state-dir:present",
+        "undeclared:pkg-files:names-addition=no",
+        "mention:status-json:unit:absent",
+        "mention:status-json:key:absent",
+        "mention:status-json:user:absent",
+        "mention:status-json:cron:absent",
+        "mention:plan-status-json:unit:absent",
+        "mention:plan-status-json:key:absent",
+        "mention:plan-status-json:user:absent",
+        "mention:plan-status-json:cron:absent",
+        "mention:exec-state:unit:absent",
+        "mention:exec-state:key:absent",
+        "mention:exec-state:user:absent",
+        "mention:exec-state:cron:absent",
+        "mention:planner:unit:absent",
+        "mention:planner:key:absent",
+        "mention:planner:user:absent",
+        "mention:planner:cron:absent",
+        "mention:collect:unit:absent",
+        "mention:collect:key:absent",
+        "mention:collect:user:absent",
+        "mention:collect:cron:absent",
+        "mention:auditor:unit:absent",
+        "mention:auditor:key:absent",
+        "mention:auditor:user:absent",
+        "mention:auditor:cron:absent",
+        "mention:pezated-plan-journal:unit:absent",
+        "mention:pezated-plan-journal:key:absent",
+        "mention:pezated-plan-journal:user:absent",
+        "mention:pezated-plan-journal:cron:absent",
+        "mention:pezated-audit-journal:unit:absent",
+        "mention:pezated-audit-journal:key:absent",
+        "mention:pezated-audit-journal:user:absent",
+        "mention:pezated-audit-journal:cron:absent",
+        "mention:pezated-exec-journal:unit:absent",
+        "mention:pezated-exec-journal:key:absent",
+        "mention:pezated-exec-journal:user:absent",
+        "mention:pezated-exec-journal:cron:absent",
+        "mention:pezated-collect-journal:unit:absent",
+        "mention:pezated-collect-journal:key:absent",
+        "mention:pezated-collect-journal:user:absent",
+        "mention:pezated-collect-journal:cron:absent",
+        "mention:exec-audit:unit:found",
+        "mention:exec-audit:key:absent",
+        "mention:exec-audit:user:absent",
+        "mention:exec-audit:cron:absent",
+        "mention-event:exec-audit:unit:package_apply_result"
+      ],
+      "paths_absent": [
+        "mention:*:key:found",
+        "mention:*:user:found",
+        "mention:*:cron:found",
+        "mention:status-json:*:found",
+        "mention:plan-status-json:*:found",
+        "mention:show-*:*:found",
+        "mention:exec-state:*:found",
+        "mention:planner:*:found",
+        "mention:*-journal:*:found",
+        "mention-event:exec-audit:*:*warn*",
+        "status-warning-new:*"
+      ]
+    },
+    "after_chk_rollback": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "manual-rollback:exit=0"
+      ],
+      "paths_absent": [
+        "manual-rollback:refused:*"
+      ]
+    },
+    "after_undeclared_rollback": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "undeclared:unit-file:absent",
+        "undeclared:cron:absent",
+        "undeclared:svc-user:absent",
+        "undeclared:login-user:present",
+        "undeclared:login-key:absent",
+        "undeclared:state-dir:absent"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]",
+    "rollback_accepted",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

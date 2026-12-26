@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The auditor, one run per start, as pezate-audit: asks the executor
+# for the procedures not yet audited, marks each one again from the
+# canonical text (and, later, with an AI), and returns one result per
+# plan over /run/pezate-exec/audit/audit.sock. No network in this
+# version (PrivateNetwork=yes; a path Unix socket is still reachable).
+# Writes only below /var/lib/pezate-audit. Installed as
+# /usr/lib/systemd/system/pezated-audit.service. Static: started by
+# pezated-audit.path and pezated-audit.timer.
+
+[Unit]
+Description=pezate auditor (one run)
+Documentation=https://github.com/pezate/pezate
+After=pezated-exec.service
+# The timer starts it 2 minutes after each run and each notice once
+# more. The planner starts at most 15 times an hour and submits at
+# most one plan per start; the limit leaves room above that. A notice
+# storm stops here: starts beyond the limit are refused until the
+# 1-minute window has passed, and the path unit fails and stops
+# watching (systemd.path(5)). The timer's start comes 2 minutes after
+# the last run, outside the window, so it still starts the auditor.
+# Exit 3 (executor unreachable, a result refused) leaves it failed
+# until the next start, which asks again.
+StartLimitIntervalSec=1min
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+User=pezate-audit
+Group=pezate-audit
+ExecStart=/usr/libexec/pezate/pezated-audit
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0027
+TimeoutStartSec=15min
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate-audit
+# The other parts' state, sockets and secrets. The ones that may not
+# exist yet carry "-".
+InaccessiblePaths=/var/lib/pezate /var/lib/pezate-collect /var/lib/pezate-exec
+InaccessiblePaths=/run/pezate-exec/plan /run/pezate-exec/admin /run/pezate-exec/notify
+InaccessiblePaths=/etc/pezate/notify.d -/var/lib/pezate-notify -/var/lib/pezate-fixed -/var/lib/pezate-scan
+PrivateNetwork=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

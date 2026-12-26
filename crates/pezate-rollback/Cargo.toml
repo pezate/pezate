@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-rollback"
+description = "The one-shot root helper that switches the system back to a plan's pre-apply snapshot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-rollback"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+pezate-config = { path = "../pezate-config" }
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+pezate-rollback-host = { path = "../pezate-rollback-host" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[dev-dependencies]
+# Tests only: the executor's side reads what the helper writes (its
+# decision on a result, its view's codes) and writes the state file the
+# helper reads. None of these is in the helper's binary.
+pezate-exec = { path = "../pezate-exec" }
+pezate-exec-host = { path = "../pezate-exec-host" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezated-exec = { path = "../pezated-exec" }
+# Reading this crate's own Cargo.toml in `tests/linked_crates.rs`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true

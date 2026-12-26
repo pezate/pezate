@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:72 newline
+4:10 newline
+5:1 word bare"set"
+5:5 word bare"-euo"
+5:10 word bare"pipefail"
+5:18 newline
+6:1 word bare"dir=/etc/app"
+6:13 newline
+7:1 word bare"name=" sq"it" dq(lit"'") sq"s here"
+7:21 newline
+8:1 word bare"empty=" sq""
+8:9 newline
+9:1 word bare"conf=" dq(param($dir) lit"/conf.d")
+9:21 newline
+10:1 word bare"cp"
+10:4 word bare"--"
+10:7 word dq(param($dir) lit"/a.conf")
+10:21 word dq(param($conf) lit"/b.conf")
+10:37 newline
+11:1 word bare"cat"
+11:5 word bare"--"
+11:8 word dq(param($name))
+11:16 word dq(param($empty))
+11:25 word dq(param($dir))
+11:32 word sq"/etc/app"
+11:43 word dq(lit"$dir \"quoted\" \\")
+11:64 newline
+12:1 word bare"status=" dq(param($?))
+12:12 newline
+13:1 word bare"a=1"
+13:5 word bare"b=" dq(param($a))
+13:11 newline

@@ -1,0 +1,156 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_ls_setup": {
+      "paths_present": [
+        "setup:fstab-line",
+        "setup:mounted=ext4",
+        "setup:dir=same-owner-mode",
+        "setup:copied=same",
+        "setup:exec-started=yes",
+        "setup:audit-log-space=null",
+        "setup:text:no-line"
+      ],
+      "paths_absent": [
+        "status-warning:state_*",
+        "setup:dir=changed",
+        "setup:copied=changed",
+        "setup:exec-started=no"
+      ]
+    },
+    "after_ls_low": {
+      "paths_present": [
+        "low:filler=root-0600",
+        "low:wait=ok",
+        "low:audit-log-space=low",
+        "low:code=log_space_low",
+        "low:keys=code+floor_bytes+free_bytes",
+        "low:floor=256MiB",
+        "low:free=below-floor",
+        "low:free=near-statvfs",
+        "low:text:line",
+        "low:text:hint=fixed",
+        "low:text:floor-mib=256",
+        "low:text:free-mib=json",
+        "low:audit:log_space_low=1",
+        "low:audit:log_space_unreadable=0",
+        "low:audit:low:floor=256MiB",
+        "low:audit:low:free=below-floor",
+        "low:audit:notify:log_space_low=1",
+        "low:audit:notify:log_space_low:follows=log_space_low",
+        "low:audit:notify:log_space_low:codes=log_space_low",
+        "low:audit:notify:log_space_low:severity=warning",
+        "low:audit:notify:log_space_low:plan=none",
+        "low:audit:notify:log_space_low:audit=low-line"
+      ],
+      "paths_absent": [
+        "low:wait=timed-out",
+        "low:text:no-line",
+        "low:text:line=other",
+        "low:text:lines=*",
+        "low:audit:notify:log_space_low:spool=unreadable",
+        "low:free=far-from-statvfs"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_ls_refused": {
+      "paths_present": [
+        "refused:audit-log-space=low",
+        "refused:code=log_space_low",
+        "approve:exit=1",
+        "approve:refused=log_space_low",
+        "resume:exit=1",
+        "resume:refused=log_space_low",
+        "resume:text",
+        "refused:plan=pending",
+        "refused:installed=from",
+        "refused:status:rc=0",
+        "refused:show:rc=0",
+        "refused:audit-verify=ok",
+        "refused:audit:refused:approve:log_space_low=1",
+        "refused:audit:refused:resume:log_space_low=1",
+        "refused:audit:step_started=0",
+        "refused:audit:state_changed:approved=0",
+        "refused:audit:notify:log_space_low=0",
+        "refused:audit:log_space_low=0",
+        "refused:audit:log_space_recovered=0",
+        "mid:wait=ok",
+        "mid:audit-log-space=low",
+        "mid:code=log_space_low",
+        "mid:floor=256MiB",
+        "mid:free=floor-to-margin",
+        "mid:text:line",
+        "mid:text:floor-mib=256"
+      ],
+      "paths_absent": [
+        "mid:wait=timed-out",
+        "refused:installed=other"
+      ]
+    },
+    "after_ls_free": {
+      "paths_present": [
+        "free:wait=ok",
+        "free:audit-log-space=null",
+        "free:text:no-line",
+        "free:audit:log_space_recovered=1",
+        "free:audit:recovered:floor=256MiB",
+        "free:audit:recovered:free=at-least-margin",
+        "free:audit:log_space_low=0",
+        "free:plan=pending"
+      ],
+      "paths_absent": [
+        "free:wait=timed-out",
+        "free:text:line"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_ls_end": {
+      "paths_present": [
+        "end:dpkg-audit=clean",
+        "end:audit-verify=ok",
+        "end:rotated-files=0",
+        "end:audit:log_space_low=1",
+        "end:audit:log_space_recovered=1",
+        "end:audit:log_space_unreadable=0",
+        "end:audit:notify:log_space_low=1",
+        "end:audit:refused:approve:log_space_low=1",
+        "end:audit:refused:resume:log_space_low=1",
+        "end:done"
+      ],
+      "paths_absent": [
+        "end:audit:unreadable:code=*",
+        "end:dpkg-audit=dirty"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "log_space_low",
+    "plan_accepted",
+    "request_refused[op=approve,code=log_space_low]",
+    "request_refused[op=resume,code=log_space_low]",
+    "log_space_recovered",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "log_space_unreadable",
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

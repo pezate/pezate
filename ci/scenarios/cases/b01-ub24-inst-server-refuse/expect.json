@@ -1,0 +1,68 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "stock server install, no preparation: the executor refuses to start (state_inside_snapshot; detail expected not_separately_mounted, any detail accepted as in s47); pezate status says Executor: not running, with the exit-status-7 reason and the fix, and --json executor_service has exec_main_status 7; nothing submitted, approved or applied",
+      "phases": {
+        "after_plan": {
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          },
+          "paths_present": [
+            "exec-start-refused",
+            "exec-unit:failed",
+            "exec-result:exit-code",
+            "exec-status:7",
+            "exec-start-detail:state_inside_snapshot:*",
+            "state:file-missing",
+            "audit:log-missing",
+            "status-text:executor_*",
+            "status-text:executor-line=not_running",
+            "status-text:executor-reason=start_refused",
+            "status-text:executor-fix=prepare",
+            "status-service:exec_main_status=7"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "hand-off:stored",
+            "exec-new-chain",
+            "audit:has-plan-accepted",
+            "status-text:executor-line=not_reached",
+            "status-text:executor-line=other",
+            "status-text:executor-reason=not_known",
+            "status-text:executor-reason=other",
+            "status-text:executor-fix=if_placement",
+            "status-text:executor-fix=other",
+            "status-service:exec_main_status=missing",
+            "status-service:exec_main_status=null"
+          ]
+        },
+        "after_settle": {
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          },
+          "paths_present": [
+            "exec-start-detail:state_inside_snapshot:*",
+            "state:file-missing",
+            "audit:log-missing",
+            "status-text:executor-line=not_running",
+            "status-text:executor-reason=start_refused",
+            "status-text:executor-fix=prepare",
+            "status-service:exec_main_status=7"
+          ],
+          "paths_absent": [
+            "status-text:executor-line=not_reached",
+            "status-text:executor-line=other",
+            "status-text:executor-reason=not_known",
+            "status-text:executor-reason=other",
+            "status-text:executor-fix=if_placement",
+            "status-text:executor-fix=other",
+            "status-service:exec_main_status=missing",
+            "status-service:exec_main_status=null"
+          ]
+        }
+      }
+    }
+  ]
+}

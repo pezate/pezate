@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Holds or releases the packages named by the hold and unhold steps of
+# plan %i, with /usr/bin/apt-mark. Started only by the executor (the
+# polkit rules let the executor's user start
+# pezate-hold@<plan id>.service, verb "start" only), right after the
+# pre-apply snapshot and before PackageKit is asked for the updates.
+# Static: no [Install] section, never enabled, never started at boot, and
+# never stopped or restarted by package upgrades.
+#
+# Installed as /usr/lib/systemd/system/pezate-hold@.service.
+#
+# The helper takes the plan id from %i (still escaped; it refuses a
+# backslash) and reads nothing else from the unit. It reads the plan and
+# the approval from /var/lib/pezate-exec/hold-input/<plan id>/, checks
+# them again, and writes its result to /var/lib/pezate-exec/hold/. It
+# never creates its directories: systemd-tmpfiles does (see
+# /usr/lib/tmpfiles.d/pezate.conf), and a missing one stops the helper
+# before anything is changed.
+#
+# Sandboxing: the helper asks snapper (read calls only) over the system
+# bus whether the plan's snapshot exists, reads /proc/self/mountinfo,
+# and runs apt-mark, which changes the selections in the dpkg database
+# (dpkg --set-selections). The system bus is an AF_UNIX path socket, so
+# PrivateNetwork=yes keeps it. Each option below says why it is set;
+# "Seen on a test VM" means: observed with Ubuntu 24.04's apt-mark and
+# dpkg under this unit; the other distributions are tried before v1.0.
+
+[Unit]
+Description=pezate: hold or release packages for plan %i
+Documentation=https://github.com/pezate/pezate
+After=dbus.service
+Wants=dbus.service
+# One attempt per start; the helper refuses a plan it already ran.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/libexec/pezate/pezate-hold %i
+# At most 8 steps of at most 60 s each, plus the checks.
+TimeoutStartSec=10min
+# Files the helper makes are its own (it sets the result file's group and
+# mode itself). Seen on a test VM: the dpkg status file apt-mark
+# rewrites keeps mode 0644 root:root under this umask, and other users
+# can still read it (dpkg -l, apt-cache policy).
+UMask=0077
+
+# No environment for the helper or apt-mark beyond systemd's minimum; the
+# helper also gives apt-mark an empty environment. The system bus is the
+# fixed default.
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+# Other users' processes are hidden in /proc; the unit runs as root, so
+# the processes of root stay visible (systemd.exec(5)). Only the
+# per-process files are shown (the helper reads /proc/self/mountinfo).
+# Seen on a test VM: apt-mark and dpkg need nothing else from /proc.
+ProtectProc=invisible
+ProcSubset=pid
+
+# apt-mark and dpkg need no device node beyond /dev/null and the like,
+# which PrivateDevices= keeps. Seen on a test VM.
+PrivateDevices=yes
+
+# The whole file system is read-only except the paths below. Unlike the
+# rollback helper there is no btrfs ioctl here, so strict fits.
+# Each path has a leading "-": systemd.exec(5) says such a path is
+# ignored when it does not exist, so the unit still starts and the helper
+# itself stops with a fixed code and exit status (hold_store_misplaced,
+# result_dir_invalid or used_store_invalid), before anything is changed,
+# instead of the unit failing while it sets up its namespace.
+#   /var/lib/pezate-hold              the helper's record and lock.
+#   /var/lib/pezate-exec/hold         the result files.
+#   /var/lib/dpkg                     what apt-mark and dpkg write: the
+#                                     status file, its lock files and
+#                                     the update journal (status,
+#                                     status-old, lock, lock-frontend,
+#                                     triggers/Lock, updates/). Seen on a
+#                                     test VM; dpkg replaces status and
+#                                     writes updates/, so the directory
+#                                     is needed, not single files.
+#   /var/lib/pezate-runner/hold-used  the copies of the approvals used,
+#                                     which a rollback does not undo.
+# Seen on a test VM: apt-mark writes nothing else (not
+# /var/lib/apt/extended_states, /var/cache/apt, /var/log/apt or
+# /var/log/dpkg.log). /var/lib/pezate-exec/hold-input is
+# read, never written.
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/pezate-hold -/var/lib/pezate-exec/hold -/var/lib/dpkg -/var/lib/pezate-runner/hold-used
+
+# No RequiresMountsFor= on /var/lib/pezate-runner: when that mount is
+# missing the helper stops with used_store_invalid before it changes
+# anything, and says so in its result.
+
+# Capabilities, each for a known need; not smaller than what is believed
+# to work. apt-mark inherits them. Seen on a test VM: these two are
+# enough (no EPERM).
+#   CAP_DAC_READ_SEARCH  read the executor's files in
+#                        /var/lib/pezate-exec/hold-input (owned by
+#                        pezate-exec, mode 0700, under
+#                        /var/lib/pezate-exec, also 0700).
+#   CAP_CHOWN            give the result files the group pezate-exec
+#                        (root is not a member).
+# Not given: CAP_SYS_ADMIN (no ioctl, no mount), CAP_FOWNER and
+# CAP_DAC_OVERRIDE (the dpkg database and the helper's own directories
+# are owned by root; tmpfiles.d makes every directory, and the helper
+# stops when one is missing).
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN
+AmbientCapabilities=
+
+# @system-service covers apt-mark starting dpkg. No @mount: nothing here
+# mounts. Seen on a test VM: dpkg --set-selections runs under it.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

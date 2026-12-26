@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/opt/app/releases/2.4.1'
+readonly v3='/opt/app/releases/2.4.0/config'
+readonly v4='/config'
+readonly v5='app:app'
+readonly v6='u=rwX,go=rX'
+readonly v7='/opt/app/current'
+readonly v8='/opt/app/releases/2.3.9'
+readonly v9='/var/log/app/switch.log'
+readonly v10='/etc/app/app.conf'
+readonly v11='/opt/app/app.stamp'
+readonly v12='/opt/app/current.tmp'
+readonly v13='/opt/app/current.old'
+readonly v14='restart'
+readonly v15='app.service'
+v1="${v2}"
+mkdir -p -- "${v1}"
+cp -a -- "${v3}" "${v1}${v4}"
+chown -R "${v5}" -- "${v1}"
+chmod -R "${v6}" -- "${v1}"
+ln -sfnT -- "${v1}" "${v7}"
+rm -rf -- "${v8}"
+tee -a "${v9}" < "${v10}"
+touch "${v11}"
+mv -T -- "${v12}" "${v13}"
+systemctl "${v14}" "${v15}"

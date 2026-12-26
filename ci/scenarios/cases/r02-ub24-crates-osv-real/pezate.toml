@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (r02). No plan is made.
+[allow]
+packages = ["scenario-synth-a"]
+packages_all_security = false
+units = []
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[repositories]
+official = ["_srv_pezate-test_"]
+
+# Scenario hosts declare a preview protection level.
+[host]
+protection_level = "PL1"

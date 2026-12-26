@@ -1,0 +1,36 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "boot_changed_since_snapshot"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "/usr/share/initramfs-tools/hooks/scenario-synth-a",
+        "boot:initrd-changed-since-prepare",
+        "step0:recorded",
+        "default:same-as-step0",
+        "helper:boot_changed_since_snapshot"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=boot_changed_since_snapshot]",
+    "state_changed[to=needs_attention,reason=boot_changed_since_snapshot]"
+  ],
+  "audit_absent": [
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=boot_compare_failed]"
+  ],
+  "audit_chains": true
+}

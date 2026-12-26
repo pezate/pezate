@@ -1,0 +1,12 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_initrdprobe": {
+      "state": "checked",
+      "paths_present": [
+        "initrdprobe:done",
+        "uuprobe:done"
+      ]
+    }
+  }
+}

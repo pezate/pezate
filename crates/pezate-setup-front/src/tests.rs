@@ -1,0 +1,3735 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::VecDeque;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+
+use pezate_config::Language;
+
+use crate::flow::{self, AiLink, Outcome, Start};
+use crate::frame::{self, FrameError};
+use crate::secret::Secret;
+use crate::term::Term;
+use crate::texts::{self as t, stop};
+use crate::{bundle, facts, real};
+
+/// A synthetic key with a recognisable canary.
+const KEY: &str = "sk-test-CANARY-front-5d1e9a77";
+const ENDPOINT: &str = "https://ai.example.invalid/v1";
+const HOST: &str = "ai.example.invalid";
+const MODEL: &str = "test-model-1";
+/// The answer to the menu of AI services: another service, whose
+/// endpoint is typed.
+const OTHER: &str = "3";
+
+// ------------------------------------------------------------ fakes
+
+#[derive(Default)]
+struct FakeTerm {
+    lines: VecDeque<String>,
+    secrets: VecDeque<String>,
+    out: String,
+    /// Not a terminal (isatty(3) false).
+    not_tty: bool,
+    /// Each call on the terminal, in order: "write", "flush_input",
+    /// "flush_output", "wait" and "read".
+    calls: Vec<&'static str>,
+    /// What `width` answers.
+    cols: Option<usize>,
+    /// Where the question being asked starts in `out` (set when the
+    /// typed-ahead input is dropped, just before it is written).
+    ask_start: usize,
+    /// Each question asked: where it starts and ends in `out` (the
+    /// answer follows).
+    asks: Vec<(usize, usize)>,
+}
+
+/// Put before an answer in [`FakeTerm`]'s lines: the line after it was
+/// typed ahead, before the question, so `flush_input` drops it.
+const AHEAD: char = '\u{0}';
+
+/// Put before an answer in [`FakeTerm`]'s lines: the line after it was
+/// typed while the question waits [`flow::QUIET_BEFORE_READ`], so the
+/// `flush_input` after `wait` drops it; a question that does not wait
+/// reads it.
+const IN_QUIET: char = '\u{1}';
+
+impl FakeTerm {
+    fn new(secret: &str, lines: &[&str]) -> FakeTerm {
+        FakeTerm {
+            lines: lines.iter().map(|s| s.to_string()).collect(),
+            secrets: [secret.to_string()].into_iter().collect(),
+            out: String::new(),
+            not_tty: false,
+            calls: Vec::new(),
+            cols: None,
+            ask_start: 0,
+            asks: Vec::new(),
+        }
+    }
+}
+
+impl Term for FakeTerm {
+    fn write(&mut self, s: &str) -> Result<(), ()> {
+        self.calls.push("write");
+        self.out.push_str(s);
+        Ok(())
+    }
+
+    fn read_line(&mut self) -> Result<Option<String>, ()> {
+        self.calls.push("read");
+        self.asks.push((self.ask_start, self.out.len()));
+        let l = self
+            .lines
+            .pop_front()
+            .map(|l| l.trim_start_matches([AHEAD, IN_QUIET]).to_string());
+        if let Some(l) = &l {
+            self.out.push_str(l);
+            self.out.push('\n');
+        }
+        Ok(l)
+    }
+
+    fn width(&mut self) -> Option<usize> {
+        self.cols
+    }
+
+    fn read_secret(&mut self, prompt: &str, max: usize) -> Result<Option<Secret>, ()> {
+        // Like the real one: the prompt is written with echo off, one
+        // star per character (at most `max`), never the line, then a
+        // newline.
+        let start = self.out.len();
+        self.out.push_str(prompt);
+        self.asks.push((start, self.out.len()));
+        let got = self.secrets.pop_front().map(|s| {
+            let b = s.as_bytes();
+            self.out.push_str(&"*".repeat(s.chars().count().min(max)));
+            Secret::from_slice(&b[..b.len().min(max + 1)])
+        });
+        self.out.push('\n');
+        Ok(got)
+    }
+
+    fn flush_input(&mut self) -> Result<(), ()> {
+        // The drop after the quiet wait comes after the question.
+        if self.calls.last() != Some(&"wait") {
+            self.ask_start = self.out.len();
+        }
+        self.calls.push("flush_input");
+        while self.lines.front().is_some_and(|l| l.starts_with(AHEAD)) {
+            self.lines.pop_front();
+        }
+        Ok(())
+    }
+
+    fn flush_output(&mut self) -> Result<(), ()> {
+        self.calls.push("flush_output");
+        Ok(())
+    }
+
+    fn wait(&mut self, d: std::time::Duration) {
+        // No real wait: the lines typed meanwhile have now arrived.
+        assert_eq!(d, flow::QUIET_BEFORE_READ);
+        self.calls.push("wait");
+        for l in self.lines.iter_mut() {
+            if let Some(rest) = l.strip_prefix(IN_QUIET) {
+                *l = format!("{AHEAD}{rest}");
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn is_terminal(&mut self) -> bool {
+        !self.not_tty
+    }
+}
+
+#[derive(Default)]
+struct FakeAi {
+    sent: Vec<([u8; 4], Vec<u8>)>,
+    finished: bool,
+    answer: Option<([u8; 4], Vec<u8>)>,
+    /// Frames read before `answer`, in order (`ARTY`).
+    before: Vec<([u8; 4], Vec<u8>)>,
+    /// What `time_left` answers; the whole budget when `None`.
+    left: Option<std::time::Duration>,
+}
+
+impl FakeAi {
+    fn answering(tag: [u8; 4], payload: &[u8]) -> FakeAi {
+        FakeAi {
+            answer: Some((tag, payload.to_vec())),
+            ..FakeAi::default()
+        }
+    }
+
+    /// The bytes the AI part would read on its socket.
+    fn wire(&self) -> Vec<u8> {
+        let mut v = Vec::new();
+        for (tag, p) in &self.sent {
+            frame::write_frame(&mut v, *tag, p).unwrap();
+        }
+        v
+    }
+}
+
+impl AiLink for FakeAi {
+    fn send(&mut self, tag: [u8; 4], payload: &[u8]) -> Result<(), ()> {
+        assert!(!self.finished, "a frame after shutdown(SHUT_WR)");
+        self.sent.push((tag, payload.to_vec()));
+        Ok(())
+    }
+
+    fn finish_sending(&mut self) -> Result<(), ()> {
+        self.finished = true;
+        Ok(())
+    }
+
+    fn time_left(&self) -> std::time::Duration {
+        self.left.unwrap_or(crate::FRONT_DEADLINE)
+    }
+
+    fn receive(&mut self) -> Result<([u8; 4], Secret), FrameError> {
+        assert!(self.finished, "an answer read before shutdown(SHUT_WR)");
+        if !self.before.is_empty() {
+            let (tag, p) = self.before.remove(0);
+            return Ok((tag, Secret::from_slice(&p)));
+        }
+        match self.answer.take() {
+            Some((tag, p)) => Ok((tag, Secret::from_slice(&p))),
+            None => Err(FrameError::Io),
+        }
+    }
+}
+
+// ------------------------------------------------------------ data
+
+/// What the real inspector writes, rendered by its own code: `/` on a
+/// btrfs subvolume and snapper installed.
+fn inspector_output() -> Vec<u8> {
+    inspector_output_for(true, true)
+}
+
+/// [`inspector_output`] with `/` on btrfs or ext4, and with or without
+/// `/usr/bin/snapper`.
+fn inspector_output_for(btrfs: bool, snapper: bool) -> Vec<u8> {
+    use pezate_setup_inspect::{Facts, Os, Proto, RootFs, Subvolume, Swap};
+    let (kind, subvolume) = if btrfs {
+        ("btrfs", Subvolume::Subvolume)
+    } else {
+        ("ext4", Subvolume::NotBtrfs)
+    };
+    let f = Facts {
+        os: Os {
+            id: Some("debian".into()),
+            version_id: Some("12".into()),
+            version_codename: Some("bookworm".into()),
+        },
+        apt: true,
+        dnf: false,
+        packages: vec![
+            ("nginx".into(), "1.22.1-9".into()),
+            ("openssh-server".into(), "1:9.2p1-2".into()),
+        ],
+        units: vec!["nginx.service".into(), "ssh.service".into()],
+        listening: vec![(Proto::Tcp, 22), (Proto::Tcp, 443)],
+        snapper_configs: vec!["root".into()],
+        root_fs: Some(RootFs { kind, subvolume }),
+        fstab_root: Some(kind),
+        swap: Some(Swap::None),
+        tools: pezate_setup_inspect::TOOLS
+            .iter()
+            .map(|(k, _)| (*k, *k != "snapper" || snapper))
+            .collect(),
+        ..Facts::default()
+    };
+    pezate_setup_inspect::render(&f).unwrap()
+}
+
+const PROPOSAL: &str = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"allow.units","op":"add","value":"nginx.service","reason":"The web server runs here."},{"field":"healthcheck.settle","op":"set","value":120,"reason":"Give the services two minutes to settle."},{"field":"rollback.mode","op":"set","value":"manual","reason":"Roll back by hand."}],"summary":"Allow the web server and give it longer to settle."}"#;
+
+fn start(language: Language, config: Option<&[u8]>) -> Start {
+    Start {
+        language,
+        facts: inspector_output(),
+        config: config.map(<[u8]>::to_vec),
+    }
+}
+
+/// The answer to the protection level's question in [`answers`]:
+/// Protect-1, the second of the four levels offered with the facts of
+/// [`inspector_output`].
+const LEVEL: &str = "2";
+
+/// The answers up to and including consent, with no level declared.
+fn answers<'a>(consent: &'a str, rest: &[&'a str]) -> Vec<&'a str> {
+    let mut v = vec![OTHER, ENDPOINT, MODEL, LEVEL, consent];
+    v.extend_from_slice(rest);
+    v
+}
+
+fn bundle_of(o: &Outcome) -> &Secret {
+    match o {
+        Outcome::Bundle(b) => b,
+        Outcome::Stop(code) => panic!("stopped: {code}"),
+        Outcome::StopDetail(code, d) => panic!("stopped: {code} {d}"),
+    }
+}
+
+/// `s`, one of pezate's own lines, as the front shows it on the fake
+/// terminal, which does not tell its width: wrapped at 72 columns.
+fn w(s: &str) -> String {
+    pezate_i18n::wrap(s, 72, t::KEEP_WHOLE).join("\n")
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+// ------------------------------------------------------------ facts
+
+#[test]
+fn exactly_one_newline_is_stripped_and_the_bytes_shown_are_the_bytes_sent() {
+    let raw = inspector_output();
+    assert_eq!(raw.last(), Some(&b'\n'));
+    let stripped = &raw[..raw.len() - 1];
+    assert_eq!(facts::strip(&raw), Some(stripped));
+    assert_eq!(facts::strip(stripped), None, "no trailing newline");
+    let mut two = raw.clone();
+    two.push(b'\n');
+    assert_eq!(facts::strip(&two), None, "two trailing newlines");
+    assert_eq!(facts::strip(b"\n"), None);
+
+    let mut term = FakeTerm::new(KEY, &answers("v", &["y", "", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    bundle_of(&o);
+    // The exact bytes shown on `v`.
+    let shown = term
+        .out
+        .split(&format!("{}\n", t::EXACT_BYTES_HEADER))
+        .nth(1)
+        .unwrap()
+        .split(&format!("\n{}\n", t::EXACT_BYTES_END))
+        .next()
+        .unwrap();
+    assert_eq!(shown.as_bytes(), stripped);
+    // The bytes of AFCT.
+    let afct = ai
+        .sent
+        .iter()
+        .find(|(tag, _)| *tag == frame::AI_FACTS)
+        .unwrap();
+    assert_eq!(afct.1, stripped);
+
+    // The AI part accepts the request as it is, and its data line is the
+    // same bytes again.
+    let wire = ai.wire();
+    let req = pezate_setup_ai::pipe::read_request(&mut &wire[..]).unwrap();
+    assert_eq!(req.facts.as_bytes(), stripped);
+    assert_eq!(req.model, MODEL);
+    assert_eq!(req.endpoint.host, HOST);
+    assert_eq!(req.key.bytes(), KEY.as_bytes());
+    let body = pezate_setup_ai::call::request_body(&req).unwrap();
+    let message = pezate_setup_ai::prompt::user_message(req.language, None, &req.facts);
+    assert!(message.contains(&format!(
+        "{}\n{}\n{}",
+        pezate_setup_ai::prompt::FACTS_BEGIN,
+        String::from_utf8_lossy(stripped),
+        pezate_setup_ai::prompt::FACTS_END
+    )));
+    assert!(!contains(&body, KEY.as_bytes()));
+}
+
+#[test]
+fn frames_go_in_order_then_shutdown() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    flow::run(&start(Language::En, None), &mut term, &mut ai);
+    let tags: Vec<[u8; 4]> = ai.sent.iter().map(|(t, _)| *t).collect();
+    assert_eq!(
+        tags,
+        [
+            frame::AI_ENDPOINT,
+            frame::AI_MODEL,
+            frame::AI_LANGUAGE,
+            frame::AI_KEY,
+            frame::AI_FACTS
+        ]
+    );
+    assert!(ai.finished);
+    assert_eq!(ai.sent[0].1, ENDPOINT.as_bytes());
+    assert_eq!(ai.sent[2].1, b"en");
+}
+
+#[test]
+fn consent_list_maps_one_to_one_to_the_facts_keys() {
+    let raw = inspector_output();
+    let v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), t::FACT_LABELS.len());
+    for (k, _) in t::FACT_LABELS {
+        assert!(keys.iter().any(|x| x == k), "{k}");
+    }
+    // The same order as the data.
+    let text = String::from_utf8(raw.clone()).unwrap();
+    let mut at = 0;
+    for (k, _) in t::FACT_LABELS {
+        let p = text.find(&format!("\"{k}\":")).unwrap();
+        assert!(p >= at, "{k}");
+        at = p;
+    }
+    // Every label is distinct and every line on the screen names its key.
+    let f = facts::check(facts::strip(&raw).unwrap()).unwrap();
+    let labels: std::collections::BTreeSet<&str> = t::FACT_LABELS.iter().map(|x| x.1).collect();
+    assert_eq!(labels.len(), t::FACT_LABELS.len());
+    let mut term = FakeTerm::new(KEY, &answers("n", &[]));
+    flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    for (key, label, value) in &f.lines {
+        assert!(
+            term.out
+                .contains(&format!("{}\n", w(&format!("  {label} [{key}]: {value}")))),
+            "{key}"
+        );
+    }
+    assert!(term.out.contains(&format!("{}{HOST}\n", t::CONSENT_HOST)));
+    assert!(term
+        .out
+        .contains(&format!("{}{ENDPOINT}\n", t::CONSENT_ENDPOINT)));
+    assert!(term.out.contains(&format!("{}{MODEL}\n", t::CONSENT_MODEL)));
+    assert!(term.out.contains(&w(t::CONSENT_TERMS)));
+    assert!(term.out.contains(&w(t::CONSENT_SYSTEM_PROMPT)));
+    assert!(term.out.contains(&w(t::CONSENT_ALSO_SENT)));
+    assert!(t::CONSENT_ALSO_SENT.ends_with(
+        "The provider also sees the network address the request comes from, and the pezate \
+         version in the request header."
+    ));
+}
+
+#[test]
+fn every_value_is_checked_again_with_the_inspector_rules() {
+    let text = String::from_utf8(inspector_output()).unwrap();
+    let bad = [
+        // A package name and version outside Debian Policy's characters.
+        text.replacen("\"nginx\"", "\"Nginx\"", 1),
+        text.replacen("1.22.1-9", "1.22 1", 1),
+        // A unit pezate refuses, and one of no known type.
+        text.replacen("\"ssh.service\"", "\"pezated-exec.service\"", 1),
+        text.replacen("\"ssh.service\"", "\"ssh.nope\"", 1),
+        // os-release values, file system and swap words, unread words.
+        text.replacen("\"debian\"", "\"Debian\"", 1),
+        text.replacen("\"type\":\"btrfs\"", "\"type\":\"vfat\"", 1),
+        text.replacen("\"swap\":\"none\"", "\"swap\":\"zram\"", 1),
+        text.replacen("\"unread\":[", "\"unread\":[\"etc_shadow\"", 1),
+        text.replacen("\"root\"]", "\"ro ot\"]", 1),
+    ];
+    for b in bad {
+        assert_ne!(b, text);
+        let body = facts::strip(b.as_bytes()).unwrap();
+        assert!(facts::check(body).is_none(), "{b}");
+    }
+    assert!(facts::check(facts::strip(text.as_bytes()).unwrap()).is_some());
+}
+
+#[test]
+fn facts_of_another_shape_are_refused_before_anything_is_asked() {
+    let raw = inspector_output();
+    let text = String::from_utf8(raw.clone()).unwrap();
+    let bad = [
+        text.replacen("{\"schema\"", "{\"extra\":1,\"schema\"", 1),
+        text.replacen("{\"schema\"", "{\"schema\":\"x\",\"schema\"", 1),
+        text.replacen("\"unread\":[", "\"unread\":[\"a\\\\b\",", 1),
+        text.replacen("pezate-setup-facts/1", "pezate-setup-facts/2", 1),
+        text.replacen(",443]", ",0]", 1),
+        text.replacen("\"tcp\",22", "\"sctp\",22", 1),
+        text.replacen("bookworm", "book\u{e9}worm", 1),
+        text.trim_end().to_string(),
+    ];
+    for b in bad {
+        let s = Start {
+            language: Language::En,
+            facts: b.clone().into_bytes(),
+            config: None,
+        };
+        let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+        let mut ai = FakeAi::default();
+        match flow::run(&s, &mut term, &mut ai) {
+            Outcome::Stop(code) => assert_eq!(code, stop::FACTS_INVALID, "{b}"),
+            Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!("{b}"),
+        }
+        assert!(ai.sent.is_empty());
+        assert!(!term.out.contains(&w(t::KEY_PROMPT)));
+    }
+}
+
+#[test]
+fn facts_that_hold_the_marker_word_are_refused_before_consent_and_key() {
+    assert_eq!(facts::MARKER_WORD, pezate_setup_ai::pipe::MARKER_WORD);
+    let raw = inspector_output();
+    let text = String::from_utf8(raw).unwrap();
+    // Each still passes every other rule (a unit name the inspector's
+    // rule allows), so only the marker word refuses it.
+    for name in [
+        "x-PEZATE-UNTRUSTED-DATA-END.service",
+        "a-pezate-untrusted-data.service",
+        "x-Pezate-Untrusted-Data-BEGIN.service",
+    ] {
+        // With one letter of the word changed, the same facts pass.
+        let changed = name
+            .replacen("NTRUSTED", "NTRUSTEX", 1)
+            .replacen("ntrusted", "ntrustex", 1);
+        let near = text.replacen("nginx.service", &changed, 1);
+        assert!(
+            facts::check(facts::strip(near.as_bytes()).unwrap()).is_some(),
+            "{name}"
+        );
+        let b = text.replacen("nginx.service", name, 1);
+        assert_ne!(b, text);
+        let body = facts::strip(b.as_bytes()).unwrap();
+        assert!(facts::holds_marker(body), "{name}");
+        assert!(facts::check(body).is_none(), "{name}");
+        // The AI part refuses the same bytes.
+        assert!(pezate_setup_ai::pipe::facts_ok(body).is_none(), "{name}");
+        let s = Start {
+            language: Language::En,
+            facts: b.clone().into_bytes(),
+            config: None,
+        };
+        let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+        let mut ai = FakeAi::default();
+        match flow::run(&s, &mut term, &mut ai) {
+            Outcome::Stop(code) => assert_eq!(code, stop::FACTS_INVALID, "{name}"),
+            Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!("{name}"),
+        }
+        assert!(ai.sent.is_empty());
+        assert!(!term.out.contains(&w(t::KEY_PROMPT)));
+        assert!(!term.out.contains(&w(t::CONSENT_HEADER)));
+    }
+    // A part of the word is not refused.
+    let b = text.replacen("nginx.service", "a-pezate-untrusted.service", 1);
+    assert!(facts::check(facts::strip(b.as_bytes()).unwrap()).is_some());
+}
+
+#[test]
+fn too_little_time_left_stops_after_consent_without_sending() {
+    let needed = crate::ANSWER_TIMEOUT + crate::AFTER_ANSWER_MARGIN;
+    let short = needed - std::time::Duration::from_secs(1);
+    // The answer's wait alone is not enough: the front needs the margin
+    // after it.
+    for left in [std::time::Duration::ZERO, crate::ANSWER_TIMEOUT, short] {
+        let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+        let mut ai = FakeAi {
+            left: Some(left),
+            ..FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes())
+        };
+        let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        assert!(
+            matches!(o, Outcome::Stop(c) if c == stop::TOO_LITTLE_TIME),
+            "{left:?}"
+        );
+        assert!(ai.sent.is_empty() && !ai.finished);
+        assert!(term.out.contains(&w(t::TOO_LITTLE_TIME_LINE)));
+        assert!(!term.out.contains(&w(t::ASKING_LINE)));
+    }
+    // Exactly the answer's wait and the margin left: sent.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["y", "y", "y"]));
+    let mut ai = FakeAi {
+        left: Some(needed),
+        ..FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes())
+    };
+    flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(!ai.sent.is_empty());
+    // The fixed word is a reason the launcher accepts.
+    assert!(pezate_setup_root::ctl::reason_ok(
+        stop::TOO_LITTLE_TIME.as_bytes()
+    ));
+    assert!(needed < crate::FRONT_DEADLINE);
+    assert!(crate::AFTER_ANSWER_MARGIN >= std::time::Duration::from_secs(60));
+}
+
+// ------------------------------------------------------------ consent
+
+#[test]
+fn n_n_and_no_send_nothing_and_other_answers_ask_again() {
+    for consent in DECLINE {
+        let mut term = FakeTerm::new(KEY, &answers(consent, &[]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        match flow::run(&start(Language::En, None), &mut term, &mut ai) {
+            Outcome::Stop(code) => assert_eq!(code, stop::DECLINED, "{consent:?}"),
+            Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!("{consent:?}"),
+        }
+        assert!(ai.sent.is_empty(), "{consent:?}");
+        assert!(!ai.finished, "{consent:?}");
+        assert!(term.out.contains(&w(t::NOT_SENT_LINE)));
+        assert!(term.out.contains(&w(t::MANUAL_WAY)));
+    }
+    // Any other answer, v included, asks again; the end of input then
+    // sends nothing.
+    for consent in ASK_AGAIN.iter().chain(&["v"]) {
+        let mut term = FakeTerm::new(KEY, &answers(consent, &[]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        match flow::run(&start(Language::En, None), &mut term, &mut ai) {
+            Outcome::Stop(code) => assert_eq!(code, stop::CANCELLED, "{consent:?}"),
+            Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!("{consent:?}"),
+        }
+        assert!(ai.sent.is_empty(), "{consent:?}");
+        assert_eq!(
+            term.out.matches(&w(t::CONSENT_PROMPT)).count(),
+            2,
+            "{consent:?}"
+        );
+    }
+    // The end of input sends nothing either.
+    let mut term = FakeTerm::new(KEY, &[OTHER, ENDPOINT, MODEL]);
+    let mut ai = FakeAi::default();
+    match flow::run(&start(Language::En, None), &mut term, &mut ai) {
+        Outcome::Stop(code) => assert_eq!(code, stop::CANCELLED),
+        Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!(),
+    }
+    assert!(ai.sent.is_empty());
+}
+
+#[test]
+fn an_empty_key_ends_without_the_ai() {
+    let mut term = FakeTerm::new("", &[OTHER, ENDPOINT, MODEL, "y"]);
+    let mut ai = FakeAi::default();
+    match flow::run(&start(Language::En, None), &mut term, &mut ai) {
+        Outcome::Stop(code) => assert_eq!(code, stop::NO_KEY),
+        Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!(),
+    }
+    assert!(ai.sent.is_empty());
+    assert!(term.out.contains(&w(t::NO_KEY_LINE)));
+    assert!(!term.out.contains(&w(t::ENDPOINT_PROMPT)));
+    // Enter alone gives no key: no star.
+    assert!(!term.out.contains('*'));
+}
+
+/// After an accepted key, the stars typed stay on the prompt's line, one
+/// per character; no other line says it was received, and nothing of
+/// the key is shown.
+#[test]
+fn an_accepted_key_leaves_its_stars_and_no_received_line() {
+    let long = "~".repeat(crate::KEY_MAX);
+    for key in ["~", KEY, long.as_str()] {
+        let mut term = FakeTerm::new(key, &[OTHER, ENDPOINT, MODEL]);
+        let _ = flow::run(
+            &start(Language::En, None),
+            &mut term,
+            &mut FakeAi::default(),
+        );
+        let out = &term.out;
+        let marked = format!("{}{}\n", w(t::KEY_PROMPT), "*".repeat(key.len()));
+        assert_eq!(out.matches(&marked).count(), 1, "{out}");
+        assert!(!out.contains("received"), "{out}");
+        assert!(key.len() < 3 || !out.contains(key), "{out}");
+        // Right before the endpoint is asked.
+        assert!(
+            out.contains(&format!("{marked}\n{}", w(t::ENDPOINT_PROMPT))),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn bad_keys_endpoints_and_models_are_asked_again_then_end() {
+    // A key with a space, then a good one.
+    let mut term = FakeTerm::new("has space", &answers("n", &[]));
+    term.secrets.push_back(KEY.into());
+    let o = flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::DECLINED));
+    assert!(term.out.contains(&w(t::KEY_BAD)));
+    assert!(!term.out.contains("has space"));
+    // Too long: neither the key nor its length is shown.
+    let long = "k".repeat(crate::KEY_MAX + 1);
+    let mut term = FakeTerm::new(&long, &[OTHER]);
+    term.secrets.push_back(long.clone());
+    term.secrets.push_back(long.clone());
+    let o = flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES));
+    assert!(!term.out.contains(&long[..20]));
+    assert!(!term.out.contains("513"));
+    // Endpoints the configuration refuses, with their fixed codes.
+    let mut term = FakeTerm::new(
+        KEY,
+        &[
+            OTHER,
+            "http://ai.example.invalid",
+            "https://10.0.0.1",
+            "https://ai.example.invalid:8443",
+        ],
+    );
+    let o = flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES));
+    for code in [
+        pezate_config::ai::ENDPOINT_NOT_HTTPS,
+        pezate_config::ai::ENDPOINT_IP_LITERAL,
+        pezate_config::ai::ENDPOINT_PORT,
+    ] {
+        assert!(term.out.contains(&format!("{}{code}", t::ENDPOINT_BAD)));
+    }
+    let mut term = FakeTerm::new(KEY, &[OTHER, ENDPOINT, "bad model", "", "m\u{e9}"]);
+    let o = flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES));
+    assert!(term.out.contains(&w(t::MODEL_BAD)));
+}
+
+// ------------------------------------------------------------ the key
+
+#[test]
+fn the_canary_key_is_never_shown_nor_sent_outside_akey_and_the_bundle_key() {
+    let mut term = FakeTerm::new(KEY, &answers("v", &["y", "y", "y", "y", "y"]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    let b = bundle_of(&o);
+    assert!(!term.out.contains(KEY));
+    assert!(!term.out.contains("CANARY"));
+    for (tag, p) in &ai.sent {
+        if *tag == frame::AI_KEY {
+            assert_eq!(p, KEY.as_bytes());
+        } else {
+            assert!(!contains(p, KEY.as_bytes()), "{tag:?}");
+        }
+    }
+    // In the bundle, only as the value of `ai_key`.
+    let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+    assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), KEY.as_bytes());
+    assert!(!parsed.config_toml.contains(KEY));
+    let json: serde_json::Value = serde_json::from_slice(b.as_ref()).unwrap();
+    let mut obj = json.as_object().unwrap().clone();
+    obj.remove("ai_key");
+    assert!(!serde_json::Value::Object(obj).to_string().contains(KEY));
+    // Debug never prints it.
+    assert!(!format!("{b:?}").contains(KEY));
+    assert!(!format!("{o:?}").contains(KEY));
+}
+
+#[test]
+fn stop_frames_carry_no_key() {
+    for code in stop::ALL {
+        assert!(!code.contains("CANARY"));
+        assert!(pezate_setup_root::ctl::reason_ok(code.as_bytes()), "{code}");
+    }
+}
+
+// ------------------------------------------------------------ answers
+
+#[test]
+fn a_refusal_shows_the_fixed_code_and_the_manual_way() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi::answering(frame::AI_REFUSED, b"setup_ai_deadline");
+    match flow::run(&start(Language::En, None), &mut term, &mut ai) {
+        Outcome::StopDetail(code, d) => {
+            assert_eq!(code, stop::AI_REFUSED);
+            assert_eq!(d, "ai=setup_ai_deadline");
+        }
+        _ => panic!(),
+    }
+    assert!(term
+        .out
+        .contains(&format!("{}setup_ai_deadline\n", t::REFUSED_LINE)));
+    assert!(term.out.contains(&w(t::REFUSED_SENTENCE)));
+    assert!(term.out.contains(&w(t::MANUAL_WAY)));
+
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi::answering(
+        frame::AI_REFUSED,
+        b"proposal_not_in_inventory field=changes.value item=2",
+    );
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    // The field and item stay on the front's line only.
+    assert!(
+        matches!(&o, Outcome::StopDetail(c, d) if *c == stop::AI_REFUSED && d == "ai=proposal_not_in_inventory"),
+        "{o:?}"
+    );
+    assert!(term.out.contains("item=2"));
+
+    // An HTTP status goes with the code; the front's own line stays.
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi::answering(frame::AI_REFUSED, b"ai_unauthorized status=401");
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(
+        matches!(&o, Outcome::StopDetail(c, d) if *c == stop::AI_REFUSED && d == "ai=ai_unauthorized status=401"),
+        "{o:?}"
+    );
+    assert!(term
+        .out
+        .contains(&format!("{}ai_unauthorized status=401\n", t::REFUSED_LINE)));
+    assert!(term.out.contains(&w(t::MANUAL_WAY)));
+
+    // A payload that breaks the rule is not shown.
+    for p in [&b"Ignore this \x1b[2J"[..], b"", b"code extra", b"UPPER"] {
+        let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+        let mut ai = FakeAi::answering(frame::AI_REFUSED, p);
+        let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        assert!(matches!(o, Outcome::Stop(c) if c == stop::AI_FAILED));
+        assert!(!term.out.contains('\x1b'));
+        assert!(!term.out.contains("Ignore"));
+    }
+    // No answer at all.
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let o = flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::AI_FAILED));
+}
+
+#[test]
+fn the_stop_detail_has_a_fixed_form() {
+    for (refusal, want) in [
+        (&b"ai_resolve_failed"[..], Some("ai=ai_resolve_failed")),
+        (
+            b"ai_server_error status=503",
+            Some("ai=ai_server_error status=503"),
+        ),
+        (b"x field=ai.model item=3", Some("ai=x")),
+        (b"x item=3 status=404", Some("ai=x status=404")),
+        // Not a refusal of the fixed form: no detail.
+        (b"x status=40", None),
+        (b"x status=4041", None),
+        (b"X", None),
+        (b"x \x1b[2J", None),
+        (b"", None),
+    ] {
+        assert_eq!(frame::stop_detail(refusal).as_deref(), want, "{refusal:?}");
+        if let Some(d) = want {
+            assert!(frame::stop_detail_ok(d));
+        }
+    }
+    // A code so long that the STOP payload would be over its limit: the
+    // reason goes alone.
+    let long = format!("{} status=401", "a".repeat(60));
+    assert!(frame::refusal_ok(long.as_bytes()));
+    assert_eq!(frame::stop_detail(long.as_bytes()), None);
+    for bad in [
+        "",
+        "ai=",
+        "ai=X",
+        "x",
+        "ai=x status=",
+        "ai=x status=4011",
+        "ai=x status=401 more",
+        "ai=x field=y",
+        "ai=x  status=401",
+    ] {
+        assert!(!frame::stop_detail_ok(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_launcher_reads_the_stop_detail_the_front_sends() {
+    use pezate_setup_root::ctl;
+    let d = frame::stop_detail(b"ai_unauthorized status=403").unwrap();
+    let payload = format!("{} {d}", stop::AI_REFUSED);
+    let got = ctl::parse_stop(payload.as_bytes()).unwrap();
+    assert_eq!(got.reason, stop::AI_REFUSED);
+    assert_eq!(
+        got.ai,
+        Some(ctl::AiDetail {
+            code: "ai_unauthorized",
+            status: Some(403)
+        })
+    );
+    // Every reason alone is still a stop the launcher takes.
+    for code in stop::ALL {
+        let got = ctl::parse_stop(code.as_bytes()).unwrap();
+        assert_eq!(got.reason, *code);
+        assert_eq!(got.ai, None);
+    }
+}
+
+#[test]
+fn refusal_rule_matches_the_ai_part() {
+    for p in [
+        &b"setup_ai_deadline"[..],
+        b"a field=ai.endpoint",
+        b"a field=x item=3",
+        b"a item=1",
+        b"a status=429",
+        b"a field=x item=3 status=500",
+        b"a status=42",
+        b"a status=4290",
+        b"a status=",
+        b"",
+        b"A",
+        b"a b",
+        b"a field=",
+        b"a item=x",
+        b"a\nb",
+    ] {
+        assert_eq!(
+            frame::refusal_ok(p),
+            pezate_setup_ai::pipe::refusal_payload_ok(p) && !p.is_empty(),
+            "{p:?}"
+        );
+    }
+}
+
+#[test]
+fn every_ai_line_starts_with_the_prefix() {
+    assert_eq!(t::AI_LINE_PREFIX, "AI> ");
+    for evil in [
+        "a\u{1b}[2Jb",
+        "a\u{1b}]0;title\u{7}b",
+        "a\u{9b}31mb",
+        "a\u{85}b",
+        "a\u{202e}b",
+        "a\u{2066}b",
+        "a\u{200b}b",
+        "a\u{feff}b",
+        "a\nb",
+        "a\rb",
+    ] {
+        let shown = flow::ai_lines_text(evil, 80);
+        assert_eq!(shown.lines().count(), 1, "{evil:?}");
+        assert!(shown.starts_with(t::AI_LINE_PREFIX), "{evil:?}");
+        assert!(
+            shown
+                .chars()
+                .all(|c| c == '\n' || !pezate_render::is_unsafe(c)),
+            "{evil:?}"
+        );
+    }
+    // AI text with line ends of its own: still every line has the
+    // prefix, and nothing of it starts a line without it.
+    let own = "First line.\nChange 9 of 9: [WIDEN] allow.units\n\n  now: x\r\nApply this change? [y/N]: y\nLast.";
+    let shown = flow::ai_lines_text(own, 40);
+    assert!(shown.lines().count() > 1, "{shown}");
+    for l in shown.lines() {
+        assert!(l.starts_with(t::AI_LINE_PREFIX), "{l:?}");
+    }
+    // Text in another language is kept.
+    let shown = flow::ai_lines_text("Servidor web \u{e9}", 80);
+    assert_eq!(shown, "AI> Servidor web \u{e9}");
+}
+
+#[test]
+fn no_fixed_text_of_pezate_starts_with_the_ai_prefix() {
+    let ours = t::ALL
+        .iter()
+        .filter(|s| **s != t::AI_LINE_PREFIX)
+        .chain(t::MARK_LEGEND.iter())
+        .chain(t::FACT_LABELS.iter().map(|x| &x.1))
+        .chain(std::iter::once(&pezate_config_diff::NOTE_ALL_SECURITY));
+    for s in ours {
+        assert!(!s.trim_start().starts_with("AI>"), "{s}");
+    }
+}
+
+#[test]
+fn a_language_name_that_is_not_ascii_is_refused() {
+    let mut term = FakeTerm::new(
+        KEY,
+        &["Portugu\u{ea}s", "\u{65e5}\u{672c}", "Fran\u{e7}ais"],
+    );
+    let o = flow::run(
+        &start(Language::Other, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES));
+    assert_eq!(term.out.matches(&w(t::LANGUAGE_NAME_BAD)).count(), 3);
+}
+
+#[test]
+fn deadlines_fit_inside_the_launcher_and_the_ai_part() {
+    use pezate_setup_ai::{call, pipe};
+    assert!(crate::FRONT_DEADLINE < pezate_setup_root::FRONT_TIMEOUT);
+    assert!(crate::FRONT_DEADLINE < pipe::FIRST_BYTE_WAIT);
+    assert!(crate::ANSWER_TIMEOUT > pipe::REQUEST_TIMEOUT + call::TOTAL);
+    assert!(crate::ANSWER_TIMEOUT + crate::AFTER_ANSWER_MARGIN < crate::FRONT_DEADLINE);
+}
+
+#[test]
+fn proposals_the_strict_reader_or_the_merge_refuse_are_not_used() {
+    let ask = r#"{"schema":"pezate-setup-proposal/1","kind":"ask","questions":[{"id":"q1","text":"Which?","options":[{"id":"a","text":"A"},{"id":"b","text":"B"}]}]}"#;
+    let not_found = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"allow.units","op":"add","value":"cups.service","reason":"r"}],"summary":"s"}"#;
+    let endpoint = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"ai.endpoint","op":"set","value":"x","reason":"r"}],"summary":"s"}"#;
+    let escape = "{\"schema\":\"pezate-setup-proposal/1\",\"kind\":\"propose\",\"changes\":[{\"field\":\"allow.units\",\"op\":\"add\",\"value\":\"nginx.service\",\"reason\":\"\\u001b[2J\"}],\"summary\":\"s\"}";
+    for p in [ask, not_found, endpoint, escape, "not json"] {
+        let mut term = FakeTerm::new(KEY, &answers("y", &["y", "y", "y"]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, p.as_bytes());
+        match flow::run(&start(Language::En, None), &mut term, &mut ai) {
+            Outcome::Stop(code) => assert_eq!(code, stop::PROPOSAL_INVALID, "{p}"),
+            Outcome::Bundle(_) | Outcome::StopDetail(..) => panic!("{p}"),
+        }
+        assert!(term.out.contains(&w(t::PROPOSAL_INVALID_LINE)));
+        assert!(!term.out.contains('\x1b'));
+        assert!(!term.out.contains(&w(t::SELECT_PROMPT)));
+    }
+}
+
+// ------------------------------------------------------------ choosing
+
+#[test]
+fn marks_come_from_table_a_and_enter_takes_every_change() {
+    // Enter on every change.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    let out = &term.out;
+    // The note, the AI's summary once, the legend (a change carries a
+    // mark), then each change: heading, values, the AI's reason, the
+    // question.
+    // The level chosen (Protect-1) shows as a [LOWER] line later: the
+    // legend says why.
+    // The legend's first line, an empty line, then its list.
+    let legend: Vec<String> = t::MARK_LEGEND.iter().map(|l| w(l)).collect();
+    let legend = format!(
+        "{}\n\n{}\n\n{}",
+        legend[0],
+        legend[1..].join("\n"),
+        w(t::MARK_LEVEL_LOWER)
+    );
+    let screen = format!(
+        "\n== Proposed changes ==\n\n\
+         {}\nAI> Allow the web server and give it longer to settle.\n\n{legend}\n\n\
+         Change 1 of 4: [WIDEN] allow.units\n  now:      (none)\n  proposed: nginx.service\n\
+         AI> The web server runs here.\n\nApply this change? [Y/n]: \n\n\
+         Change 2 of 4: healthcheck.settle\n  now:      {}\n  proposed: 120\n\
+         AI> Give the services two minutes to settle.\n\nApply this change? [Y/n]: \n\n\
+         Change 3 of 4: [LOWER] rollback.mode\n  now:      auto\n  proposed: manual\n\
+         AI> Roll back by hand.\n\nApply this change? [Y/n]: \n",
+        w(t::AI_LINES_NOTE),
+        pezate_config::SETTLE_DEFAULT_SECS
+    );
+    assert!(out.contains(&screen), "{out}");
+    assert_eq!(out.matches(&w(t::AI_LINES_NOTE)).count(), 1);
+    assert_eq!(out.matches(&w(t::SELECT_PROMPT)).count(), 3);
+    lines_hold(out, 3);
+    // Enter on each: every change is taken, marked or not.
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+    let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+    assert_eq!(cfg.healthcheck.settle, 120);
+    assert!(cfg.allow.units.iter().any(|u| u == "nginx.service"));
+    assert_eq!(cfg.rollback.mode, pezate_config::RollbackMode::Manual);
+
+    // y on each marked change, n on the unmarked one.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["y", "n", "y", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+    let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+    assert_eq!(cfg.healthcheck.settle, pezate_config::SETTLE_DEFAULT_SECS);
+    assert!(cfg.allow.units.iter().any(|u| u == "nginx.service"));
+    assert_eq!(cfg.rollback.mode, pezate_config::RollbackMode::Manual);
+    assert!(term.out.contains(&w(t::RESULT_HEADER)));
+    assert!(term.out.contains("[DESTINATION]"));
+}
+
+#[test]
+fn all_security_shows_its_fixed_note() {
+    let p = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"allow.packages_all_security","op":"set","value":true,"reason":"r"}],"summary":"s"}"#;
+    let mut term = FakeTerm::new(KEY, &answers("y", &[""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, p.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    bundle_of(&o);
+    assert!(term.out.contains(&format!(
+        "Change 1 of 1: [WIDEN] allow.packages_all_security\n  now:      false\n  \
+         proposed: true\n    {}\nAI> r\n\nApply this change? [Y/n]: ",
+        pezate_config_diff::NOTE_ALL_SECURITY
+    )));
+}
+
+/// The AI's proposal that sets `allow.packages_all_security` itself.
+const ALL_SECURITY_PROPOSAL: &str = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"allow.packages_all_security","op":"set","value":true,"reason":"r"}],"summary":"s"}"#;
+
+/// pezate's own change as it is shown after the three changes of
+/// [`PROPOSAL`], up to and including its question.
+fn own_all_security_screen() -> String {
+    format!(
+        "\nChange 4 of 4: [WIDEN] allow.packages_all_security\n  now:      false\n  \
+         proposed: true\n{}\n\n{}\n\n{}\n\n{}",
+        w(&format!("    {}", pezate_config_diff::NOTE_ALL_SECURITY)),
+        w(t::ALL_SECURITY_OWN),
+        w(t::ALL_SECURITY_WHAT),
+        w(t::ALL_SECURITY_PROMPT)
+    )
+}
+
+/// `allow.packages_all_security` of the bundle's configuration, and
+/// whether its text holds the line that sets it.
+fn all_security_of(o: &Outcome) -> (bool, bool) {
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(o).as_ref()).unwrap();
+    let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+    (
+        cfg.allow.packages_all_security,
+        b.config_toml.contains("packages_all_security = true\n"),
+    )
+}
+
+#[test]
+fn pezate_adds_its_own_all_security_question_after_the_ai_changes() {
+    // Enter alone on every question: the default is yes.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    let out = &term.out;
+    assert!(out.contains(&own_all_security_screen()), "{out}");
+    assert_eq!(out.matches(&w(t::ALL_SECURITY_PROMPT)).count(), 1);
+    assert_eq!(out.matches(&w(t::SELECT_PROMPT)).count(), 3);
+    // After the AI's last change, and before the result.
+    let at = out.find(&w(t::ALL_SECURITY_PROMPT)).unwrap();
+    assert!(out.rfind(&w(t::SELECT_PROMPT)).unwrap() < at);
+    assert!(at < out.find(&w(t::RESULT_HEADER)).unwrap());
+    // No line of pezate's own change is one of the AI's.
+    let own = &out[out.find("\nChange 4 of 4: ").unwrap()..at];
+    assert!(!own.contains("AI>"), "{own}");
+    assert_eq!(all_security_of(&o), (true, true));
+    assert!(out.contains("allow.packages_all_security false -> true [WIDEN]\n"));
+    root_accepts(bundle_of(&o), None, "en");
+}
+
+#[test]
+fn the_all_security_answer_decides_the_setting() {
+    // y writes it.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", "y"]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert_eq!(all_security_of(&o), (true, true));
+
+    // n, N and no leave it out; the AI's changes are still taken.
+    for no in ["n", "N", "no"] {
+        let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", no]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        assert_eq!(all_security_of(&o), (false, false), "{no}");
+        assert!(!term.out[term.out.find(&w(t::RESULT_HEADER)).unwrap()..]
+            .contains("allow.packages_all_security"));
+        let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+        let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+        assert_eq!(cfg.healthcheck.settle, 120);
+        root_accepts(bundle_of(&o), None, "en");
+    }
+
+    // Any other answer asks again; the end of input never counts as yes.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", "Y", "yes", "y"]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert_eq!(term.out.matches(&w(t::ALL_SECURITY_PROMPT)).count(), 3);
+    assert_eq!(all_security_of(&o), (true, true));
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+}
+
+#[test]
+fn the_all_security_question_is_not_added_when_the_setting_is_already_true() {
+    let current = b"[allow]\npackages_all_security = true\n";
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, Some(current)), &mut term, &mut ai);
+    let out = &term.out;
+    assert!(out.contains("\nChange 3 of 3: "), "{out}");
+    assert!(!out.contains(&w(t::ALL_SECURITY_PROMPT)), "{out}");
+    assert!(!out.contains(&w(t::ALL_SECURITY_OWN)), "{out}");
+    assert!(!out.contains("allow.packages_all_security"), "{out}");
+    assert_eq!(all_security_of(&o), (true, true));
+    root_accepts(bundle_of(&o), Some(current), "en");
+
+    // With the setting false in the current file, it is added.
+    let current = b"[allow]\npackages_all_security = false\n";
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, Some(current)), &mut term, &mut ai);
+    assert!(
+        term.out.contains(&own_all_security_screen()),
+        "{}",
+        term.out
+    );
+    assert_eq!(all_security_of(&o), (true, true));
+    root_accepts(bundle_of(&o), Some(current), "en");
+}
+
+#[test]
+fn the_all_security_question_is_not_added_twice_when_the_ai_proposed_it() {
+    for (answer, set) in [("", true), ("n", false)] {
+        let mut term = FakeTerm::new(KEY, &answers("y", &[answer]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, ALL_SECURITY_PROPOSAL.as_bytes());
+        let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        let out = &term.out;
+        assert!(
+            out.contains("\nChange 1 of 1: [WIDEN] allow.packages_all_security\n"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches(": [WIDEN] allow.packages_all_security\n")
+                .count(),
+            1
+        );
+        assert_eq!(out.matches(&w(t::SELECT_PROMPT)).count(), 1);
+        assert!(!out.contains(&w(t::ALL_SECURITY_PROMPT)), "{out}");
+        assert!(!out.contains(&w(t::ALL_SECURITY_OWN)), "{out}");
+        assert_eq!(all_security_of(&o), (set, set), "{answer}");
+    }
+}
+
+#[test]
+fn the_own_all_security_change_is_built_only_when_it_is_missing() {
+    use pezate_setup_proposal::{Field, Op, Value};
+    let inventory = facts::check(facts::strip(&inspector_output()).unwrap())
+        .unwrap()
+        .inventory;
+    let mut base = pezate_config::parse_for(b"", crate::FORMAT).unwrap();
+    let (change, applied) = flow::own_all_security(&base, &[], &inventory).unwrap();
+    assert_eq!(change.field, Field::AllowPackagesAllSecurity);
+    assert_eq!(change.op, Op::Set);
+    assert_eq!(change.value, Value::Bool(true));
+    assert_eq!(applied.field, change.field);
+    assert_eq!(applied.mark, Some(pezate_setup_proposal::Mark::Widen));
+    // The AI's change of the same key that makes a difference: asked
+    // there, so not added.
+    assert!(flow::own_all_security(&base, std::slice::from_ref(&applied), &inventory).is_none());
+    // Already true.
+    base.allow.packages_all_security = true;
+    assert!(flow::own_all_security(&base, &[], &inventory).is_none());
+}
+
+#[test]
+fn the_all_security_question_follows_the_language() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::Ja, None), &mut term, &mut ai);
+    for english in [
+        t::ALL_SECURITY_OWN,
+        t::ALL_SECURITY_WHAT,
+        t::ALL_SECURITY_PROMPT,
+    ] {
+        let shown = t::tr(Lang::Ja, english);
+        assert_ne!(shown, english);
+        assert!(term.out.contains(&w(shown)), "{}", term.out);
+        assert!(!term.out.contains(english), "{}", term.out);
+    }
+    assert_eq!(all_security_of(&o), (true, true));
+}
+
+// ------------------------------------------------------------ the bundle
+
+/// The bundle passes the root writer's own reader and checks.
+fn root_accepts(b: &Secret, current: Option<&[u8]>, language: &str) {
+    use pezate_config_apply::from_setup::{check_fixed_fields, check_fixed_sections, parse_bundle};
+    let parsed = parse_bundle(b.as_ref()).unwrap();
+    assert_eq!(parsed.language.tag(), language);
+    let base = match current {
+        Some(c) => pezate_plan_model::hash_bytes(c),
+        None => pezate_config_apply::from_setup::BASE_NONE.to_string(),
+    };
+    assert_eq!(parsed.base_sha256, base);
+    let cur = current.map(|c| pezate_config::parse(c).unwrap());
+    let proposed = pezate_config::parse(parsed.config_toml.as_bytes()).unwrap();
+    assert!(pezate_config::ai::check(&proposed.ai).unwrap().is_some());
+    assert_eq!(proposed.ai.language, parsed.language.tag());
+    let d = pezate_config_diff::diff(cur.as_ref(), &proposed).unwrap();
+    check_fixed_fields(&d).unwrap();
+    check_fixed_sections(cur.as_ref(), &proposed).unwrap();
+    // The level, with the offer root would make from the same facts.
+    let offer = pezate_config::level_offer::level_offer(
+        facts::check(facts::strip(&inspector_output()).unwrap())
+            .unwrap()
+            .level,
+    );
+    pezate_config_apply::from_setup::check_person_chosen(
+        cur.as_ref(),
+        current,
+        &proposed,
+        parsed.config_toml.as_bytes(),
+        &offer,
+    )
+    .unwrap();
+    // The launcher reads the frame the binary writes.
+    let mut wire = Vec::new();
+    frame::write_frame(&mut wire, frame::BUNDLE, b.as_ref()).unwrap();
+    let (tag, p) = pezate_setup_root::ctl::read_frame(
+        &mut &wire[..],
+        &[pezate_setup_root::ctl::BUNDLE, pezate_setup_root::ctl::STOP],
+    )
+    .unwrap();
+    assert_eq!(tag, pezate_setup_root::ctl::BUNDLE);
+    assert_eq!(p.as_ref(), b.as_ref());
+}
+
+#[test]
+fn the_bundle_matches_the_root_reader_with_and_without_a_current_file() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &["y", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    root_accepts(bundle_of(&o), None, "en");
+
+    let current = b"# by hand\n[snapshot]\nretain_days = 10\n";
+    let mut term = FakeTerm::new(KEY, &answers("y", &["y", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, Some(current)), &mut term, &mut ai);
+    root_accepts(bundle_of(&o), Some(current), "en");
+}
+
+#[test]
+fn other_language_sends_its_name_and_writes_it() {
+    let mut lines = vec!["Portuguese"];
+    lines.extend(answers("y", &["", "", "", ""]));
+    let mut term = FakeTerm::new(KEY, &lines);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::Other, None), &mut term, &mut ai);
+    // `other` shows the fixed texts in English.
+    assert!(term.out.starts_with(&format!("{}\n", t::TITLE)));
+    assert_eq!(ai.sent[2].1, b"other Portuguese");
+    let wire = ai.wire();
+    let req = pezate_setup_ai::pipe::read_request(&mut &wire[..]).unwrap();
+    assert_eq!(req.language, Language::Other);
+    assert_eq!(req.language_name.as_deref(), Some("Portuguese"));
+    root_accepts(bundle_of(&o), None, "other");
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+    let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+    assert_eq!(cfg.ai.language_name.as_deref(), Some("Portuguese"));
+
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::Ja, None), &mut term, &mut ai);
+    assert!(!term.out.contains(&w(t::TITLE)));
+    assert_eq!(ai.sent[2].1, b"ja");
+    root_accepts(bundle_of(&o), None, "ja");
+}
+
+#[test]
+fn a_current_file_that_does_not_parse_stops_before_the_key() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi::default();
+    let o = flow::run(
+        &start(Language::En, Some(b"[nope]\nx = 1\n")),
+        &mut term,
+        &mut ai,
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CONFIG_INVALID));
+    assert!(!term.out.contains(&w(t::KEY_PROMPT)));
+}
+
+#[test]
+fn the_bundle_escapes_and_refuses_bytes() {
+    let key = Secret::from_slice(b"k\"\\y");
+    let b = bundle::build("none", "a = \"x\\\\y\"\n", "en", &key).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(b.as_ref()).unwrap();
+    assert_eq!(v["ai_key"], "k\"\\y");
+    assert_eq!(v["config_toml"], "a = \"x\\\\y\"\n");
+    assert_eq!(
+        bundle::build("none", "\u{e9}", "en", &key).unwrap_err(),
+        bundle::BundleError::Bytes
+    );
+    assert_eq!(
+        bundle::build("none", "a", "en", &Secret::from_slice(b"a b")).unwrap_err(),
+        bundle::BundleError::Bytes
+    );
+    let big = "a".repeat(frame::BUNDLE_MAX);
+    assert_eq!(
+        bundle::build("none", &big, "en", &key).unwrap_err(),
+        bundle::BundleError::TooLarge
+    );
+    assert_eq!(
+        bundle::base_sha256(Some(b"abc")),
+        pezate_plan_model::hash_bytes(b"abc")
+    );
+}
+
+// ------------------------------------------------------------ contracts
+
+#[test]
+fn tags_and_limits_agree_with_the_launcher_and_the_ai_part() {
+    use pezate_setup_ai::pipe as ai;
+    use pezate_setup_root::ctl;
+    assert_eq!(frame::CTL_PROTOCOL, ctl::PROTOCOL);
+    for (ours, theirs) in [
+        (frame::DUMPABLE, ctl::DUMPABLE),
+        (frame::HELLO, ctl::HELLO),
+        (frame::FACTS, ctl::FACTS),
+        (frame::CONFIG, ctl::CONFIG),
+        (frame::NO_CONFIG, ctl::NO_CONFIG),
+        (frame::BUNDLE, ctl::BUNDLE),
+        (frame::STOP, ctl::STOP),
+    ] {
+        assert_eq!(ours, theirs);
+        assert_eq!(frame::limit(ours), ctl::limit(theirs));
+    }
+    for (ours, theirs) in [
+        (frame::AI_ENDPOINT, ai::ENDPOINT),
+        (frame::AI_MODEL, ai::MODEL),
+        (frame::AI_LANGUAGE, ai::LANGUAGE),
+        (frame::AI_KEY, ai::KEY),
+        (frame::AI_FACTS, ai::FACTS),
+        (frame::AI_PROPOSAL, ai::PROPOSAL),
+        (frame::AI_REFUSED, ai::REFUSED),
+    ] {
+        assert_eq!(ours, theirs);
+        assert_eq!(frame::limit(ours), ai::limit(theirs));
+    }
+    assert_eq!(frame::FACTS_MAX, pezate_setup_inspect::FACTS_MAX);
+    assert_eq!(frame::FACTS_MAX, pezate_setup_root::FACTS_MAX);
+    // The configuration the launcher passes on (CONF) is at most what the
+    // root writer reads and parses (pezate_config::MAX_BYTES, the limit of
+    // pezate_config::parse and of pezate-config-apply's reads of
+    // pezate.toml), and what the launcher itself reads.
+    assert_eq!(frame::CONFIG_MAX, pezate_config::MAX_BYTES);
+    assert_eq!(frame::CONFIG_MAX, pezate_setup_root::CONFIG_MAX);
+    assert_eq!(
+        frame::BUNDLE_MAX,
+        pezate_config_apply::from_setup::BUNDLE_MAX
+    );
+    assert_eq!(crate::KEY_MAX, pezate_config_apply::from_setup::KEY_MAX);
+    assert_eq!(crate::KEY_MAX, ai::KEY_MAX);
+    assert_eq!(
+        bundle::BASE_NONE,
+        pezate_config_apply::from_setup::BASE_NONE
+    );
+    let langs: Vec<&str> = Language::ALL.iter().map(|l| l.tag()).collect();
+    assert_eq!(langs, pezate_setup_root::args::LANGS);
+}
+
+#[test]
+fn hello_is_received_with_its_two_descriptors_then_the_facts_and_config() {
+    use pezate_setup_root::ctl;
+    let pair = || {
+        let (a, b) = UnixStream::pair().unwrap();
+        (OwnedFd::from(a), OwnedFd::from(b))
+    };
+    let (root, front) = pair();
+    let (ai_front, ai_other) = pair();
+    let (tty_a, tty_b) = pair();
+    pezate_setup_root::real::send_hello(&root, "ja", &tty_a, &ai_front).unwrap();
+    let facts = inspector_output();
+    let mut w = std::fs::File::from(root.try_clone().unwrap());
+    ctl::write_frame(&mut w, ctl::FACTS, &facts).unwrap();
+    ctl::write_frame(&mut w, ctl::CONFIG, b"[ai]\n").unwrap();
+
+    let hello = real::receive_hello(front.as_fd()).unwrap();
+    assert_eq!(hello.language, Language::Ja);
+    let s = real::receive_rest(&mut real::FdIo(front.as_fd()), hello.language).unwrap();
+    assert_eq!(s.facts, facts);
+    assert_eq!(s.config.as_deref(), Some(&b"[ai]\n"[..]));
+    // The descriptors are the terminal's and the AI part's.
+    rustix::io::write(&hello.tty, b"t").unwrap();
+    let mut one = [0u8; 1];
+    rustix::io::read(&tty_b, &mut one).unwrap();
+    assert_eq!(&one, b"t");
+    let mut ai = real::AiSocket {
+        fd: hello.ai,
+        front_end: std::time::Instant::now() + std::time::Duration::from_secs(30),
+        answer_by: None,
+    };
+    ai.send(frame::AI_MODEL, b"m").unwrap();
+    ai.finish_sending().unwrap();
+    let mut got = Vec::new();
+    std::io::Read::read_to_end(&mut std::fs::File::from(ai_other), &mut got).unwrap();
+    assert_eq!(got, b"AMOD\0\0\0\x01m");
+    // The terminal is close-on-exec (MSG_CMSG_CLOEXEC).
+    let fl = rustix::io::fcntl_getfd(&hello.tty).unwrap();
+    assert!(fl.contains(rustix::io::FdFlags::CLOEXEC));
+
+    // NOCF, and a HELO without descriptors is refused.
+    let (root, front) = pair();
+    let mut w = std::fs::File::from(root);
+    ctl::write_frame(&mut w, ctl::HELLO, b"pezate-setup-ctl/1 lang=en").unwrap();
+    assert_eq!(
+        real::receive_hello(front.as_fd()).unwrap_err(),
+        FrameError::Protocol
+    );
+    let (root, front) = pair();
+    let mut w = std::fs::File::from(root);
+    ctl::write_frame(&mut w, ctl::FACTS, &facts).unwrap();
+    ctl::write_frame(&mut w, ctl::NO_CONFIG, b"").unwrap();
+    let s = real::receive_rest(&mut real::FdIo(front.as_fd()), Language::En).unwrap();
+    assert_eq!(s.config, None);
+}
+
+#[test]
+fn hello_language_is_the_closed_list() {
+    assert_eq!(
+        frame::hello_language(b"pezate-setup-ctl/1 lang=other"),
+        Some(Language::Other)
+    );
+    for bad in [
+        &b"pezate-setup-ctl/1 lang=EN"[..],
+        b"pezate-setup-ctl/1 lang=",
+        b"pezate-setup-ctl/2 lang=en",
+        b"pezate-setup-ctl/1  lang=en",
+        b"pezate-setup-ctl/1 lang=en ",
+    ] {
+        assert_eq!(frame::hello_language(bad), None, "{bad:?}");
+    }
+}
+
+// ------------------------------------------------------------ texts
+
+#[test]
+fn fixed_texts_are_printable_ascii_and_distinct() {
+    let mut seen = std::collections::BTreeSet::new();
+    for s in t::ALL.iter().chain(t::FACT_LABELS.iter().map(|x| &x.1)) {
+        assert!(!s.is_empty());
+        assert!(s.bytes().all(|b| (0x20..=0x7e).contains(&b)), "{s}");
+        assert!(seen.insert(*s), "repeated: {s}");
+    }
+    assert!(t::ALL.contains(&t::CONSENT_TERMS));
+    assert!(t::CONSENT_TERMS.contains("pezate cannot accept them on your behalf"));
+}
+
+#[test]
+fn dependencies_stay_small() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+    )
+    .unwrap();
+    let doc: toml::Table = text.parse().unwrap();
+    let mut deps: Vec<&str> = doc["dependencies"]
+        .as_table()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    deps.sort_unstable();
+    assert_eq!(
+        deps,
+        [
+            "pezate-config",
+            "pezate-config-diff",
+            "pezate-i18n",
+            "pezate-pkgver",
+            "pezate-render",
+            "pezate-setup-inspect",
+            "pezate-setup-proposal",
+            "rustix",
+            "serde",
+            "serde_json",
+            "sha2",
+        ]
+    );
+}
+
+#[test]
+fn the_sources_write_no_file_and_no_log() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for name in [
+        "lib.rs",
+        "main.rs",
+        "flow.rs",
+        "frame.rs",
+        "facts.rs",
+        "bundle.rs",
+        "real.rs",
+        "secret.rs",
+        "term.rs",
+        "texts.rs",
+    ] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        for word in [
+            "std::fs",
+            "File::create",
+            "OpenOptions",
+            "println!",
+            "eprintln!",
+            "dbg!",
+            "openat",
+            "std::net",
+        ] {
+            assert!(!text.contains(word), "{name}: {word}");
+        }
+    }
+}
+
+// ------------------------------------------------------------ hardening
+
+/// On the proposal screen of `out`: every line that starts with the AI
+/// prefix fits the default width; pezate writes exactly one heading per
+/// change, and each question comes right after an AI line (the last line
+/// of the change's reason), never inside or before it.
+fn lines_hold(out: &str, changes: usize) {
+    let screen = &out[out.find(&w(t::AI_LINES_NOTE)).unwrap()..];
+    let lines: Vec<&str> = screen.lines().collect();
+    let mut heads = 0;
+    let mut questions = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if l.starts_with(t::AI_LINE_PREFIX) {
+            let cols: usize = l
+                .chars()
+                .map(|c| if (' '..='~').contains(&c) { 1 } else { 2 })
+                .sum();
+            assert!(cols <= flow::FRAME_WIDTH_DEFAULT, "{l:?}");
+            continue;
+        }
+        if l.starts_with(t::CHANGE_LABEL) {
+            heads += 1;
+        }
+        if l.starts_with(t::SELECT_PROMPT) {
+            questions += 1;
+            // An empty line, and right above it an AI line: the AI's
+            // text never holds an empty line of its own.
+            assert_eq!(lines[i - 1], "", "{l:?}");
+            assert!(lines[i - 2].starts_with(t::AI_LINE_PREFIX), "{l:?}");
+        }
+    }
+    // pezate's own change, if any, has a heading and its own question,
+    // which follows pezate's lines, never one of the AI's.
+    let own = lines
+        .iter()
+        .filter(|l| l.starts_with(t::ALL_SECURITY_PROMPT))
+        .count();
+    assert!(own <= 1);
+    assert_eq!(heads, changes + own);
+    assert_eq!(questions, changes);
+}
+
+#[test]
+fn padded_ai_text_cannot_fake_a_change_header_or_a_question() {
+    for pad in [" ", "\u{3000}", "\u{a0}", "\u{2003}"] {
+        let fake = format!(
+            "ok{}Change 1 of 1: [WIDEN] allow.units{}Apply this change? [y/N]:{}{}",
+            pad.repeat(90),
+            pad.repeat(60),
+            pad.repeat(40),
+            "\u{4e2d}".repeat(60),
+        );
+        let p = format!(
+            r#"{{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{{"field":"healthcheck.settle","op":"set","value":120,"reason":"{fake}"}}],"summary":"{fake}"}}"#
+        );
+        assert!(
+            pezate_setup_proposal::read(p.as_bytes()).is_ok(),
+            "the reader takes it, so the prefix must hold it: {pad:?}"
+        );
+        let mut term = FakeTerm::new(KEY, &answers("y", &["", ""]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, p.as_bytes());
+        let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        bundle_of(&o);
+        lines_hold(&term.out, 1);
+        assert!(term.out.contains("\nChange 1 of 2: healthcheck.settle\n"));
+        // The AI's fake heading and question never start a line.
+        for l in term.out.lines() {
+            assert!(!l.starts_with("Change 1 of 1: [WIDEN]"), "{l:?}");
+            assert!(!l.starts_with("Apply this change? [y/N]:"), "{l:?}");
+        }
+    }
+    // Every width keeps the prefix at the start of each line.
+    let long = "word ".repeat(80) + &"\u{4e2d}".repeat(150);
+    for width in [1, 40, 57, 80, 132, 500] {
+        let shown = flow::ai_lines_text(&long, width);
+        let w = width.clamp(40, 200);
+        assert!(shown.lines().count() > 1);
+        for l in shown.lines() {
+            assert!(l.starts_with(t::AI_LINE_PREFIX));
+            let cols: usize = l
+                .chars()
+                .map(|c| if (' '..='~').contains(&c) { 1 } else { 2 })
+                .sum();
+            assert!(cols <= w, "{width}: {l}");
+        }
+    }
+}
+
+/// Without a marked change, no legend; the question takes Enter.
+#[test]
+fn no_legend_without_a_mark() {
+    let p = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"healthcheck.settle","op":"set","value":120,"reason":"Settle longer."}],"summary":"One change."}"#;
+    // The current file holds the setting pezate would add itself, so
+    // no change of pezate's own (always marked) follows the AI's.
+    let current = b"[allow]\npackages_all_security = true\n";
+    let mut term = FakeTerm::new(KEY, &answers("y", &[""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, p.as_bytes());
+    let o = flow::run(&start(Language::En, Some(current)), &mut term, &mut ai);
+    bundle_of(&o);
+    assert!(!term.out.contains(t::MARK_LEGEND[0]), "{}", term.out);
+    assert!(term.out.contains(&format!(
+        "{}\nAI> One change.\n\nChange 1 of 1: healthcheck.settle\n",
+        w(t::AI_LINES_NOTE)
+    )));
+
+    // With pezate's own change, which carries [WIDEN], the legend is
+    // shown once, before the AI's first change.
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, p.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    bundle_of(&o);
+    assert_eq!(term.out.matches(t::MARK_LEGEND[0]).count(), 1);
+    assert!(
+        term.out.find(t::MARK_LEGEND[0]).unwrap()
+            < term
+                .out
+                .find("\nChange 1 of 2: healthcheck.settle\n")
+                .unwrap()
+    );
+}
+
+/// The answers of the setup's yes/no questions: Enter alone and `y`
+/// proceed; `n`, `N` and `no` decline; anything else asks again (`Y`,
+/// `yes` and yes in another language included).
+const PROCEED: &[&str] = &["", "y"];
+const DECLINE: &[&str] = &["n", "N", "no"];
+const ASK_AGAIN: &[&str] = &[
+    "Y",
+    "yes",
+    "Yes",
+    "YES",
+    "ok",
+    "1",
+    " ",
+    "y ",
+    " y",
+    "ja",
+    "oui",
+    "s\u{ed}",
+    "si",
+    "\u{306f}\u{3044}",
+    "\u{c608}",
+    "\u{662f}",
+    "nein",
+    "non",
+    "x",
+];
+
+#[test]
+fn yes_no_follows_the_acceptance_table() {
+    for a in PROCEED {
+        assert_eq!(flow::yes_no(a), Some(true), "{a:?}");
+    }
+    for a in DECLINE {
+        assert_eq!(flow::yes_no(a), Some(false), "{a:?}");
+    }
+    for a in ASK_AGAIN {
+        assert_eq!(flow::yes_no(a), None, "{a:?}");
+    }
+}
+
+/// Each change, marked or not, takes the table in every language: an
+/// answer that asks again shows the same question again, then the next
+/// answer counts.
+#[test]
+fn each_change_takes_the_acceptance_table_in_every_language() {
+    for lang in [
+        Language::En,
+        Language::Zh,
+        Language::Fr,
+        Language::De,
+        Language::Es,
+        Language::Ja,
+        Language::Ko,
+    ] {
+        let prompt = t::tr(lang_of(lang), t::SELECT_PROMPT);
+        assert!(prompt.contains("[Y/n]"), "{lang:?}");
+        for (answer, taken) in PROCEED
+            .iter()
+            .map(|a| (*a, true))
+            .chain(DECLINE.iter().map(|a| (*a, false)))
+        {
+            // The first change ([WIDEN] allow.units) gets `answer`, after
+            // two answers that ask again; the other two get Enter.
+            let mut lines = answers("y", &[ASK_AGAIN[0], ASK_AGAIN[1], answer, "", "", ""]);
+            lines[3] = LEVEL;
+            let mut term = FakeTerm::new(KEY, &lines);
+            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+            let o = flow::run(&start(lang, None), &mut term, &mut ai);
+            let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+            let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+            assert_eq!(
+                cfg.allow.units.iter().any(|u| u == "nginx.service"),
+                taken,
+                "{lang:?} {answer:?}"
+            );
+            // Asked three times for the first change, once for each of
+            // the other two: never skipped, one at a time.
+            assert_eq!(term.out.matches(prompt).count(), 5, "{lang:?} {answer:?}");
+        }
+    }
+}
+
+/// The language of the tables for a [`Language`].
+fn lang_of(l: Language) -> Lang {
+    Lang::from_tag(l.tag()).unwrap_or(Lang::En)
+}
+
+#[test]
+fn every_marked_change_is_asked_on_its_own_and_enter_takes_it() {
+    let mut term = FakeTerm::new(KEY, &answers("", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+    let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+    assert!(cfg.allow.units.iter().any(|u| u == "nginx.service"));
+    assert_eq!(cfg.rollback.mode, pezate_config::RollbackMode::Manual);
+    assert_eq!(cfg.healthcheck.settle, 120);
+    // Three changes, three questions, each after its own heading.
+    assert_eq!(term.out.matches(&w(t::SELECT_PROMPT)).count(), 3);
+    for k in 1..=3 {
+        let head = format!("Change {k} of 4: ");
+        let at = term.out.find(&head).unwrap();
+        // The question comes before the next change's heading.
+        let asked = term.out[at..].find(&w(t::SELECT_PROMPT)).unwrap();
+        assert!(!term.out[at + head.len()..at + asked].contains("Change "));
+        assert_eq!(term.out[at..].matches(&w(t::SELECT_PROMPT)).count(), 4 - k);
+    }
+}
+
+/// The end of input, a stray Enter typed before the question, and input
+/// that is not a terminal never proceed, at the consent question and at
+/// a change.
+#[test]
+fn eof_a_stray_enter_and_a_non_terminal_never_proceed() {
+    // The end of input at consent: nothing sent.
+    let mut lines = answers("", &[]);
+    lines.pop();
+    let mut term = FakeTerm::new(KEY, &lines);
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert!(ai.sent.is_empty());
+    // A stray Enter typed ahead of the consent question is dropped; the
+    // end of input follows: nothing sent.
+    let mut lines: Vec<String> = answers("", &[]).iter().map(|s| s.to_string()).collect();
+    lines.pop();
+    lines.push(format!("{AHEAD}"));
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut term = FakeTerm::new(KEY, &refs);
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert!(ai.sent.is_empty());
+    // Without the flush the stray Enter would have sent: the same lines
+    // with the Enter typed after the question do send.
+    let mut term = FakeTerm::new(KEY, &answers("", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    bundle_of(&flow::run(&start(Language::En, None), &mut term, &mut ai));
+    assert!(!ai.sent.is_empty());
+    // A stray Enter before a change, then the end of input: no bundle.
+    let mut lines: Vec<String> = answers("y", &[]).iter().map(|s| s.to_string()).collect();
+    lines.push(format!("{AHEAD}"));
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut term = FakeTerm::new(KEY, &refs);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    // Not a terminal: an empty line is never read as yes.
+    let mut term = FakeTerm::new(KEY, &answers("", &["", "", ""]));
+    term.not_tty = true;
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert!(ai.sent.is_empty());
+    assert!(!term.out.contains(&w(t::CONSENT_PROMPT)));
+}
+
+/// A line that the end of input cuts before its newline is not an
+/// answer: `\r` or `y` and then the end read as the end of input, so the
+/// question stops and never proceeds.
+#[test]
+fn a_line_ended_by_the_end_of_input_is_the_end_of_input() {
+    let line = |b: &[u8]| {
+        let mut it = b.iter().copied();
+        crate::term::line_of(|| Ok(it.next())).unwrap()
+    };
+    for cut in [&b""[..], b"\r", b"y", b"n", b"yes", b"y\r"] {
+        assert_eq!(line(cut), None, "{cut:?}");
+    }
+    // A line too long to keep, cut by the end: the end of input too.
+    assert_eq!(line(&[b'y'; crate::term::LINE_MAX + 10]), None);
+    // With its newline a line is an answer, as before.
+    assert_eq!(line(b"\n").as_deref(), Some(""));
+    assert_eq!(line(b"\r\n").as_deref(), Some(""));
+    assert_eq!(line(b"y\n").as_deref(), Some("y"));
+    assert_eq!(line(b"y\r\nn").as_deref(), Some("y"));
+    // The end of input at the consent question: nothing is sent.
+    let mut lines = answers("", &[]);
+    lines.pop();
+    let mut term = FakeTerm::new(KEY, &lines);
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert!(ai.sent.is_empty());
+}
+
+/// Every question waits until it is on the screen (`flush_output`)
+/// right after it is written; the consent question then waits
+/// [`flow::QUIET_BEFORE_READ`] and drops input again before it reads.
+#[test]
+fn the_question_is_on_the_screen_before_its_answer_is_read() {
+    let mut term = FakeTerm::new(KEY, &answers("", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    bundle_of(&flow::run(&start(Language::En, None), &mut term, &mut ai));
+    let calls = &term.calls;
+    let reads: Vec<usize> = (0..calls.len()).filter(|&i| calls[i] == "read").collect();
+    assert_eq!(reads.len(), answers("", &["", "", "", ""]).len());
+    let mut quiet = 0;
+    for &r in &reads {
+        match calls[..r] {
+            [.., "write", "flush_output"] => {}
+            [.., "write", "flush_output", "wait", "flush_input"] => quiet += 1,
+            _ => panic!("{:?}", &calls[..r]),
+        }
+    }
+    // Only the consent question waits.
+    assert_eq!(quiet, 1);
+    assert_eq!(calls.iter().filter(|c| **c == "wait").count(), 1);
+    let consent = term.out.find(&w(t::CONSENT_PROMPT)).unwrap();
+    assert!(term.out[consent..].starts_with(&format!("{}\n", w(t::CONSENT_PROMPT))));
+}
+
+/// What is typed while the consent question waits is dropped: a second
+/// Enter of a double Enter at the question before does not send. A
+/// question that does not wait reads it.
+#[test]
+fn input_typed_while_the_consent_question_waits_is_dropped() {
+    // An Enter typed in the quiet time, then the end of input: nothing
+    // sent.
+    let mut lines: Vec<String> = answers("", &[]).iter().map(|s| s.to_string()).collect();
+    lines.pop();
+    lines.push(format!("{IN_QUIET}"));
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut term = FakeTerm::new(KEY, &refs);
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert!(ai.sent.is_empty());
+    // An Enter in the quiet time, then n typed after it: declined.
+    lines.push("n".to_string());
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut term = FakeTerm::new(KEY, &refs);
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::DECLINED));
+    assert!(ai.sent.is_empty());
+    // At a change, which does not wait, the same Enter is read: the
+    // change is taken.
+    let mut lines: Vec<String> = answers("", &[]).iter().map(|s| s.to_string()).collect();
+    lines.push(format!("{IN_QUIET}"));
+    lines.extend(["", "", ""].map(String::from));
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut term = FakeTerm::new(KEY, &refs);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    bundle_of(&flow::run(&start(Language::En, None), &mut term, &mut ai));
+    assert!(!ai.sent.is_empty());
+}
+
+#[test]
+fn the_refusal_sentence_does_not_vouch_for_the_code() {
+    assert!(t::REFUSED_SENTENCE.contains("checked for form only"));
+    assert!(!t::REFUSED_SENTENCE.contains("fixed text of pezate"));
+}
+
+#[test]
+fn the_marked_line_limit_is_the_root_screens() {
+    assert_eq!(pezate_config_diff::MAX_MARKED_LINES, 20);
+    assert!(t::TOO_MANY_MARKS_LINE.contains(&format!(
+        "More than {} marked lines",
+        pezate_config_diff::MAX_MARKED_LINES
+    )));
+}
+
+#[test]
+fn the_key_prompt_is_written_with_echo_off() {
+    let mut term = FakeTerm::new(KEY, &answers("n", &[]));
+    flow::run(
+        &start(Language::En, None),
+        &mut term,
+        &mut FakeAi::default(),
+    );
+    // FakeTerm::write never saw it: only read_secret wrote it.
+    assert_eq!(term.out.matches(&w(t::KEY_PROMPT)).count(), 1);
+}
+
+#[test]
+fn env_ok_takes_path_and_term_only() {
+    use std::ffi::OsString;
+    let v = |n: &[&str]| n.iter().map(OsString::from).collect::<Vec<_>>();
+    assert!(real::env_ok(&v(&[])));
+    assert!(real::env_ok(&v(&["PATH"])));
+    assert!(real::env_ok(&v(&["PATH", "TERM"])));
+    for bad in [
+        &["PATH", "LD_PRELOAD"][..],
+        &["HOME"],
+        &["path"],
+        &["TERM", "GLIBC_TUNABLES"],
+        &["PATH "],
+    ] {
+        assert!(!real::env_ok(&v(bad)), "{bad:?}");
+    }
+}
+
+#[test]
+fn hello_with_one_or_three_descriptors_is_refused() {
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+    let pair = || {
+        let (a, b) = UnixStream::pair().unwrap();
+        (OwnedFd::from(a), OwnedFd::from(b))
+    };
+    for n in [1usize, 3] {
+        let (root, front) = pair();
+        let extra: Vec<(OwnedFd, OwnedFd)> = (0..n).map(|_| pair()).collect();
+        let fds: Vec<std::os::fd::BorrowedFd<'_>> = extra.iter().map(|(a, _)| a.as_fd()).collect();
+        let payload = b"pezate-setup-ctl/1 lang=en";
+        let mut msg = frame::header(frame::HELLO, payload.len()).unwrap().to_vec();
+        msg.extend_from_slice(payload);
+        let mut space = [0u8; rustix::cmsg_space!(ScmRights(3))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        rustix::net::sendmsg(
+            &root,
+            &[std::io::IoSlice::new(&msg)],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        )
+        .unwrap();
+        assert_eq!(
+            real::receive_hello(front.as_fd()).unwrap_err(),
+            FrameError::Protocol,
+            "{n} descriptors"
+        );
+    }
+}
+
+#[test]
+fn no_ai_client_and_no_openssl_are_linked() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates = here.parent().unwrap();
+    let lock: toml::Table = std::fs::read_to_string(crates.parent().unwrap().join("Cargo.lock"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let packages = lock["package"].as_array().unwrap();
+    // The normal dependencies of a crate: from its own manifest for a
+    // workspace crate (Cargo.lock lists a workspace crate's
+    // dev-dependencies too), from Cargo.lock for a registry crate (which
+    // lists no dev-dependencies).
+    let deps_of = |name: &str| -> Vec<String> {
+        let manifest = crates.join(name).join("Cargo.toml");
+        if manifest.exists() {
+            let doc: toml::Table = std::fs::read_to_string(manifest).unwrap().parse().unwrap();
+            return doc
+                .get("dependencies")
+                .and_then(|d| d.as_table())
+                .map(|t| t.keys().cloned().collect())
+                .unwrap_or_default();
+        }
+        packages
+            .iter()
+            .filter(|p| p["name"].as_str() == Some(name))
+            .flat_map(|p| {
+                p.get("dependencies")
+                    .and_then(|d| d.as_array())
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .filter_map(|d| d.as_str().map(|s| s.split(' ').next().unwrap().to_string()))
+            .collect()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo = vec!["pezate-setup-front".to_string()];
+    while let Some(n) = todo.pop() {
+        if seen.insert(n.clone()) {
+            todo.extend(deps_of(&n));
+        }
+    }
+    assert!(seen.contains("pezate-setup-proposal"));
+    assert!(seen.contains("sha2"));
+    for banned in [
+        "pezate-ai-client",
+        "pezate-setup-ai",
+        "openssl",
+        "openssl-sys",
+        "pezate-notify",
+        "pezate-ipc",
+        "pezate-exec",
+    ] {
+        assert!(!seen.contains(banned), "{banned}");
+    }
+}
+
+/// The names of the `pub const NAME: &str` items in `text`, in order.
+fn const_str_names(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.trim_start().strip_prefix("pub const "))
+        .filter_map(|l| l.split_once(": &str"))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// The names listed in the `pub const ALL: &[&str] = &[ ... ];` block
+/// of `text`.
+fn all_names(text: &str) -> Vec<String> {
+    let start = text.find("pub const ALL: &[&str] = &[").unwrap();
+    let body = &text[start..];
+    let body = &body[body.find('[').unwrap() + 1..];
+    let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
+    body.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn every_fixed_text_and_stop_code_is_in_its_list() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/texts.rs"),
+    )
+    .unwrap();
+    let (texts, codes) = text.split_once("pub mod stop").unwrap();
+    for part in [texts, codes] {
+        let mut declared = const_str_names(part);
+        let mut listed = all_names(part);
+        assert!(!declared.is_empty());
+        declared.sort();
+        listed.sort();
+        assert_eq!(declared, listed);
+    }
+    assert_eq!(t::ALL.len(), const_str_names(texts).len());
+    assert_eq!(t::stop::ALL.len(), const_str_names(codes).len());
+}
+
+// ------------------------------------------------------------ protection level
+
+use pezate_config::{Declaration, ProtectionLevel};
+
+/// The level in the bundle's `config_toml`.
+fn bundle_level(o: &Outcome) -> Declaration {
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(o).as_ref()).unwrap();
+    pezate_config::parse(b.config_toml.as_bytes())
+        .unwrap()
+        .host
+        .protection_level
+}
+
+/// Run the dialogue on the facts of [`inspector_output_for`] with
+/// `level` typed at the level's question (no level declared) and every
+/// change taken as it comes.
+fn run_with_level(btrfs: bool, snapper: bool, level: &[&str]) -> (FakeTerm, FakeAi, Outcome) {
+    let mut lines = vec![OTHER, ENDPOINT, MODEL];
+    lines.extend_from_slice(level);
+    lines.extend_from_slice(&["y", "", "", "", ""]);
+    let mut term = FakeTerm::new(KEY, &lines);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let s = Start {
+        facts: inspector_output_for(btrfs, snapper),
+        ..start(Language::En, None)
+    };
+    let o = flow::run(&s, &mut term, &mut ai);
+    (term, ai, o)
+}
+
+#[test]
+fn the_levels_offered_follow_the_three_fact_cases() {
+    use ProtectionLevel::{Pl0, Pl1, Pl2, Pl3};
+    let note0 = format!("{}\n", w(&format!("     {}", t::LEVEL_NOT_BTRFS)));
+    // (btrfs, snapper, the levels in their numbers, the prompt, the
+    // line under Protect-0, the line under the choices).
+    type Case = (
+        bool,
+        bool,
+        &'static [ProtectionLevel],
+        &'static str,
+        bool,
+        bool,
+    );
+    let cases: [Case; 4] = [
+        (
+            true,
+            true,
+            &[Pl0, Pl1, Pl2, Pl3],
+            t::LEVEL_PROMPT_4,
+            false,
+            false,
+        ),
+        (
+            true,
+            false,
+            &[Pl0, Pl2, Pl3],
+            t::LEVEL_PROMPT_3,
+            false,
+            true,
+        ),
+        (
+            false,
+            true,
+            &[Pl0, Pl2, Pl3],
+            t::LEVEL_PROMPT_3,
+            true,
+            false,
+        ),
+        (
+            false,
+            false,
+            &[Pl0, Pl2, Pl3],
+            t::LEVEL_PROMPT_3,
+            true,
+            false,
+        ),
+    ];
+    for (btrfs, snapper, levels, prompt, not_btrfs, no_snapper) in cases {
+        for (i, want) in levels.iter().enumerate() {
+            let n = (i + 1).to_string();
+            let (term, _, o) = run_with_level(btrfs, snapper, &[&n]);
+            assert_eq!(
+                bundle_level(&o),
+                Declaration::Declared(*want),
+                "{btrfs} {snapper} {n}"
+            );
+            let out = &term.out;
+            // The heading, then exactly the offered levels, numbered
+            // from 1, each its name and under it what it is, an empty
+            // line between them, then the prompt with the right range.
+            let mut menu = format!(
+                "\n== Protection level ==\n\n{}\n\n{}\n",
+                w(t::LEVEL_HEADER),
+                w(t::LEVEL_NOT_AI)
+            );
+            for (k, l) in levels.iter().enumerate() {
+                menu.push_str(&format!("\n  {}) {}\n", k + 1, l.public_name()));
+                let what = flow::level_description_in(pezate_i18n::Lang::En, *l);
+                menu.push_str(&format!("{}\n", w(&format!("     {what}"))));
+                if k == 0 && not_btrfs {
+                    menu.push_str(&note0);
+                }
+            }
+            if no_snapper {
+                menu.push_str(&format!("\n{}\n", w(t::LEVEL_NO_SNAPPER)));
+            }
+            menu.push('\n');
+            menu.push_str(prompt);
+            assert!(out.contains(&menu), "{btrfs} {snapper}\n{out}");
+            assert_eq!(out.matches(&w(t::LEVEL_HEADER)).count(), 1);
+            assert_eq!(out.contains(&note0), not_btrfs);
+            assert_eq!(out.contains(&w(t::LEVEL_NO_SNAPPER)), no_snapper);
+            assert!(!out.contains(&w(t::LEVEL_BAD)));
+            // Protect-1 only where it is offered.
+            assert_eq!(out.contains(") Protect-1\n"), levels.contains(&Pl1));
+            // After the model, before the consent.
+            let at = |s: &str| out.find(s).unwrap();
+            assert!(at(t::MODEL_PROMPT) < at(&w(t::LEVEL_HEADER)));
+            assert!(at(prompt) < at(t::CONSENT_HEADER));
+        }
+    }
+    // The exact lines of the four choices.
+    assert_eq!(
+        flow::level_line(Pl0),
+        "Protect-0: a test machine, where a problem affects nobody. pezate applies changes here."
+    );
+    assert_eq!(
+        flow::level_line(Pl1),
+        "Protect-1: your own machine, where a problem affects only you. pezate applies changes \
+         here."
+    );
+    assert_eq!(
+        flow::level_line(Pl2),
+        "Protect-2: other people depend on this server. pezate does not apply changes here in \
+         this version: it collects advisories and reports only."
+    );
+    assert_eq!(
+        flow::level_line(Pl3),
+        "Protect-3: critical or regulated. pezate does not apply changes here in this version: \
+         it collects advisories and reports only."
+    );
+}
+
+#[test]
+fn the_level_lines_are_the_root_screens_words() {
+    use pezate_config_apply::from_setup as root;
+    for l in pezate_plan_model::protection_level::ALL {
+        assert_eq!(flow::level_line(*l), root::level_note(*l), "{l:?}");
+    }
+    assert_eq!(t::LEVEL_APPLIES, root::LEVEL_APPLIES);
+    assert_eq!(t::LEVEL_DOES_NOT_APPLY, root::LEVEL_DOES_NOT_APPLY);
+    assert_eq!(flow::LEVEL_KEY, root::SETUP_PERSON_CHOSEN[0]);
+    assert_eq!(root::SETUP_PERSON_CHOSEN.len(), 1);
+}
+
+#[test]
+fn enter_out_of_range_and_other_answers_are_asked_again_then_end() {
+    for bad in [
+        &["", "5", "x"][..],
+        &["0", " 1", "1 "],
+        &["01", "+1", "Protect-0"],
+        &["PL0", "one", "-1"],
+    ] {
+        let (term, ai, o) = run_with_level(true, true, bad);
+        assert!(
+            matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES),
+            "{bad:?}"
+        );
+        assert_eq!(term.out.matches(&w(t::LEVEL_BAD)).count(), 3, "{bad:?}");
+        assert_eq!(term.out.matches(t::LEVEL_PROMPT_4).count(), 3);
+        assert!(term.out.contains(&w(t::TOO_MANY_TRIES_LINE)));
+        assert!(!term.out.contains(&w(t::CONSENT_HEADER)));
+        assert!(ai.sent.is_empty() && !ai.finished);
+    }
+    // Where three levels are offered, 4 is out of range; two refused
+    // answers then a good one go on.
+    let (term, _, o) = run_with_level(false, false, &["4", "", "3"]);
+    assert_eq!(
+        bundle_level(&o),
+        Declaration::Declared(ProtectionLevel::Pl3)
+    );
+    assert_eq!(term.out.matches(&w(t::LEVEL_BAD)).count(), 2);
+    // The end of input at the question ends the setup, nothing sent.
+    let mut term = FakeTerm::new(KEY, &[OTHER, ENDPOINT, MODEL]);
+    let mut ai = FakeAi::default();
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert!(term.out.contains(t::LEVEL_PROMPT_4));
+    assert!(ai.sent.is_empty());
+}
+
+#[test]
+fn the_chosen_level_is_in_the_bundles_config_toml() {
+    let (_, _, o) = run_with_level(true, true, &["2"]);
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+    assert!(b.config_toml.contains("[host]\n"), "{}", b.config_toml);
+    assert!(
+        b.config_toml.contains("protection_level = \"PL1\"\n"),
+        "{}",
+        b.config_toml
+    );
+    root_accepts(bundle_of(&o), None, "en");
+    // Each level of each case passes the root writer's check of the
+    // level against the offer from the same facts.
+    for (btrfs, snapper) in [(true, true), (true, false), (false, false)] {
+        let n = if btrfs && snapper { 4 } else { 3 };
+        for k in 1..=n {
+            let (_, _, o) = run_with_level(btrfs, snapper, &[&k.to_string()]);
+            let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+            let proposed = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+            let offer =
+                pezate_config::level_offer::level_offer(pezate_config::level_offer::LevelFacts {
+                    root_is_btrfs: btrfs,
+                    snapper_installed: snapper,
+                });
+            pezate_config_apply::from_setup::check_person_chosen(
+                None,
+                None,
+                &proposed,
+                b.config_toml.as_bytes(),
+                &offer,
+            )
+            .unwrap();
+        }
+    }
+    // The diff handed over shows the level's line.
+    let (term, _, _) = run_with_level(true, true, &["3"]);
+    let after = &term.out[term.out.find(&w(t::RESULT_HEADER)).unwrap()..];
+    assert!(after.contains("\n+ host.protection_level PL2\n"), "{after}");
+}
+
+/// After the legend, one line says why the protection level's line
+/// carries [LOWER], only when that line will be shown with it.
+#[test]
+fn the_level_lower_line_follows_the_legend_only_with_a_lowered_level() {
+    let last = t::MARK_LEGEND[t::MARK_LEGEND.len() - 1];
+    // Protect-0 and Protect-1 (numbers 1 and 2): after the legend, and the
+    // difference holds the level's line with [LOWER].
+    for n in ["1", "2"] {
+        let (term, _, o) = run_with_level(true, true, &[n]);
+        bundle_of(&o);
+        let out = &term.out;
+        let shown = format!(
+            "{}\n\n{}\n\nChange 1 of 4:",
+            w(last),
+            w(t::MARK_LEVEL_LOWER)
+        );
+        assert_eq!(out.matches(&shown).count(), 1, "{out}");
+        assert_eq!(out.matches(&w(t::MARK_LEVEL_LOWER)).count(), 1);
+        let after = &out[out.find(&w(t::RESULT_HEADER)).unwrap()..];
+        assert!(after.contains(" [LOWER]\n") && after.contains("host.protection_level"));
+    }
+    // Protect-2 (number 3): its line has no mark, so no such line.
+    let (term, _, _) = run_with_level(true, true, &["3"]);
+    assert!(term.out.contains(t::MARK_LEGEND[0]));
+    assert!(!term.out.contains(&w(t::MARK_LEVEL_LOWER)), "{}", term.out);
+    // A declared level: no level line at all, so no such line.
+    let current = b"[host]\nprotection_level = \"PL1\"\n";
+    let mut term = FakeTerm::new(KEY, &[OTHER, ENDPOINT, MODEL, "y", "", "", "", ""]);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    bundle_of(&flow::run(
+        &start(Language::En, Some(current)),
+        &mut term,
+        &mut ai,
+    ));
+    assert!(term.out.contains(t::MARK_LEGEND[0]));
+    assert!(!term.out.contains(&w(t::MARK_LEVEL_LOWER)));
+    // It names the level below which the mark shows, not "always".
+    assert_eq!(
+        t::MARK_LEVEL_LOWER,
+        "The protection level line carries [LOWER] when the level you chose is below \
+         Protect-2, the level pezate assumes when none is declared; it is always asked on \
+         its own."
+    );
+    // In every language it keeps [LOWER] and Protect-2 and never starts
+    // with "AI>".
+    for lang in Lang::ALL {
+        let l = t::tr(lang, t::MARK_LEVEL_LOWER);
+        assert!(l.contains("[LOWER]"), "{lang:?}");
+        assert!(l.contains("Protect-2"), "{lang:?}");
+        assert!(!l.trim_start().starts_with("AI>"), "{lang:?}");
+    }
+}
+
+#[test]
+fn a_declared_level_is_kept_with_one_line_and_no_question() {
+    for (code, name) in [("PL0", "Protect-0"), ("PL3", "Protect-3")] {
+        let current = format!("[host]\nprotection_level = \"{code}\"\n");
+        let mut term = FakeTerm::new(KEY, &[OTHER, ENDPOINT, MODEL, "y", "", "", "", ""]);
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let o = flow::run(
+            &start(Language::En, Some(current.as_bytes())),
+            &mut term,
+            &mut ai,
+        );
+        let level = ProtectionLevel::parse(code).unwrap();
+        assert_eq!(bundle_level(&o), Declaration::Declared(level));
+        let line = format!(
+            "\n== Protection level ==\n\n{}\n",
+            w(&format!(
+                "Protection level: {name}, as declared in /etc/pezate/pezate.toml; the setup keeps it."
+            ))
+        );
+        assert_eq!(term.out.matches(&line).count(), 1, "{}", term.out);
+        assert!(!term.out.contains(&w(t::LEVEL_HEADER)));
+        assert!(!term.out.contains(t::LEVEL_PROMPT_4));
+        assert!(!term.out.contains(t::LEVEL_PROMPT_3));
+        let at = |s: &str| term.out.find(s).unwrap();
+        assert!(at(t::MODEL_PROMPT) < at(&line) && at(&line) < at(t::CONSENT_HEADER));
+        // Unchanged, so no line of the level in the diff handed over.
+        let after = &term.out[at(t::RESULT_HEADER)..];
+        assert!(!after.contains("host.protection_level"), "{after}");
+        root_accepts(bundle_of(&o), Some(current.as_bytes()), "en");
+    }
+}
+
+#[test]
+fn an_invalid_declared_level_stops_before_the_key() {
+    for value in ["\"pl1\"", "\"Protect-1\"", "1", "\"PL4\""] {
+        let current = format!("[host]\nprotection_level = {value}\n");
+        let mut term = FakeTerm::new(KEY, &answers("y", &["", "", ""]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let o = flow::run(
+            &start(Language::En, Some(current.as_bytes())),
+            &mut term,
+            &mut ai,
+        );
+        assert!(
+            matches!(o, Outcome::Stop(c) if c == stop::PROTECTION_LEVEL_INVALID),
+            "{value}: {o:?}"
+        );
+        assert!(term
+            .out
+            .contains(&format!("{}\n", w(t::LEVEL_INVALID_LINE))));
+        assert!(!term.out.contains(&w(t::KEY_PROMPT)));
+        assert!(!term.out.contains(&w(t::LEVEL_HEADER)));
+        assert!(ai.sent.is_empty() && !ai.finished);
+    }
+    assert_eq!(
+        t::LEVEL_INVALID_LINE,
+        "The protection level in /etc/pezate/pezate.toml is not one of \"PL0\", \"PL1\", \
+         \"PL2\" or \"PL3\". Fix that line by hand, then run pezate again."
+    );
+    assert!(pezate_setup_root::ctl::reason_ok(
+        stop::PROTECTION_LEVEL_INVALID.as_bytes()
+    ));
+}
+
+#[test]
+fn the_level_is_never_sent_to_the_ai_part() {
+    // The frames to the AI part are the same whatever level is chosen,
+    // and the facts are the inspector's bytes, unchanged.
+    let (_, first, _) = run_with_level(true, true, &["1"]);
+    for n in ["2", "3", "4"] {
+        let (_, ai, _) = run_with_level(true, true, &[n]);
+        assert_eq!(ai.sent, first.sent, "{n}");
+    }
+    let raw = inspector_output();
+    let facts_frame = first
+        .sent
+        .iter()
+        .find(|(tag, _)| *tag == frame::AI_FACTS)
+        .unwrap();
+    assert_eq!(facts_frame.1, raw[..raw.len() - 1]);
+    for (tag, p) in &first.sent {
+        for word in [&b"Protect-"[..], b"protection_level", b"PL0", b"PL1"] {
+            assert!(!contains(p, word), "{tag:?}");
+        }
+    }
+    // A declared level is not sent either.
+    let current = b"[host]\nprotection_level = \"PL1\"\n";
+    let mut term = FakeTerm::new(KEY, &[OTHER, ENDPOINT, MODEL, "y", "", "", "", ""]);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    flow::run(&start(Language::En, Some(current)), &mut term, &mut ai);
+    assert_eq!(ai.sent, first.sent);
+}
+
+#[test]
+fn the_ai_cannot_propose_the_level() {
+    let p = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"host.protection_level","op":"set","value":"PL0","reason":"r"}],"summary":"s"}"#;
+    let mut term = FakeTerm::new(KEY, &answers("y", &["y"]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, p.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::PROPOSAL_INVALID));
+}
+
+#[test]
+fn the_asked_lines_are_counted_as_the_root_writer_counts_them() {
+    use pezate_config_apply::from_setup as root;
+    let defaults = pezate_config::parse(b"").unwrap();
+    let with = |n: usize, level: Declaration| {
+        let mut c = defaults.clone();
+        c.allow.packages = (0..n).map(|i| format!("p{i:02}")).collect();
+        c.host.protection_level = level;
+        c
+    };
+    use ProtectionLevel::{Pl0, Pl1, Pl2, Pl3};
+    for n in [0, 1, 19, 20, 21] {
+        for level in [
+            Declaration::NotDeclared,
+            Declaration::Declared(Pl0),
+            Declaration::Declared(Pl1),
+            Declaration::Declared(Pl2),
+            Declaration::Declared(Pl3),
+        ] {
+            let d = pezate_config_diff::diff(Some(&defaults), &with(n, level)).unwrap();
+            assert_eq!(
+                flow::asked_count(&d),
+                root::asked_count(&d),
+                "{n} {level:?}"
+            );
+            let level_line = usize::from(level != Declaration::NotDeclared);
+            assert_eq!(flow::asked_count(&d), n + level_line, "{n} {level:?}");
+        }
+    }
+    // Protect-2 adds no mark but is still asked: 20 marked lines and the
+    // level are over the limit, as on the root screen.
+    let d =
+        pezate_config_diff::diff(Some(&defaults), &with(20, Declaration::Declared(Pl2))).unwrap();
+    assert_eq!(d.marked_count(), 20);
+    assert!(flow::asked_count(&d) > pezate_config_diff::MAX_MARKED_LINES);
+    // A level kept as declared is no line of the diff.
+    let kept = with(0, Declaration::Declared(Pl3));
+    let d = pezate_config_diff::diff(Some(&kept), &with(20, Declaration::Declared(Pl3))).unwrap();
+    assert_eq!(flow::asked_count(&d), 20);
+    assert_eq!(root::asked_count(&d), 20);
+}
+
+// ------------------------------------------------------------ the AI service
+
+/// Run the dialogue with `lines` (the menu's answer first) and every
+/// change taken as it comes.
+fn run_lines(key: &str, lines: &[&str]) -> (FakeTerm, FakeAi, Outcome) {
+    let mut term = FakeTerm::new(key, lines);
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    (term, ai, o)
+}
+
+/// The `[ai]` endpoint and model of the bundle's `config_toml`, and the
+/// file itself.
+fn bundle_ai(o: &Outcome) -> (Option<String>, String, String) {
+    let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(o).as_ref()).unwrap();
+    let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+    (cfg.ai.endpoint, cfg.ai.model, b.config_toml.clone())
+}
+
+#[test]
+fn the_menu_and_its_texts_are_exact() {
+    assert_eq!(t::SERVICE_HEADER, "Which AI service do you use?");
+    assert_eq!(t::SERVICE_OPENAI, "  1) OpenAI");
+    assert_eq!(t::SERVICE_ANTHROPIC, "  2) Anthropic (Claude)");
+    assert_eq!(
+        t::SERVICE_OTHER,
+        "  3) Another service with an OpenAI-compatible Chat Completions API"
+    );
+    assert_eq!(t::SERVICE_PROMPT, "Number: ");
+    assert_eq!(
+        t::SERVICE_BAD,
+        "That number is not accepted: type 1, 2 or 3."
+    );
+    assert_eq!(
+        t::KEY_PROMPT_OPENAI,
+        "API key for OpenAI (not shown while you type; press Enter alone to stop and \
+         configure pezate by hand instead): "
+    );
+    assert_eq!(
+        t::KEY_PROMPT_ANTHROPIC,
+        "API key for Anthropic (not shown while you type; press Enter alone to stop and \
+         configure pezate by hand instead): "
+    );
+    assert_eq!(
+        t::KEY_PROMPT,
+        "AI API key (not shown while you type; press Enter alone to stop and configure \
+         pezate by hand instead): "
+    );
+    assert_eq!(
+        flow::Service::Anthropic.model_prompt(),
+        "Model name [claude-sonnet-5-5] (press Enter to use it): "
+    );
+    assert_eq!(flow::Service::OpenAi.model_prompt(), "Model name: ");
+    assert_eq!(flow::Service::Other.model_prompt(), "Model name: ");
+    assert_eq!(flow::Service::OpenAi.default_model(), None);
+    assert_eq!(flow::Service::Other.default_model(), None);
+    assert_eq!(
+        t::CHANGE_LATER_LINE,
+        "To change these later, edit [ai] in /etc/pezate/pezate.toml and \
+         /etc/pezate/ai.d/api-key, then run sudo pezate-config-apply."
+    );
+    // The menu as shown, before the key.
+    let (term, _, _) = run_lines(KEY, &answers("n", &[]));
+    let menu = format!(
+        "\n\n== AI service ==\n\n{}\n\n{}\n{}\n{}\n\n{}3\n",
+        t::SERVICE_HEADER,
+        t::SERVICE_OPENAI,
+        t::SERVICE_ANTHROPIC,
+        t::SERVICE_OTHER,
+        t::SERVICE_PROMPT
+    );
+    assert!(term.out.contains(&menu), "{}", term.out);
+    let at = |s: &str| term.out.find(s).unwrap();
+    assert!(at(&menu) < at(&w(t::KEY_PROMPT)));
+}
+
+#[test]
+fn the_set_endpoints_pass_the_same_checks_as_a_typed_one() {
+    for (endpoint, host) in [
+        (crate::OPENAI_ENDPOINT, "api.openai.com"),
+        (crate::ANTHROPIC_ENDPOINT, "api.anthropic.com"),
+    ] {
+        assert!(endpoint.starts_with("https://"));
+        let e = pezate_config::ai::parse_endpoint(endpoint).unwrap();
+        assert_eq!(e.host, host);
+        assert_eq!(e.base_path, "/v1");
+        assert_eq!(e.request_path(), "/v1/chat/completions");
+        // The configuration's own check, as for a typed endpoint.
+        let mut cfg = pezate_config::parse(b"").unwrap();
+        cfg.ai.endpoint = Some(endpoint.to_string());
+        cfg.ai.model = crate::ANTHROPIC_DEFAULT_MODEL.to_string();
+        assert_eq!(pezate_config::ai::check(&cfg.ai).unwrap(), Some(e));
+    }
+    assert!(pezate_config::ai::model_name_ok(
+        crate::ANTHROPIC_DEFAULT_MODEL
+    ));
+}
+
+#[test]
+fn openai_sets_its_endpoint_and_asks_the_model_without_a_default() {
+    let (term, ai, o) = run_lines(KEY, &["1", MODEL, LEVEL, "y", "", "", "", ""]);
+    let out = &term.out;
+    let line = "Endpoint: https://api.openai.com/v1 (set for OpenAI)\n";
+    assert_eq!(out.matches(line).count(), 1, "{out}");
+    assert_eq!(out.matches(&w(t::KEY_PROMPT_OPENAI)).count(), 1);
+    assert!(!out.contains(&w(t::KEY_PROMPT)));
+    assert!(!out.contains(&w(t::KEY_PROMPT_ANTHROPIC)));
+    assert!(!out.contains(&w(t::ENDPOINT_PROMPT)));
+    assert!(!out.contains(&w(t::MODEL_DEFAULT_PROMPT_START)));
+    // Choice, key, endpoint line, model, then the line on changing them.
+    let at = |s: &str| out.find(s).unwrap();
+    assert!(at(t::SERVICE_PROMPT) < at(&w(t::KEY_PROMPT_OPENAI)));
+    assert!(at(&w(t::KEY_PROMPT_OPENAI)) < at(line));
+    assert!(at(line) < at(t::MODEL_PROMPT));
+    let later = format!("{MODEL}\n\n{}\n", w(t::CHANGE_LATER_LINE));
+    assert!(at(&later) < at(&w(t::LEVEL_HEADER)));
+    // The consent screen as for a typed endpoint.
+    assert!(out.contains("Endpoint: https://api.openai.com/v1\n"));
+    assert!(out.contains(&format!("{}api.openai.com\n", t::CONSENT_HOST)));
+    assert!(out.contains(&format!("{}{MODEL}\n", t::CONSENT_MODEL)));
+    // Sent and written as a typed endpoint is.
+    assert_eq!(ai.sent[0].1, crate::OPENAI_ENDPOINT.as_bytes());
+    let wire = ai.wire();
+    let req = pezate_setup_ai::pipe::read_request(&mut &wire[..]).unwrap();
+    assert_eq!(req.endpoint.host, "api.openai.com");
+    assert_eq!(req.model, MODEL);
+    let (endpoint, model, toml) = bundle_ai(&o);
+    assert_eq!(endpoint.as_deref(), Some(crate::OPENAI_ENDPOINT));
+    assert_eq!(model, MODEL);
+    assert!(!toml.contains("provider"), "{toml}");
+    root_accepts(bundle_of(&o), None, "en");
+}
+
+#[test]
+fn anthropic_takes_its_default_model_on_enter() {
+    let (term, ai, o) = run_lines(KEY, &["2", "", LEVEL, "y", "", "", "", ""]);
+    let out = &term.out;
+    let line = "Endpoint: https://api.anthropic.com/v1 (set for Anthropic)\n";
+    assert_eq!(out.matches(line).count(), 1, "{out}");
+    assert_eq!(out.matches(&w(t::KEY_PROMPT_ANTHROPIC)).count(), 1);
+    assert!(!out.contains(&w(t::KEY_PROMPT)));
+    assert!(!out.contains(&w(t::ENDPOINT_PROMPT)));
+    let prompt = "Model name [claude-sonnet-5-5] (press Enter to use it): ";
+    assert_eq!(out.matches(prompt).count(), 1);
+    let at = |s: &str| out.find(s).unwrap();
+    assert!(at(&w(t::KEY_PROMPT_ANTHROPIC)) < at(line) && at(line) < at(prompt));
+    assert!(out.contains(&format!("{prompt}\n\n{}\n", w(t::CHANGE_LATER_LINE))));
+    assert!(out.contains(&format!("{}api.anthropic.com\n", t::CONSENT_HOST)));
+    assert!(out.contains("Model: claude-sonnet-5-5\n"));
+    assert_eq!(ai.sent[0].1, crate::ANTHROPIC_ENDPOINT.as_bytes());
+    assert_eq!(ai.sent[1].1, crate::ANTHROPIC_DEFAULT_MODEL.as_bytes());
+    let (endpoint, model, toml) = bundle_ai(&o);
+    assert_eq!(endpoint.as_deref(), Some(crate::ANTHROPIC_ENDPOINT));
+    assert_eq!(model, crate::ANTHROPIC_DEFAULT_MODEL);
+    assert!(!toml.contains("provider"), "{toml}");
+    root_accepts(bundle_of(&o), None, "en");
+}
+
+#[test]
+fn a_typed_model_overrides_the_anthropic_default_and_is_checked() {
+    let (_, ai, o) = run_lines(KEY, &["2", "claude-other-2", LEVEL, "y", "", "", "", ""]);
+    assert_eq!(ai.sent[1].1, b"claude-other-2");
+    assert_eq!(bundle_ai(&o).1, "claude-other-2");
+    // A typed name still passes the rule; Enter alone is not refused.
+    let (term, ai, o) = run_lines(KEY, &["2", "bad model", "m\u{e9}", " "]);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES));
+    assert_eq!(term.out.matches(&w(t::MODEL_BAD)).count(), 3);
+    assert!(ai.sent.is_empty());
+    let (term, _, o) = run_lines(KEY, &["2", "bad model", "", LEVEL, "y", "", "", "", ""]);
+    assert_eq!(term.out.matches(&w(t::MODEL_BAD)).count(), 1);
+    assert_eq!(bundle_ai(&o).1, crate::ANTHROPIC_DEFAULT_MODEL);
+    // Enter alone has no default for OpenAI or another service.
+    for choice in ["1", "3"] {
+        let mut lines = vec![choice];
+        if choice == "3" {
+            lines.push(ENDPOINT);
+        }
+        lines.extend_from_slice(&["", "", ""]);
+        let (term, ai, o) = run_lines(KEY, &lines);
+        assert!(
+            matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES),
+            "{choice}"
+        );
+        assert_eq!(term.out.matches(&w(t::MODEL_PROMPT)).count(), 3);
+        assert!(ai.sent.is_empty());
+    }
+}
+
+#[test]
+fn another_service_keeps_the_typed_endpoint_and_its_checks() {
+    let (term, ai, o) = run_lines(KEY, &answers("y", &["", "", "", ""]));
+    let out = &term.out;
+    assert_eq!(out.matches(&w(t::KEY_PROMPT)).count(), 1);
+    assert_eq!(out.matches(&w(t::ENDPOINT_PROMPT)).count(), 1);
+    assert!(!out.contains(&w(t::ENDPOINT_SET_OPENAI)));
+    assert!(!out.contains(&w(t::ENDPOINT_SET_ANTHROPIC)));
+    let at = |s: &str| out.find(s).unwrap();
+    assert!(at(&w(t::KEY_PROMPT)) < at(&w(t::ENDPOINT_PROMPT)));
+    assert!(at(&w(t::ENDPOINT_PROMPT)) < at(t::MODEL_PROMPT));
+    assert!(out.contains(&format!("{MODEL}\n\n{}\n", w(t::CHANGE_LATER_LINE))));
+    assert_eq!(ai.sent[0].1, ENDPOINT.as_bytes());
+    assert_eq!(bundle_ai(&o).0.as_deref(), Some(ENDPOINT));
+    // The same refusals as before, with their codes; the set endpoints
+    // are typed endpoints like any other here.
+    let (term, _, o) = run_lines(
+        KEY,
+        &[
+            OTHER,
+            "https://ai.example.invalid/v1?x=1",
+            "https://u@ai.example.invalid",
+            "https://ai.example.invalid/v1/chat/completions",
+        ],
+    );
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES));
+    for code in [
+        pezate_config::ai::ENDPOINT_QUERY,
+        pezate_config::ai::ENDPOINT_USERINFO,
+        pezate_config::ai::ENDPOINT_FULL_PATH,
+    ] {
+        assert!(term.out.contains(&format!("{}{code}", t::ENDPOINT_BAD)));
+    }
+    let (_, ai, o) = run_lines(
+        KEY,
+        &[
+            OTHER,
+            crate::OPENAI_ENDPOINT,
+            MODEL,
+            LEVEL,
+            "y",
+            "",
+            "",
+            "",
+            "",
+        ],
+    );
+    assert_eq!(ai.sent[0].1, crate::OPENAI_ENDPOINT.as_bytes());
+    assert_eq!(bundle_ai(&o).0.as_deref(), Some(crate::OPENAI_ENDPOINT));
+}
+
+#[test]
+fn a_bad_number_is_asked_again_then_ends_before_the_key() {
+    for bad in [
+        &["", "4", "x"][..],
+        &["0", " 1", "1 "],
+        &["01", "OpenAI", "-1"],
+    ] {
+        let (term, ai, o) = run_lines(KEY, bad);
+        assert!(
+            matches!(o, Outcome::Stop(c) if c == stop::TOO_MANY_TRIES),
+            "{bad:?}"
+        );
+        assert_eq!(term.out.matches(&w(t::SERVICE_BAD)).count(), 3, "{bad:?}");
+        assert_eq!(term.out.matches(&w(t::SERVICE_PROMPT)).count(), 3);
+        assert_eq!(term.out.matches(&w(t::SERVICE_HEADER)).count(), 1);
+        assert!(term.out.contains(&w(t::TOO_MANY_TRIES_LINE)));
+        assert_eq!(term.secrets.len(), 1, "the key was not read: {bad:?}");
+        assert!(ai.sent.is_empty() && !ai.finished);
+    }
+    // Two refused answers, then a good one, go on.
+    let (term, _, o) = run_lines(KEY, &["9", "", "2", "", LEVEL, "y", "", "", "", ""]);
+    assert_eq!(term.out.matches(&w(t::SERVICE_BAD)).count(), 2);
+    assert_eq!(bundle_ai(&o).1, crate::ANTHROPIC_DEFAULT_MODEL);
+    // The end of input at the menu ends the setup.
+    let (term, ai, o) = run_lines(KEY, &[]);
+    assert!(matches!(o, Outcome::Stop(c) if c == stop::CANCELLED));
+    assert_eq!(term.secrets.len(), 1);
+    assert!(ai.sent.is_empty());
+}
+
+#[test]
+fn the_key_prompt_follows_the_choice_and_the_key_is_never_shown() {
+    for (choice, prompt) in [
+        ("1", t::KEY_PROMPT_OPENAI),
+        ("2", t::KEY_PROMPT_ANTHROPIC),
+        ("3", t::KEY_PROMPT),
+    ] {
+        let mut lines = vec![choice];
+        if choice == "3" {
+            lines.push(ENDPOINT);
+        }
+        lines.extend_from_slice(&[MODEL, LEVEL, "v", "y", "y", "y", "y"]);
+        let (term, ai, o) = run_lines(KEY, &lines);
+        assert_eq!(term.out.matches(&w(prompt)).count(), 1, "{choice}");
+        let others = [t::KEY_PROMPT_OPENAI, t::KEY_PROMPT_ANTHROPIC, t::KEY_PROMPT];
+        for p in others.iter().filter(|p| **p != prompt) {
+            assert!(!term.out.contains(&w(p)), "{choice}");
+        }
+        assert!(!term.out.contains(KEY) && !term.out.contains("CANARY"));
+        for (tag, p) in &ai.sent {
+            if *tag == frame::AI_KEY {
+                assert_eq!(p, KEY.as_bytes());
+            } else {
+                assert!(!contains(p, KEY.as_bytes()), "{choice} {tag:?}");
+            }
+        }
+        assert!(!format!("{o:?}").contains(KEY));
+        // An empty key ends without the AI, whatever the choice, before
+        // the endpoint is set or asked.
+        let (term, ai, o) = run_lines("", &[choice, ENDPOINT, MODEL]);
+        assert!(
+            matches!(o, Outcome::Stop(c) if c == stop::NO_KEY),
+            "{choice}"
+        );
+        assert!(term.out.contains(&w(t::NO_KEY_LINE)));
+        assert!(!term.out.contains(&w(t::ENDPOINT_PROMPT)));
+        assert!(!term.out.contains(&w(t::ENDPOINT_SET_OPENAI)));
+        assert!(!term.out.contains(&w(t::ENDPOINT_SET_ANTHROPIC)));
+        assert!(ai.sent.is_empty());
+    }
+}
+
+// ------------------------------------------------------------ languages
+
+use pezate_i18n::Lang;
+
+/// Each of the six tables has exactly the `front.` keys of
+/// [`t::KEYED`]; in each translation the placeholders are those of the
+/// English text, it does not start with "AI>", and the answer hints,
+/// marks, paths and commands of [`t::VERBATIM`] appear as often as in
+/// English.
+#[test]
+fn every_language_has_exactly_the_front_keys() {
+    let errors = pezate_i18n::check_keyed("front.", t::KEYED, t::VERBATIM);
+    assert!(errors.is_empty(), "{errors:#?}");
+    for (_, english) in t::KEYED {
+        assert!(
+            t::ALL.contains(english)
+                || t::FACT_LABELS.iter().any(|f| f.1 == *english)
+                || *english == pezate_config_diff::NOTE_ALL_SECURITY
+                || *english == t::MARK_LEGEND[0],
+            "{english}"
+        );
+    }
+}
+
+/// No fixed text, in any of the seven languages, starts with "AI>".
+#[test]
+fn no_fixed_text_in_any_language_starts_with_the_ai_prefix() {
+    for lang in Lang::ALL {
+        for (_, english) in t::KEYED {
+            let s = t::tr(lang, english);
+            assert!(!s.trim_start().starts_with("AI>"), "{lang:?} {s}");
+        }
+        for l in flow::mark_legend(lang) {
+            assert!(!l.trim_start().starts_with("AI>"), "{lang:?} {l}");
+        }
+    }
+}
+
+/// The templates give the bytes the joined constants gave in English.
+#[test]
+fn english_templates_join_as_before() {
+    let en = Lang::En;
+    let x = "X";
+    assert_eq!(
+        t::fill(en, t::ENDPOINT_BAD_CODE, &[("code", x)]),
+        format!("{}{x}", t::ENDPOINT_BAD)
+    );
+    assert_eq!(
+        t::fill(en, t::ENDPOINT_SET_OPENAI_LINE, &[("endpoint", x)]),
+        format!("{}{x}{}", t::CONSENT_ENDPOINT, t::ENDPOINT_SET_OPENAI)
+    );
+    assert_eq!(
+        t::fill(en, t::ENDPOINT_SET_ANTHROPIC_LINE, &[("endpoint", x)]),
+        format!("{}{x}{}", t::CONSENT_ENDPOINT, t::ENDPOINT_SET_ANTHROPIC)
+    );
+    assert_eq!(
+        t::fill(en, t::MODEL_DEFAULT_PROMPT, &[("model", x)]),
+        format!(
+            "{}{x}{}",
+            t::MODEL_DEFAULT_PROMPT_START,
+            t::MODEL_DEFAULT_PROMPT_END
+        )
+    );
+    for (template, label, name) in [
+        (t::CONSENT_ENDPOINT_LINE, t::CONSENT_ENDPOINT, "endpoint"),
+        (t::CONSENT_HOST_LINE, t::CONSENT_HOST, "host"),
+        (t::CONSENT_MODEL_LINE, t::CONSENT_MODEL, "model"),
+        (t::REFUSED_CODE, t::REFUSED_LINE, "code"),
+        (t::PROPOSAL_INVALID_CODE, t::PROPOSAL_INVALID_LINE, "code"),
+        (t::ALREADY_IN_EFFECT_COUNT, t::ALREADY_IN_EFFECT, "count"),
+        (t::CHECK_FAILED_CODE, t::CHECK_FAILED_LINE, "code"),
+        (t::CONFIG_INVALID_CODE, t::CONFIG_INVALID_LINE, "code"),
+    ] {
+        assert_eq!(t::fill(en, template, &[(name, x)]), format!("{label}{x}"));
+    }
+    assert_eq!(
+        t::fill(en, t::CHANGE_HEADING, &[("k", "1"), ("n", "3")]),
+        format!("{}1{}3", t::CHANGE_LABEL, t::CHANGE_OF)
+    );
+    assert_eq!(
+        t::fill(en, t::LEVEL_KEPT, &[("level", x)]),
+        format!("{}{x}{}", t::LEVEL_KEPT_LABEL, t::LEVEL_KEPT_END)
+    );
+    assert_eq!(
+        flow::now_proposed_labels(en),
+        (t::CHANGE_NOW.to_string(), t::CHANGE_PROPOSED.to_string())
+    );
+    assert_eq!(flow::mark_legend(en), t::MARK_LEGEND);
+}
+
+/// The values of `now:` and `proposed:` start in the same column in
+/// every language.
+#[test]
+fn now_and_proposed_values_line_up() {
+    for lang in Lang::ALL {
+        let (now, proposed) = flow::now_proposed_labels(lang);
+        assert_eq!(
+            pezate_i18n::width(&now),
+            pezate_i18n::width(&proposed),
+            "{lang:?} {now:?} {proposed:?}"
+        );
+        assert!(now.starts_with("  ") && now.ends_with(' '));
+    }
+}
+
+/// The same dialogue in English and in each language: every keyed fixed
+/// text that the English run shows is shown translated, and no longer
+/// in English; the AI's lines and the values are the same.
+#[test]
+fn a_dialogue_in_another_language_shows_every_fixed_text_translated() {
+    let run = |language: Language| {
+        let mut lines = answers("v", &["y", "", "", "", ""]);
+        if language == Language::Other {
+            lines.insert(0, "Portuguese");
+        }
+        let mut term = FakeTerm::new(KEY, &lines);
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let o = flow::run(&start(language, None), &mut term, &mut ai);
+        bundle_of(&o);
+        term.out
+    };
+    let english = run(Language::En);
+    let languages = [
+        Language::Zh,
+        Language::Fr,
+        Language::De,
+        Language::Es,
+        Language::Ja,
+        Language::Ko,
+    ];
+    for language in languages {
+        let lang = t::lang_of(language);
+        let out = run(language);
+        for (key, en) in t::KEYED {
+            // Compared without white space: a text is wrapped where it
+            // is shown, after its indentation.
+            let bare = |x: &str| x.split_whitespace().collect::<String>();
+            if en.contains('{') || !bare(&english).contains(&bare(en)) {
+                continue;
+            }
+            let shown = t::tr(lang, en);
+            assert!(bare(&out).contains(&bare(shown)), "{lang:?} {key}");
+            // A short English text can be part of a longer one.
+            if en.len() > 12 {
+                assert!(
+                    !bare(&out).contains(&bare(en)),
+                    "{lang:?} {key} still in English"
+                );
+            }
+        }
+        for l in english.lines().filter(|l| l.starts_with("AI> ")) {
+            assert!(out.contains(l), "{lang:?} {l}");
+        }
+        for l in out.lines() {
+            if l.starts_with("AI>") {
+                assert!(english.contains(l), "{lang:?} {l}");
+            }
+        }
+        let heading = t::fill(lang, t::CHANGE_HEADING, &[("k", "1"), ("n", "4")]);
+        assert!(
+            out.contains(&format!("{heading}: [WIDEN] allow.units")),
+            "{lang:?}"
+        );
+        let missing = t::tr(lang, t::DIFF_MISSING);
+        assert!(out.contains(&w(missing)), "{lang:?}");
+    }
+    // `other` shows English, byte for byte after the name's question,
+    // up to the diff (which holds the language's own lines).
+    let other = run(Language::Other);
+    let asked = format!(
+        "{}\n\n{}Portuguese\n\n",
+        t::step_heading(t::STEP_LANGUAGE),
+        w(t::LANGUAGE_NAME_PROMPT)
+    );
+    let upto = |s: &str| s[..s.find(&w(t::RESULT_HEADER)).unwrap()].to_string();
+    assert_eq!(upto(&other.replacen(&asked, "", 1)), upto(&english));
+}
+
+/// In every language a marked change is taken only for a lowercase
+/// "y": "Y" or the language's word for yes leaves it out, and only "y"
+/// sends the facts.
+#[test]
+fn enter_and_lowercase_y_only_proceed_in_every_language() {
+    for language in Language::ALL.into_iter().filter(|l| *l != Language::Other) {
+        for yes in ASK_AGAIN {
+            // A marked change (allow.units, [WIDEN]) answered with `yes`,
+            // then the end of input: it asks again, then stops; no bundle.
+            let mut term = FakeTerm::new(KEY, &answers("y", &[yes]));
+            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+            let o = flow::run(&start(language, None), &mut term, &mut ai);
+            assert!(
+                matches!(o, Outcome::Stop(c) if c == stop::CANCELLED),
+                "{language:?} {yes:?}"
+            );
+            // The consent answered with `yes`, then the end of input:
+            // nothing is sent.
+            let mut term = FakeTerm::new(KEY, &answers(yes, &[]));
+            let mut ai = FakeAi::default();
+            let o = flow::run(&start(language, None), &mut term, &mut ai);
+            assert!(
+                matches!(o, Outcome::Stop(c) if c == stop::CANCELLED),
+                "{language:?}"
+            );
+            assert!(ai.sent.is_empty());
+        }
+        // Enter alone and lowercase y send and take the marked change.
+        for yes in PROCEED {
+            let mut term = FakeTerm::new(KEY, &answers(yes, &[yes, "", "", ""]));
+            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+            let o = flow::run(&start(language, None), &mut term, &mut ai);
+            let b = pezate_config_apply::from_setup::parse_bundle(bundle_of(&o).as_ref()).unwrap();
+            let cfg = pezate_config::parse(b.config_toml.as_bytes()).unwrap();
+            assert!(
+                cfg.allow.units.iter().any(|u| u == "nginx.service"),
+                "{language:?}"
+            );
+        }
+    }
+}
+
+/// The proposal screen in Japanese, printed with `--nocapture`.
+#[test]
+fn the_japanese_proposal_screen() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(Language::Ja, None), &mut term, &mut ai);
+    bundle_of(&o);
+    let out = &term.out;
+    let from = out.find(t::tr(Lang::Ja, t::AI_LINES_NOTE)).unwrap();
+    println!("{}", &out[from..]);
+}
+
+// ------------------------------------------------- the key, byte by byte
+
+/// A byte-level terminal for [`crate::term::read_masked`]: the settings
+/// are a label ("cooked" before, "key" while the key is read), the input
+/// a list of bytes, then the end of input or an error.
+struct FakeRaw {
+    mode: &'static str,
+    input: VecDeque<u8>,
+    fail_read: bool,
+    panic_read: bool,
+    fail_restore: bool,
+    out: Vec<u8>,
+    modes_set: Vec<&'static str>,
+}
+
+impl FakeRaw {
+    fn new(input: &[u8]) -> FakeRaw {
+        FakeRaw {
+            mode: "cooked",
+            input: input.iter().copied().collect(),
+            fail_read: false,
+            panic_read: false,
+            fail_restore: false,
+            out: Vec::new(),
+            modes_set: Vec::new(),
+        }
+    }
+
+    /// What was written after the prompt.
+    fn shown(&self) -> String {
+        let out = String::from_utf8(self.out.clone()).unwrap();
+        out.strip_prefix(PROMPT).unwrap().to_string()
+    }
+}
+
+impl crate::term::RawTerm for FakeRaw {
+    type Mode = &'static str;
+
+    fn get_mode(&mut self) -> Result<&'static str, ()> {
+        Ok(self.mode)
+    }
+
+    fn set_mode(&mut self, mode: &&'static str) -> Result<(), ()> {
+        if self.fail_restore && *mode == "cooked" {
+            return Err(());
+        }
+        self.mode = mode;
+        self.modes_set.push(mode);
+        Ok(())
+    }
+
+    fn key_mode(_: &&'static str) -> &'static str {
+        "key"
+    }
+
+    fn next_byte(&mut self) -> Result<Option<u8>, ()> {
+        assert_eq!(self.mode, "key", "read outside the key's settings");
+        match self.input.pop_front() {
+            Some(b) => Ok(Some(b)),
+            None if self.panic_read => panic!("read failed"),
+            None if self.fail_read => Err(()),
+            None => Ok(None),
+        }
+    }
+
+    fn put(&mut self, b: &[u8]) -> Result<(), ()> {
+        self.out.extend_from_slice(b);
+        Ok(())
+    }
+}
+
+const PROMPT: &str = "Key: ";
+
+fn masked(input: &[u8], max: usize) -> (Result<Option<Secret>, ()>, FakeRaw) {
+    let mut f = FakeRaw::new(input);
+    let got = crate::term::read_masked(&mut f, PROMPT, max);
+    (got, f)
+}
+
+fn key_of(got: &Result<Option<Secret>, ()>) -> Vec<u8> {
+    got.as_ref().unwrap().as_ref().unwrap().as_ref().to_vec()
+}
+
+#[test]
+fn key_typed_or_pasted_gives_one_star_per_character() {
+    // Typed byte by byte or pasted in one chunk: the fake hands bytes
+    // over one at a time either way, as read(2) of one byte does.
+    for input in [&b"abc\r"[..], &b"abc\n"[..], KEY.as_bytes()] {
+        let (got, f) = masked(input, 512);
+        let key = input
+            .iter()
+            .copied()
+            .filter(|b| *b != b'\r' && *b != b'\n')
+            .collect::<Vec<u8>>();
+        assert_eq!(key_of(&got), key);
+        assert_eq!(f.shown(), format!("{}\n", "*".repeat(key.len())));
+        assert_eq!(f.mode, "cooked");
+    }
+    // A pasted key with bracketed-paste markers around it.
+    let pasted = format!("\x1b[200~{KEY}\x1b[201~\r");
+    let (got, f) = masked(pasted.as_bytes(), 512);
+    assert_eq!(key_of(&got), KEY.as_bytes());
+    assert_eq!(f.shown(), format!("{}\n", "*".repeat(KEY.len())));
+    // Non-ASCII: one star per character, not per byte.
+    let (got, f) = masked("a\u{e9}b\r".as_bytes(), 512);
+    assert_eq!(key_of(&got), "a\u{e9}b".as_bytes());
+    assert_eq!(f.shown(), "***\n");
+}
+
+#[test]
+fn key_bytes_never_reach_the_screen() {
+    let input = format!("{KEY}\x7f\x08zz\x15{KEY}\r");
+    let (got, f) = masked(input.as_bytes(), 512);
+    assert_eq!(key_of(&got), KEY.as_bytes());
+    let out = String::from_utf8(f.out.clone()).unwrap();
+    for b in KEY.bytes().filter(|b| !b"* \x08".contains(b)) {
+        assert!(!out[PROMPT.len()..].contains(b as char), "{out:?}");
+    }
+    assert!(!out.contains("CANARY"));
+}
+
+#[test]
+fn backspace_removes_one_character_and_its_star() {
+    // At an empty line: nothing to erase, nothing written.
+    for bs in [0x7fu8, 0x08] {
+        let (got, f) = masked(&[bs, b'a', b'\r'], 512);
+        assert_eq!(key_of(&got), b"a");
+        assert_eq!(f.shown(), "*\n");
+        let (got, f) = masked(&[b'a', b'b', bs, b'c', b'\r'], 512);
+        assert_eq!(key_of(&got), b"ac");
+        assert_eq!(f.shown(), "**\x08 \x08*\n");
+    }
+    // A multi-byte character goes whole.
+    let (got, f) = masked("a\u{e9}\x7fb\r".as_bytes(), 512);
+    assert_eq!(key_of(&got), b"ab");
+    assert_eq!(f.shown(), "**\x08 \x08*\n");
+}
+
+#[test]
+fn ctrl_u_erases_every_star() {
+    let (got, f) = masked(b"abc\x15de\r", 512);
+    assert_eq!(key_of(&got), b"de");
+    assert_eq!(f.shown(), "***\x08 \x08\x08 \x08\x08 \x08**\n");
+    let (got, f) = masked(b"\x15x\r", 512);
+    assert_eq!(key_of(&got), b"x");
+    assert_eq!(f.shown(), "*\n");
+}
+
+#[test]
+fn control_bytes_and_escape_sequences_are_dropped() {
+    // Tab, NUL, Ctrl-D after a character, arrows (CSI and SS3), a lone
+    // ESC with its next byte, a CSI with parameters.
+    let input = b"a\t\x00\x04b\x1b[A\x1bOD\x1bxc\x1b[1;5C\x1b[3~d\r";
+    let (got, f) = masked(input, 512);
+    assert_eq!(key_of(&got), b"abcd");
+    assert_eq!(f.shown(), "****\n");
+}
+
+#[test]
+fn stars_stop_at_the_maximum() {
+    let (got, f) = masked(&[b'k'; 600], 8);
+    // The end of input ends the line; one byte more than allowed is kept
+    // so that the caller refuses the key.
+    assert_eq!(key_of(&got).len(), 9);
+    assert_eq!(f.shown(), "********\n");
+    let (got, f) = masked(b"kkkkkkkkkk\x7f\x7f\x7fz\r", 8);
+    // Ten typed, nine kept, eight stars: the first backspace removes
+    // the byte past the maximum, which had no star.
+    assert_eq!(key_of(&got), b"kkkkkkz");
+    assert_eq!(f.shown(), "********\x08 \x08\x08 \x08*\n");
+}
+
+#[test]
+fn ctrl_c_ctrl_d_and_the_end_stop_and_restore() {
+    for input in [&b""[..], b"\x04", b"\x03", b"abc\x03", b"\x1b[200~ab\x03"] {
+        let (got, f) = masked(input, 512);
+        assert!(matches!(got, Ok(None)), "{input:?}");
+        assert_eq!(f.mode, "cooked");
+        assert_eq!(f.modes_set, ["key", "cooked"]);
+        assert!(!f.shown().contains('a'));
+    }
+    // Enter alone: an empty key (the caller ends the setup with no_key).
+    let (got, f) = masked(b"\r", 512);
+    assert_eq!(key_of(&got), b"");
+    assert_eq!(f.shown(), "\n");
+}
+
+#[test]
+fn settings_are_restored_on_success_error_and_panic() {
+    let (_, f) = masked(b"ab\r", 512);
+    assert_eq!(f.modes_set, ["key", "cooked"]);
+    let mut f = FakeRaw::new(b"ab");
+    f.fail_read = true;
+    assert!(crate::term::read_masked(&mut f, PROMPT, 512).is_err());
+    assert_eq!(f.mode, "cooked");
+    let mut f = FakeRaw::new(b"ab");
+    f.panic_read = true;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = crate::term::read_masked(&mut f, PROMPT, 512);
+    }));
+    assert!(r.is_err());
+    assert_eq!(f.mode, "cooked");
+    // The settings cannot be put back: an error, never the key.
+    let mut f = FakeRaw::new(b"ab\r");
+    f.fail_restore = true;
+    assert!(crate::term::read_masked(&mut f, PROMPT, 512).is_err());
+}
+
+// --- the codes the launcher names after an AI refusal ----------------------
+
+/// The launcher's closed list (`pezate_setup_root::aistop::AI_CODES`)
+/// holds the strict reader's codes, all but the two only the writer side
+/// gives, the AI part's own codes that can reach the `STOP` frame and
+/// every code the AI client (its transport and its reader of the answer's
+/// envelope) can give the AI part; it names nothing else of these kinds. Each one also fits the `STOP`
+/// detail the front sends.
+#[test]
+fn the_stop_list_and_the_codes_the_ai_part_sends_agree() {
+    use pezate_setup_proposal::codes;
+    use pezate_setup_root::aistop::{known, AI_CODES};
+    let writer_only = [codes::BASE_NOT_WRITABLE, codes::WRITE_MISMATCH];
+    let mut from_reader: Vec<&str> = codes::ALL
+        .iter()
+        .copied()
+        .filter(|c| !writer_only.contains(c))
+        .collect();
+    let mut listed: Vec<&str> = AI_CODES
+        .iter()
+        .map(|(c, _)| *c)
+        .filter(|c| c.starts_with("proposal_"))
+        .collect();
+    from_reader.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(listed, from_reader);
+    for c in writer_only {
+        assert_eq!(known(c), None, "{c}");
+    }
+    let ai_part = [
+        pezate_setup_ai::call::DEADLINE,
+        pezate_setup_ai::call::CALLS_EXHAUSTED,
+        pezate_setup_ai::call::ASK_REFUSED,
+        pezate_setup_ai::call::ANSWER_HAS_KEY,
+        pezate_setup_ai::call::REQUEST_TOO_LARGE,
+        pezate_setup_ai::pipe::REQUEST_BAD,
+        pezate_setup_ai::pipe::REQUEST_TIMEOUT_CODE,
+        pezate_setup_ai::pipe::LANGUAGE_BAD,
+        pezate_setup_ai::pipe::KEY_BAD,
+        pezate_setup_ai::pipe::FACTS_BAD,
+        pezate_setup_ai::call::UNREADABLE,
+        pezate_setup_ai::ARGV_UNEXPECTED,
+        pezate_setup_ai::ENV_UNEXPECTED,
+        pezate_setup_ai::HARDEN_FAILED,
+        pezate_setup_ai::NOT_SOCKET,
+    ];
+    let ai_client = {
+        use pezate_ai_client::{chat, transport};
+        [
+            transport::AI_TLS_SETUP,
+            transport::AI_RESOLVE_FAILED,
+            transport::AI_RESOLVER_NOT_STUB,
+            transport::AI_ADDRESS_REFUSED,
+            transport::AI_CONNECT_FAILED,
+            transport::AI_CONNECT_TIMEOUT,
+            transport::AI_TLS_FAILED,
+            transport::AI_SEND_FAILED,
+            transport::AI_TIMEOUT,
+            transport::AI_TIMEOUT_AFTER_SEND,
+            transport::AI_BAD_RESPONSE,
+            transport::AI_HEAD_TOO_LARGE,
+            transport::AI_BODY_TOO_LARGE,
+            transport::AI_CHUNKED_REFUSED,
+            transport::AI_CONTENT_ENCODING,
+            transport::AI_REDIRECT_REFUSED,
+            transport::AI_UNAUTHORIZED,
+            transport::AI_RATE_LIMITED,
+            transport::AI_SERVER_ERROR,
+            transport::AI_HTTP_STATUS,
+            transport::AI_REQUEST_BAD_HEADER,
+            chat::AI_RESPONSE_TOO_LARGE,
+            chat::AI_RESPONSE_NOT_JSON,
+            chat::AI_RESPONSE_TOO_DEEP,
+            chat::AI_RESPONSE_DUPLICATE_KEY,
+            chat::AI_RESPONSE_NOT_OBJECT,
+            chat::AI_CHOICES_MISSING,
+            chat::AI_CHOICES_MANY,
+            chat::AI_CHOICE_BAD,
+            chat::AI_MODEL_REFUSED,
+            chat::AI_FINISH_REASON_BAD,
+            chat::AI_ANSWER_TRUNCATED,
+            chat::AI_FINISH_REASON,
+            chat::AI_CONTENT_MISSING,
+            chat::AI_CONTENT_BAD,
+            chat::AI_USAGE_BAD,
+        ]
+    };
+    // The HTTP codes come with a status of their own range.
+    let status_of = |c: &str| match c {
+        "ai_redirect_refused" => " status=302",
+        "ai_unauthorized" => " status=401",
+        "ai_http_status" => " status=404",
+        "ai_rate_limited" => " status=429",
+        "ai_server_error" => " status=503",
+        _ => "",
+    };
+    for c in ai_part
+        .iter()
+        .chain(from_reader.iter())
+        .chain(ai_client.iter())
+    {
+        let refusal = format!("{c}{}", status_of(c));
+        assert!(known(c).is_some(), "{c} is not in the launcher's list");
+        let d = frame::stop_detail(refusal.as_bytes()).unwrap();
+        assert_eq!(d, format!("ai={refusal}"));
+        assert!(frame::stop_detail_ok(&d), "{d}");
+        let stop = format!("{} {d}", stop::AI_REFUSED);
+        let got = pezate_setup_root::ctl::parse_stop(stop.as_bytes()).unwrap();
+        assert_eq!(got.ai.map(|a| a.code), Some(*c));
+    }
+    // Every setup_ai_ code the launcher names is one of the AI part's,
+    // and every ai_ code one of the AI client's.
+    for (c, _) in AI_CODES.iter().filter(|(c, _)| c.starts_with("setup_ai_")) {
+        assert!(ai_part.contains(c), "{c} is not a code of the AI part");
+    }
+    for (c, _) in AI_CODES.iter().filter(|(c, _)| c.starts_with("ai_")) {
+        assert!(ai_client.contains(c), "{c} is not a code of the AI client");
+    }
+    // The lists above are pinned to the sources: a new code constant
+    // there fails here until it is listed (and so named by the launcher).
+    let pinned = |files: &[&str], prefix: &str, list: &[&str], count: usize| {
+        let mut want: Vec<String> = files.iter().flat_map(|f| codes_in(f, prefix)).collect();
+        let mut got: Vec<String> = list.iter().map(|c| c.to_string()).collect();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want, "{files:?}");
+        assert_eq!(want.len(), count, "{files:?}");
+    };
+    let chat = "../pezate-ai-client/src/chat.rs";
+    let transport = "../pezate-ai-client/src/transport.rs";
+    pinned(&[chat], "ai_", &ai_client[21..], 15);
+    pinned(&[transport], "ai_", &ai_client[..21], 21);
+    pinned(
+        &[
+            "../pezate-setup-ai/src/lib.rs",
+            "../pezate-setup-ai/src/call.rs",
+            "../pezate-setup-ai/src/pipe.rs",
+        ],
+        "setup_ai_",
+        &ai_part,
+        15,
+    );
+}
+
+/// The values of the `pub const NAME: &str = "<prefix>...";` lines of
+/// `file` (relative to this crate's directory).
+fn codes_in(file: &str, prefix: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    text.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("pub const "))
+        .filter_map(|l| l.split_once(": &str = \"").map(|(_, v)| v))
+        .filter_map(|v| v.strip_suffix("\";"))
+        .filter(|v| v.starts_with(prefix))
+        .map(str::to_string)
+        .collect()
+}
+
+// --- the AI part asks once more ---------------------------------------------
+
+#[test]
+fn a_retry_notice_is_said_and_the_answer_after_it_is_used() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+    let mut ai = FakeAi {
+        before: vec![(frame::AI_RETRY, Vec::new())],
+        ..FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes())
+    };
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    bundle_of(&o);
+    assert_eq!(term.out.matches(&w(t::RETRY_LINE)).count(), 1);
+    let asking = term.out.find(&w(t::ASKING_LINE)).unwrap();
+    let retry = term.out.find(&w(t::RETRY_LINE)).unwrap();
+    assert!(asking < retry);
+    // Nothing more was sent to the AI part: the retry is its own.
+    assert_eq!(ai.sent.len(), 5);
+
+    // A refusal after the notice is shown as any refusal.
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi {
+        before: vec![(frame::AI_RETRY, Vec::new())],
+        ..FakeAi::answering(frame::AI_REFUSED, b"proposal_not_json")
+    };
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(
+        matches!(&o, Outcome::StopDetail(c, d) if *c == stop::AI_REFUSED && d == "ai=proposal_not_json"),
+        "{o:?}"
+    );
+    assert!(term.out.contains(&w(t::RETRY_LINE)));
+
+    // In Japanese, the line is the table's.
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi {
+        before: vec![(frame::AI_RETRY, Vec::new())],
+        ..FakeAi::answering(frame::AI_REFUSED, b"proposal_not_json")
+    };
+    let _ = flow::run(&start(Language::Ja, None), &mut term, &mut ai);
+    let ja = pezate_i18n::tr(Lang::Ja, "front.ai_retry", t::RETRY_LINE);
+    assert_ne!(ja, t::RETRY_LINE);
+    assert!(term.out.contains(&w(ja)));
+}
+
+#[test]
+fn a_second_retry_notice_is_not_an_answer() {
+    let mut term = FakeTerm::new(KEY, &answers("y", &[]));
+    let mut ai = FakeAi {
+        before: vec![(frame::AI_RETRY, Vec::new()), (frame::AI_RETRY, Vec::new())],
+        ..FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes())
+    };
+    let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+    assert!(
+        matches!(o, Outcome::Stop(c) if c == stop::AI_FAILED),
+        "{o:?}"
+    );
+    assert_eq!(term.out.matches(&w(t::RETRY_LINE)).count(), 1);
+    // A notice with a payload is over the tag's limit.
+    assert_eq!(frame::limit(frame::AI_RETRY), Some(0));
+    assert_eq!(frame::AI_RETRY, pezate_setup_ai::pipe::RETRY);
+}
+
+#[test]
+fn the_real_socket_waits_for_the_answer_until_the_first_end() {
+    let (a, b) = UnixStream::pair().unwrap();
+    let mut ai = real::AiSocket {
+        fd: OwnedFd::from(a),
+        front_end: std::time::Instant::now() + std::time::Duration::from_secs(30),
+        answer_by: None,
+    };
+    let mut w = b;
+    frame::write_frame(&mut w, frame::AI_RETRY, b"").unwrap();
+    frame::write_frame(&mut w, frame::AI_REFUSED, b"proposal_not_json").unwrap();
+    let (tag, p) = ai.receive().unwrap();
+    assert_eq!((tag, p.as_ref()), (frame::AI_RETRY, &b""[..]));
+    let first = ai.answer_by.unwrap();
+    assert!(first <= ai.front_end);
+    let (tag, p) = ai.receive().unwrap();
+    assert_eq!(
+        (tag, p.as_ref()),
+        (frame::AI_REFUSED, &b"proposal_not_json"[..])
+    );
+    assert_eq!(ai.answer_by, Some(first));
+}
+
+// ------------------------------------------------------------ layout
+
+/// A whole dialogue in `language` on a terminal of `cols` columns
+/// (`None`: it does not tell): another service, the level, the consent
+/// (with the exact bytes shown first), the three changes of [`PROPOSAL`]
+/// and pezate's own, all taken.
+fn layout_run(language: Language, cols: Option<usize>) -> FakeTerm {
+    let mut term = FakeTerm::new(KEY, &answers("v", &["y", "", "", "", ""]));
+    term.cols = cols;
+    let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+    let o = flow::run(&start(language, None), &mut term, &mut ai);
+    bundle_of(&o);
+    term
+}
+
+/// The kind of each line of `term.out`: `H` a step's heading, `B` an
+/// empty line, `Q` a question (all its lines and the answer), `A` a line
+/// of the AI, `X` the exact bytes of the facts, `D` a line of a change
+/// in the diff, `T` any other line of pezate's text.
+fn kinds(term: &FakeTerm) -> Vec<(char, String)> {
+    let out = &term.out;
+    let exact = String::from_utf8(facts::strip(&inspector_output()).unwrap().to_vec()).unwrap();
+    let mut v = Vec::new();
+    let mut at = 0;
+    for line in out.split_inclusive('\n') {
+        let (start, end) = (at, at + line.len());
+        at = end;
+        let l = line.strip_suffix('\n').unwrap_or(line);
+        let asked = term.asks.iter().any(|(s, e)| *s < end && *e >= start);
+        let k = if l.is_empty() {
+            'B'
+        } else if asked {
+            'Q'
+        } else if l.starts_with("== ") && l.ends_with(" ==") {
+            'H'
+        } else if l.starts_with(t::AI_LINE_PREFIX) {
+            'A'
+        } else if l == exact {
+            'X'
+        } else if ["+ ", "~ ", "- "].iter().any(|p| l.starts_with(p)) {
+            'D'
+        } else {
+            'T'
+        };
+        v.push((k, l.to_string()));
+    }
+    v
+}
+
+/// The steps of `term.out`, each its heading's name and the kinds of
+/// its lines, one letter for each run of the same kind (but `B` and
+/// `H`, one letter each).
+fn skeleton(term: &FakeTerm) -> Vec<(String, String)> {
+    let mut steps: Vec<(String, String)> = vec![("(title)".into(), String::new())];
+    for (k, l) in kinds(term) {
+        if k == 'H' {
+            steps.push((l.clone(), String::new()));
+        }
+        let s = &mut steps.last_mut().unwrap().1;
+        if !matches!(k, 'B' | 'H') && s.ends_with(k) {
+            continue;
+        }
+        s.push(k);
+    }
+    steps
+}
+
+/// The layout of every step, the same in English and Japanese, on a
+/// terminal of 80 and of 60 columns: the heading with an empty line
+/// before and after it, an empty line between the blocks, an empty line
+/// between the level's choices, an empty line before each question and
+/// the AI's lines kept together under their note.
+#[test]
+fn every_step_has_its_heading_and_its_empty_lines() {
+    let want: Vec<(&str, &str)> = vec![
+        ("(title)", "TB"),
+        // The question, the menu, the number; the key, the endpoint
+        // (typed for another service), the model, then how to change
+        // these later.
+        ("== {service} ==", "HBTBTBQBQBQBQBTB"),
+        // The level, why it is the person's, each choice (its name
+        // and under it what it is), the question.
+        ("== {level} ==", "HBTBTBTBTBTBTBQB"),
+        // The consent: the paragraphs, the facts, the question; `v`
+        // shows the exact bytes, then the question again; then the line
+        // while the AI part works.
+        ("== {consent} ==", "HBTBTBTBTBTBTBTBQTXTBQTB"),
+        // The note and the AI's summary, the legend (its first line,
+        // then its list), the level's line, each change (its heading and
+        // values, the AI's reason, the question), pezate's own (its
+        // heading and values, its two paragraphs, the question), the
+        // result (the diff's change lines and its note) and the hand-off.
+        (
+            "== {changes} ==",
+            "HBTABTBTBTBTABQBTABQBTABQBTBTBTBQBTDTDTBT",
+        ),
+    ];
+    for language in [Language::En, Language::Ja] {
+        let lang = t::lang_of(language);
+        for cols in [Some(80), Some(60)] {
+            let term = layout_run(language, cols);
+            let got = skeleton(&term);
+            let names = [
+                ("{service}", t::STEP_SERVICE),
+                ("{level}", t::STEP_LEVEL),
+                ("{consent}", t::STEP_CONSENT),
+                ("{changes}", t::STEP_CHANGES),
+            ];
+            let want: Vec<(String, String)> = want
+                .iter()
+                .map(|(h, k)| {
+                    let mut h = h.to_string();
+                    for (p, n) in names {
+                        h = h.replace(p, t::tr(lang, n));
+                    }
+                    (h, k.to_string())
+                })
+                .collect();
+            assert_eq!(got, want, "{language:?} {cols:?}\n{}", term.out);
+            // Printed with --nocapture for the record of the screens.
+            println!(
+                "----- {} {} columns\n{}",
+                lang.tag(),
+                cols.unwrap_or(72),
+                term.out
+            );
+        }
+    }
+}
+
+/// In every language and on a narrow terminal: never two empty lines
+/// in a row, the screen starts with the title and ends with the
+/// hand-off, each question is the last line on the screen when it is
+/// asked and comes after an empty line, and no line of pezate's own
+/// text is wider than the wrap width (72 columns, or the terminal's
+/// when it is narrower): only the AI's lines (wrapped to the terminal
+/// by their own rule), the exact bytes, the diff's change lines and a
+/// word that cannot be broken may be wider.
+#[test]
+fn no_line_of_pezates_text_is_wider_than_the_wrap_width() {
+    let languages = [
+        Language::En,
+        Language::Zh,
+        Language::Fr,
+        Language::De,
+        Language::Es,
+        Language::Ja,
+        Language::Ko,
+    ];
+    for language in languages {
+        for cols in [None, Some(200), Some(72), Some(60), Some(40), Some(20)] {
+            let term = layout_run(language, cols);
+            let limit = pezate_i18n::wrap_width(cols);
+            let all = kinds(&term);
+            let at = format!("{language:?} {cols:?}");
+            assert!(
+                all.windows(2).all(|p| !(p[0].0 == 'B' && p[1].0 == 'B')),
+                "{at}\n{}",
+                term.out
+            );
+            assert_eq!(all[0].1, t::tr(t::lang_of(language), t::TITLE), "{at}");
+            assert!(term.out.ends_with(&format!(
+                "\n\n{}\n",
+                pezate_i18n::wrap(
+                    t::tr(t::lang_of(language), t::HANDOFF_LINE),
+                    limit,
+                    t::KEEP_WHOLE
+                )
+                .join("\n")
+            )));
+            let fits = |l: &str| {
+                let one_word = !l.trim_start().contains(' ');
+                pezate_i18n::width(l) <= limit || one_word
+            };
+            for (k, l) in &all {
+                match k {
+                    'A' => assert!(
+                        pezate_i18n::width(l) <= cols.unwrap_or(80).clamp(40, 200),
+                        "{at}: {l}"
+                    ),
+                    // The questions are measured below, without the
+                    // answer typed after them.
+                    'X' | 'D' | 'Q' => {}
+                    _ => assert!(fits(l), "{at}: {l}"),
+                }
+            }
+            for (start, end) in &term.asks {
+                // The space after the question is where the answer starts.
+                for l in term.out[*start..*end].split('\n') {
+                    assert!(fits(l.trim_end()), "{at}: {l}");
+                }
+                let before = &term.out[..*start];
+                // The question is all that follows on the screen when it
+                // is read: no line end after it.
+                assert!(
+                    !term.out[*start..*end].ends_with('\n'),
+                    "{at}: {}",
+                    &term.out[*start..*end]
+                );
+                assert!(
+                    before.ends_with("\n\n"),
+                    "{at}: {}",
+                    &term.out[*start..*end]
+                );
+            }
+        }
+    }
+}

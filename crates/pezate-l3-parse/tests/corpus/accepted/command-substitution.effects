@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool grep
+tool head
+tool id
+tool true
+builtin local
+builtin return
+read head "/etc/app/list"
+read cat "/etc/app/name"
+read cat "/etc/app/version"
+read grep "/etc/os-release"
+read cat dynamic
+read grep dynamic
+flag substitution
+flag dynamic_read

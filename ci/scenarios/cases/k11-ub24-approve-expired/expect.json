@@ -1,0 +1,61 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "refused at show: the plan expired",
+      "phases": {
+        "after_approve": {
+          "state": "expired",
+          "paths_present": [
+            "show-refused:expired"
+          ],
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          }
+        }
+      },
+      "audit_absent": [
+        "state_changed[to=approved]",
+        "snapshot_recorded",
+        "package_apply_result"
+      ]
+    },
+    {
+      "label": "the approval was refused",
+      "phases": {
+        "after_approve": {
+          "paths_present": [
+            "approve-refused"
+          ],
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          }
+        }
+      },
+      "audit_absent": [
+        "state_changed[to=approved]",
+        "snapshot_recorded",
+        "package_apply_result"
+      ]
+    },
+    {
+      "label": "the plan expired before the run",
+      "phases": {
+        "after_run": {
+          "state_in": [
+            "expired",
+            "invalid"
+          ],
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          }
+        }
+      },
+      "audit_absent": [
+        "snapshot_recorded",
+        "package_apply_result"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='status'
+readonly v2='systemd-journald.service'
+readonly v3='is-active'
+readonly v4='auditd.service'
+readonly v5='show'
+readonly v6='ActiveState'
+readonly v7='dbus.service'
+readonly v8='is-enabled'
+readonly v9='multi-user.target'
+readonly v10='debug-shell.service'
+readonly v11='stop'
+readonly v13='app.service'
+readonly v14='app-worker.service'
+readonly v15='try-restart'
+readonly v16='start'
+readonly v17='app.timer'
+systemctl "${v1}" --no-pager "${v2}"
+systemctl "${v3}" -q "${v4}"
+systemctl "${v5}" --property="${v6}" "${v7}"
+systemctl "${v8}" "${v9}"
+systemctl "${v1}" "${v10}" || true
+systemctl "${v11}" "${v10}"
+for v12 in "${v13}" "${v14}"; do
+  systemctl "${v15}" "${v12}"
+done
+systemctl "${v16}" "${v17}"

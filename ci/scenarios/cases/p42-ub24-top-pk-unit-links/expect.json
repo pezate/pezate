@@ -1,0 +1,72 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "pkx:links:wants-link=absent",
+        "pkx:links:mask=absent",
+        "pkx:links:dropin=absent"
+      ]
+    },
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:unit-links",
+        "pkx:links:wants-link=absent",
+        "pkx:links:mask=absent",
+        "pkx:links:dropin=absent"
+      ]
+    },
+    "after_pkx_facts": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:bus:format=json",
+        "pkx:links:wants-link=present",
+        "pkx:links:mask=present",
+        "pkx:links:mask-target=/dev/null",
+        "pkx:links:dropin=present",
+        "pkx:apply-result:count=1",
+        "pkx:apply:code=ok",
+        "pkx:apply:unit-scan=ok",
+        "pkx:unit-change:enablement:added:*multi-user.target.wants/scenario-synth-a-extra.service",
+        "pkx:unit-change:mask:added:*scenario-synth-a-masked.service",
+        "pkx:unit-change:dropin:added:*scenario-synth-a-extra.service.d/10-scenario-synth.conf",
+        "pkx:bus:apply:count=1",
+        "pkx:bus:apply:flags=2",
+        "pkx:bus:apply:hint=interactive=false",
+        "pkx:links:dsh-state=present",
+        "pkx:apply:settled=true",
+        "pkx:apply:cancel-asked=false",
+        "pkx:unit-change:dir:added:*scenario-synth-a-extra.service.d",
+        "pkx:apply:unit-changes-total=4"
+      ],
+      "paths_absent": [
+        "pkx:bus:apply:count=[02-9]*",
+        "pkx:bus:*:error-code=*",
+        "pkx:unit-change:alias:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

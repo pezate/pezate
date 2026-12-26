@@ -1,0 +1,97 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=trixie",
+        "deb:target=deb13"
+      ]
+    },
+    "after_install_pezate_install": {
+      "state": "checked",
+      "paths_present": [
+        "install:exit=0",
+        "install:sudo-calls=1",
+        "install:pezate-installed",
+        "install:private-dir-removed",
+        "install:root-dir-removed",
+        "install:said:fingerprint-confirmed",
+        "install:said:next-steps",
+        "install:said:kept=0",
+        "install:etc-apt:added-count=3",
+        "install:key-requests=1",
+        "install:etc-apt:added=/etc/apt/keyrings/pezate.gpg",
+        "install:etc-apt:added=/etc/apt/sources.list.d/pezate.sources",
+        "install:etc-apt:added=/etc/apt/preferences.d/pezate",
+        "file:/etc/apt/keyrings/pezate.gpg:root:root:644",
+        "file:/etc/apt/sources.list.d/pezate.sources:root:root:644",
+        "file:/etc/apt/preferences.d/pezate:root:root:644",
+        "sources:types-deb",
+        "sources:uris",
+        "sources:suites",
+        "sources:components",
+        "sources:architectures-amd64",
+        "sources:signed-by",
+        "sources:no-trusted",
+        "keyring:binary",
+        "keyring:fpr-matches",
+        "prefs:origin-host",
+        "prefs:pezate-500",
+        "prefs:others-minus-1",
+        "lists:inrelease-as-script-expects",
+        "installed-version:from-repo",
+        "policy:pezate:version-priority=500",
+        "policy:pezate:candidate-is-repo",
+        "policy:shadow:version-priority=-1",
+        "policy:shadow:candidate-is-installed",
+        "policy:synth-a:version-priority=-1",
+        "policy:synth-a:candidate=none",
+        "synth-a:simulate-rc=100",
+        "shadow:simulate-keeps-installed",
+        "pezate-status:executor-line"
+      ],
+      "paths_absent": [
+        "install:etc-apt:changed=*",
+        "install:etc-apt:removed=*",
+        "install:https-other-path",
+        "install:sudo-refused=*",
+        "install:said:update-error",
+        "install:files-absent"
+      ]
+    },
+    "after_install_pezate_unsigned": {
+      "state": "checked",
+      "paths_present": [
+        "served:inrelease=present",
+        "served:release=present",
+        "served:release-gpg=absent",
+        "served:inrelease-clearsigned",
+        "served:release-unsigned",
+        "signed:update-rc=0",
+        "signed:apt-lines=0",
+        "signed:clean",
+        "signed:get:Release=none",
+        "signed:get:Release.gpg=none",
+        "unsigned:inrelease-aside",
+        "unsigned:get:InRelease=404",
+        "unsigned:refused",
+        "unsigned:installed-same",
+        "unsigned:no-new-candidate",
+        "restored:inrelease-back",
+        "restored:update-rc=0",
+        "restored:apt-lines=0",
+        "restored:clean"
+      ],
+      "paths_absent": [
+        "signed:E-names-repo",
+        "signed:W-names-repo",
+        "unsigned:new-candidate",
+        "policy:unsigned:candidate-other",
+        "restored:E-names-repo",
+        "restored:W-names-repo"
+      ]
+    }
+  }
+}

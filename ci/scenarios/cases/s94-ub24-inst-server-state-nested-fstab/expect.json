@@ -1,0 +1,94 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "swap-move:verified",
+        "swap-move:fstab-updated",
+        "state-subvol:/var/lib/pezate-exec",
+        "state-subvol:/var/log/pezate-exec",
+        "fstab-subvol:/var/lib/pezate-exec",
+        "fstab-subvol:/var/log/pezate-exec",
+        "fstab-subvol:/swap",
+        "fstab-subvol:/var/lib/pezate-exec:mounted",
+        "fstab-subvol:/var/log/pezate-exec:mounted",
+        "fstab-subvol:/swap:mounted"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "helper:rolled_back",
+        "layout:nested-fstab",
+        "state-dir:/var/lib/pezate-exec:fstab-strict",
+        "state-dir:/var/log/pezate-exec:fstab-strict",
+        "state-dir:/var/lib/pezate-exec:mounted",
+        "state-dir:/var/log/pezate-exec:mounted",
+        "state:file-present",
+        "audit:has-rollback-result"
+      ],
+      "paths_absent": [
+        "gate:approved-with-nested-no-fstab"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "outcome:state-kept-after-rollback",
+        "layout:nested-fstab",
+        "state:file-present",
+        "audit:genesis-same",
+        "host-id:same",
+        "first-genesis:same",
+        "status:rc=0",
+        "swap-file:present",
+        "swap:active-after-rollback"
+      ],
+      "paths_absent": [
+        "outcome:state-lost-after-rollback",
+        "audit:genesis-new",
+        "host-id:new",
+        "status-warning:state_inside_snapshot",
+        "status-warning:state_location_unknown",
+        "swap-unit:failed:*",
+        "exec-journal:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_placement[state=inside_root]",
+    "state_placement[log=inside_root]",
+    "rollback_result[code=default_unknown]",
+    "rollback_result[code=default_changed]",
+    "rollback_result[code=default_not_recorded]"
+  ],
+  "audit_chains": true
+}

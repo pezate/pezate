@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Starts the auditor 2 minutes after each run as well, for a notice
+# missed (the path unit failed at the start limit, right after a
+# restart). That start is outside the service's 1-minute start-limit
+# window. A run with nothing to audit does nothing.
+# Installed as /usr/lib/systemd/system/pezated-audit.timer;
+# enabled and started on the first install only.
+
+[Unit]
+Description=pezate auditor, catch-up
+Documentation=https://github.com/pezate/pezate
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+Unit=pezated-audit.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezated-exec"
+description = "The executor daemon: sockets, peer checks, the audit log binding and one run at a time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezated-exec"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "net"] }
+pezate-approval = { path = "../pezate-approval" }
+pezate-auditlog = { path = "../pezate-auditlog" }
+pezate-config = { path = "../pezate-config" }
+pezate-exec = { path = "../pezate-exec" }
+pezate-exec-host = { path = "../pezate-exec-host" }
+pezate-ipc = { path = "../pezate-ipc" }
+# Counting the packages dpkg left part-way (V2's dpkg_interrupted), from
+# the status file the host already reads. Already linked through
+# pezate-exec-host; no new outside crate.
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+# Opening dpkg's updates journal directory with no link in any component
+# and its owner and mode checked, as the diff backup helper does. Already
+# linked through pezate-exec-host; no new outside crate.
+pezate-apt-index = { path = "../pezate-apt-index" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezate-plan-model = { path = "../pezate-plan-model", features = ["notify"] }
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+# Reading the accounts files and the ids of this process, shared with
+# the root rollback helper.
+pezate-rollback-host = { path = "../pezate-rollback-host" }
+# Only for fallback_used(): the status warning openat2_fallback.
+pezate-safe-open = { path = "../pezate-safe-open" }
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[dev-dependencies]
+pezate-healthcheck = { path = "../pezate-healthcheck" }
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
+
+[lints]
+workspace = true

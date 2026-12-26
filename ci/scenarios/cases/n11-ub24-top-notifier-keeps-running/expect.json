@@ -1,0 +1,61 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_nr_start": {
+      "paths_present": [
+        "nr-start:start-limit-burst=60",
+        "nr-start:start-limit-interval=10min",
+        "nr-start:timer-on-unit-inactive=1min",
+        "nr-start:path=active",
+        "nr-start:timer=active",
+        "nr-start:path-file=enabled",
+        "nr-start:timer-file=enabled"
+      ]
+    },
+    "after_nr_watch_a": {
+      "paths_present": [
+        "nr-a:snaps=*"
+      ],
+      "paths_absent": [
+        "nr-a:path-not-active",
+        "nr-a:timer-not-active",
+        "nr-a:service-result-not-success"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_nr_watch_b": {
+      "state": "pending",
+      "paths_present": [
+        "nr-notice:delivered",
+        "nr-notice:exec-line",
+        "nr-notice:audit-sent",
+        "nr-notice:manual-start=none",
+        "nr-b:snaps=*",
+        "nr-end:path=active",
+        "nr-end:timer=active",
+        "nr-end:service-result=success",
+        "nr-end:start-limit-lines=0",
+        "nr-end:starts=at-least-50"
+      ],
+      "paths_absent": [
+        "nr-notice:timed-out",
+        "nr-b:path-not-active",
+        "nr-b:timer-not-active",
+        "nr-b:service-result-not-success",
+        "nr-end:starts=below-50"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted"
+  ],
+  "audit_absent": [
+    "state_changed[to=approved]",
+    "step_started"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='noninteractive'
+readonly v2='C.UTF-8'
+readonly v3='update'
+readonly v4='install'
+readonly v5='openssl'
+readonly v6='libssl3'
+readonly v7='/var/lib/app/openssl-status'
+readonly v8='3.0.15-1'
+readonly v9='lt'
+readonly v10='3.0.16-1'
+readonly v11='0'
+readonly v13='nginx.service'
+readonly v14='postfix.service'
+readonly v15='try-restart'
+readonly v16='is-active'
+export DEBIAN_FRONTEND="${v1}" LC_ALL="${v2}"
+apt-get "${v3}" -q
+apt-get "${v4}" -y --only-upgrade "${v5}" "${v6}"
+dpkg -s "${v5}" > "${v7}"
+dpkg --compare-versions "${v8}" "${v9}" "${v10}" || exit "${v11}"
+for v12 in "${v13}" "${v14}"; do
+  systemctl "${v15}" "${v12}"
+  systemctl "${v16}" --quiet "${v12}"
+done

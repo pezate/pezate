@@ -1,0 +1,100 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_absent": [
+        "boot-unreadable:grub",
+        "boot-unreadable:grub/*",
+        "boot-unstatable:grub",
+        "boot-unreadable:not-measured"
+      ]
+    },
+    "after_tamper": {
+      "paths_present": [
+        "tamper:status-while-verifying",
+        "status-warning:boot_watch_partial",
+        "status-warning:boot_inventory_changed",
+        "tamper-state-after-status:verifying"
+      ],
+      "paths_absent": [
+        "status-warning:boot_watch_unavailable",
+        "status-warning:boot_changed_while_awaiting_reboot"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "helper:rolled_back",
+        "audit-count:boot_watch_unavailable=0",
+        "audit-count:boot_changed_while_awaiting_reboot=0"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "before-reboot:boot-acl-check",
+        "boot-acl:entry-present",
+        "boot-acl:mode=755",
+        "boot:tree-same-as-prepare",
+        "boot-inventory:at-switch-unavailable-none",
+        "boot-inventory:after-vs-step0=differs",
+        "boot-inventory:at-switch-vs-after=same",
+        "boot-inventory:after-partial=true",
+        "boot-inventory:at-switch-partial=true",
+        "boot-unreadable:grub",
+        "status-warning:boot_watch_partial",
+        "audit-count:boot_watch_unavailable=0",
+        "audit-count:boot_changed_while_awaiting_reboot=0",
+        "waited:<=120",
+        "boot-acl:removed"
+      ],
+      "paths_absent": [
+        "waited:timed-out",
+        "boot-unreadable:not-measured",
+        "boot-unstatable:grub",
+        "boot-watch-unavailable:*",
+        "status-warning:boot_watch_unavailable",
+        "status-warning:boot_inventory_changed",
+        "status-warning:boot_changed_while_awaiting_reboot",
+        "audit-seen:boot_changed_while_awaiting_reboot"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:boot_watch_unavailable=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[from=running,boot_inventory_changed=True,boot_inventory_after_partial=True,boot_inventory_after_unavailable=None]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot,boot_inventory_at_switch_partial=True]"
+  ],
+  "audit_chains": true,
+  "audit_absent": [
+    "snapshot_recorded[boot_inventory=None]",
+    "state_changed[from=running,boot_inventory_after=None]",
+    "state_changed[boot_inventory_changed=False]",
+    "state_changed[to=awaiting_reboot,boot_inventory_at_switch=None]",
+    "boot_watch_unavailable",
+    "rollback_result[code=boot_changed_since_snapshot]",
+    "rollback_result[code=boot_compare_failed]",
+    "rollback_result[code=rollback_kernel_mismatch]",
+    "state_changed[reason=rollback_kernel_mismatch]"
+  ]
+}

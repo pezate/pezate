@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/srv/inner'
+readonly v5=''
+readonly v7='/srv/outer'
+readonly v8='/srv/arg'
+readonly v9='/srv/second'
+f1() {
+  local v1="${v2}"
+  local v3="${1}" v4="${v5}"
+  cat -- "${v1}" "${v3}" "${v4}"
+  f2 "${v3}"
+  cat -- "${v1}"
+}
+f2() {
+  local v6="${1}"
+  cat -- "${v6}" "${v1}"
+}
+v1="${v7}"
+f1 "${v8}"
+cat -- "${v1}"
+f2 "${v9}"

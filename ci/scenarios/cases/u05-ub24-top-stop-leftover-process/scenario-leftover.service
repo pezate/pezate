@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit, placed by lib/guest.sh (SCENARIO_UNITS) in a
+# disposable test VM. No package ships it. With KillMode=process a stop
+# kills only the main process; the child it started stays in the
+# unit's cgroup (systemd.kill(5)).
+[Unit]
+Description=synthetic service for pezate scenario tests (leaves a process when stopped)
+
+[Service]
+Type=simple
+KillMode=process
+ExecStart=/bin/sh -c 'sleep infinity & exec sleep infinity'

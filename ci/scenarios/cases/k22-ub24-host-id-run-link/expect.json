@@ -1,0 +1,41 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install": {
+      "paths_present": [
+        "install:finished",
+        "runner-host-id:present",
+        "runner-host-id:type=regular",
+        "runner-host-id:owner=root:root",
+        "runner-host-id:mode=644",
+        "runner-host-id:size=33",
+        "status-read:ok"
+      ],
+      "paths_absent": [
+        "install:timed-out",
+        "runner-host-id:absent",
+        "status-warning:runner_host_id*"
+      ]
+    },
+    "after_host_id_run": {
+      "paths_present": [
+        "planted-run:link",
+        "reconfigure:finished",
+        "reconfigure-exit=0",
+        "guidance-line:seen",
+        "guidance-lines=1",
+        "runner-host-id:absent",
+        "canary-id:not-copied"
+      ],
+      "paths_absent": [
+        "reconfigure:timed-out",
+        "guidance-line:not-seen",
+        "runner-host-id:present",
+        "canary-id:copied"
+      ]
+    }
+  },
+  "audit_in_order": [],
+  "audit_absent": [],
+  "audit_chains": true
+}

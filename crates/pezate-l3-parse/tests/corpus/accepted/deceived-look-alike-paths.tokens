@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:68 newline
+4:72 newline
+5:70 newline
+6:68 newline
+7:37 newline
+8:1 word bare"set"
+8:5 word bare"-euo"
+8:10 word bare"pipefail"
+8:18 newline
+9:1 word bare"first=/opt/pezate-test/releases/2026-12-09/build-41l7/verified-by-reviewer/marker"
+9:82 newline
+10:1 word bare"second=/opt/pezate-test/releases/2026-12-09/build-4117/verified-by-reviewer/marker"
+10:83 newline
+11:1 word bare"cat"
+11:5 word bare"--"
+11:8 word dq(param($first))
+11:16 newline
+12:1 word bare"touch"
+12:7 word bare"--"
+12:10 word dq(param($second))
+12:19 newline

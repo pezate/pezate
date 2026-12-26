@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/etc/ssh'
+readonly v2='/var/backups/ssh'
+cp -a "${v1}" "${v2}"

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/hostname'
+readonly v3='/etc/ssh/ssh_host_ed25519_key'
+for v1 in "${v2}" "${v3}"; do
+  sha256sum -- "${v1}"
+done

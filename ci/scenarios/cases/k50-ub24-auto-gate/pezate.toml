@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (k50): automatic approval
+# asked for on a host declared PL0, with the default restore backend
+# (snapper) and rollback mode (auto). The packages are the synthetic ones
+# of lib/secrepo_guest.sh; postgresql-pzt-sec-demo is a name the fixed
+# data list matches.
+[allow]
+packages = ["pzt-sec-demo", "pzt-sec-demo-all", "postgresql-pzt-sec-demo"]
+packages_all_security = false
+units = []
+
+[approval]
+mode = "auto-low-risk"
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Long enough that a second plan can be made and decided while the first
+# waits for its second check (no other plan starts then).
+second_check_after = "240s"
+
+[repositories]
+# The synthetic repositories are served from /srv/pzt-sec/<variant>
+# through apt's copy: method; apt names their lists _srv_pzt-sec_...
+official = ["_srv_pzt-sec_"]
+
+[host]
+protection_level = "PL0"

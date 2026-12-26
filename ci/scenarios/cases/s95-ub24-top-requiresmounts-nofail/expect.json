@@ -1,0 +1,105 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "state:file-present",
+        "audit:log-present",
+        "placement:blocked=none",
+        "exec-unit:active"
+      ]
+    },
+    "before_mount_break": {
+      "state": "done",
+      "paths_present": [
+        "mount-break:fstab-changed"
+      ]
+    },
+    "after_mount_break": {
+      "state": "unknown",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "mount-break:not-mounted",
+        "mount-unit:failed",
+        "orig-subvol:state-file-present",
+        "orig-subvol:host-id-same",
+        "state-dir:/var/lib/pezate-exec:not-mounted",
+        "state:file-missing",
+        "audit:log-present",
+        "audit:genesis-same",
+        "exec-unit:inactive",
+        "exec-ran-this-boot:no",
+        "exec-dependency-failed",
+        "status:rc=1",
+        "status-text:rc=1",
+        "status-text:executor_not_running",
+        "status-service:active=inactive"
+      ],
+      "paths_absent": [
+        "exec-new-chain",
+        "exec-start-detail:*",
+        "exec-unit:active",
+        "audit:genesis-new",
+        "first-genesis:new",
+        "host-id:new"
+      ]
+    },
+    "after_mount_restore": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "mount-restore:fstab-restored",
+        "mount-restore:mounted",
+        "mount-restore:exec-start-rc=0",
+        "state-dir:/var/lib/pezate-exec:mounted",
+        "state:file-present",
+        "audit:genesis-same",
+        "host-id:same",
+        "first-genesis:same",
+        "placement:blocked=none",
+        "status:rc=0",
+        "exec-unit:active",
+        "exec-ran-this-boot:yes"
+      ],
+      "paths_absent": [
+        "exec-new-chain",
+        "exec-start-detail:*",
+        "audit:genesis-new",
+        "host-id:new",
+        "first-genesis:new",
+        "status-warning:state_inside_snapshot",
+        "status-warning:state_location_unknown",
+        "status-text:executor_*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=verifying,to=done]",
+    "daemon_start"
+  ],
+  "audit_absent": [
+    "audit_chain_restarted",
+    "state_placement[blocked=state_inside_snapshot]",
+    "state_placement[blocked=state_location_unknown]",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]"
+  ],
+  "audit_chains": true
+}

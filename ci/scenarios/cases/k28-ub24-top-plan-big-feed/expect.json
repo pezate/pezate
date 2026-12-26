@@ -1,0 +1,33 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan_big_feed": {
+      "state": "checked",
+      "paths_present": [
+        "big-feed:gen-ok",
+        "big-feed:collect-rc=0",
+        "big-feed:feed-mib=31",
+        "request:start-rc=0",
+        "request:result=success",
+        "request:memory-max=805306368",
+        "request:memory-swap-max=0",
+        "big:memory-max=805306368",
+        "big:memory-swap-max=0",
+        "big:start-rc=0",
+        "big:result=success",
+        "big:exit=0",
+        "big:submitted",
+        "shipped:drop-in-removed"
+      ],
+      "paths_absent": [
+        "big:result=oom-kill",
+        "big:not-submitted",
+        "big:kernel-oom"
+      ]
+    },
+    "after_plan_big_feed_plan": {
+      "state": "pending"
+    }
+  },
+  "audit_chains": true
+}

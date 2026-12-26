@@ -1,0 +1,101 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_chk_first": {
+      "state": "pending",
+      "paths_present": [
+        "first-check:exit=0",
+        "first-check:text",
+        "first-check:fetch-started",
+        "first-check:scan-started",
+        "first-check:audit-failed=0",
+        "first-check:audit-one-line",
+        "check-plan:pending",
+        "chain:planner-started",
+        "submitted",
+        "status:exit=0",
+        "status:plan-line",
+        "list:exit=0",
+        "list:header",
+        "list:plan-line",
+        "list:lines=2",
+        "list:aligned",
+        "list:no-esc",
+        "list:no-planner-text",
+        "list-pending:exit=0",
+        "list-pending:header",
+        "list-pending:plan-line",
+        "list-pending:lines=2",
+        "list-pending:aligned",
+        "list-pending:no-esc",
+        "list-pending:no-planner-text",
+        "list-done:exit=0",
+        "list-done:no-plans",
+        "list-xyz:exit=1",
+        "list-xyz:text",
+        "list-xyz-nogroup:exit=1",
+        "list-xyz-nogroup:text",
+        "list-xyz-nosocket:exit=1",
+        "list-xyz-nosocket:text",
+        "list-json:exit=0",
+        "list-json:one-line",
+        "list-json:plans=1",
+        "list-json:plan_id",
+        "list-json:state=pending",
+        "list-json:created_at=now",
+        "list-json:summary",
+        "list-json:no-esc",
+        "list-json:no-planner-text",
+        "show:exit=0",
+        "show:names-package",
+        "show:no-raw-esc",
+        "show:explain-shown"
+      ],
+      "paths_absent": [
+        "check-plan:none"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_chk_rollback": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "manual-rollback:exit=0"
+      ],
+      "paths_absent": [
+        "manual-rollback:refused:*"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    }
+  },
+  "audit_in_order": [
+    "check_requested",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]",
+    "rollback_accepted",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "request_refused[code=check_rate_limited]",
+    "check_unit_failed_to_start",
+    "state_changed[to=needs_attention]"
+  ],
+  "audit_chains": true
+}

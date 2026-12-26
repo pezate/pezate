@@ -1,0 +1,30 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_approve": {
+      "paths_present": [
+        "show-refused:state_from_newer_version"
+      ],
+      "packages": {
+        "nginx": "@FROM"
+      }
+    },
+    "after_settle": {
+      "packages": {
+        "nginx": "@FROM"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    }
+  },
+  "status_warnings_contain": [
+    "state_from_newer_version"
+  ],
+  "audit_absent": [
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "step_started"
+  ],
+  "audit_chains": true
+}

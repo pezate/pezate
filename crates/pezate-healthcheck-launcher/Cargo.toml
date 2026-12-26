@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-healthcheck-launcher"
+description = "The health-check launcher: runs one root-defined profile inside pezate-healthcheck@.service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Installed as /usr/libexec/pezate/pezate-healthcheck, as before the split.
+[[bin]]
+name = "pezate-healthcheck"
+path = "src/main.rs"
+
+[dependencies]
+pezate-healthcheck = { path = "../pezate-healthcheck" }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "process"] }
+# The system's libssl (no `vendored`), as in pezate-fetch and pezate-notify.
+openssl = "0.10.72"
+
+[lints]
+workspace = true

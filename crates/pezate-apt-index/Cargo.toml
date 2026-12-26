@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-apt-index"
+description = "Signed apt lists: a fixed gpgv call, strict InRelease and Packages reading, and the InRelease to Packages to .deb SHA-256 chain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Only crates the executor already links: the workspace's version
+# comparison, the safe opens, rustix for the descriptor checks and sha2
+# for the digests. No decompression library on
+# purpose: a compressed list fails the gate instead of being unpacked.
+[dependencies]
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezate-safe-open = { path = "../pezate-safe-open" }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+sha2 = "0.10.8"
+
+[lints]
+workspace = true

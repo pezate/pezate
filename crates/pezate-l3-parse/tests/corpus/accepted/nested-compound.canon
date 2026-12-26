@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='app.service'
+readonly v3='worker.service'
+readonly v4='is-active'
+readonly v5='is-failed'
+readonly v6='restart'
+readonly v7='1'
+readonly v8='^ID=debian'
+readonly v9='/etc/os-release'
+readonly v11='apt-get'
+readonly v12='dnf'
+readonly v13='/tmp/tool'
+f1() {
+  local v1="${v2}"
+  for v1 in "${v2}" "${v3}"; do
+    while ! systemctl "${v4}" -- "${v1}"; do
+      if systemctl "${v5}" -- "${v1}"; then
+        case "${v1}" in
+          "${v2}")
+            systemctl "${v6}" -- "${v1}"
+            ;;
+          *)
+            return "${v7}"
+            ;;
+        esac
+      else
+        sleep "${v7}"
+      fi
+    done
+  done
+}
+if grep -q -e "${v8}" "${v9}"; then
+  v10="${v11}"
+else
+  v10="${v12}"
+fi
+f1
+cat -- "${v10}" > "${v13}"

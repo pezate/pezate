@@ -1,0 +1,57 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:hold",
+        "pkx:hold:set"
+      ]
+    },
+    "after_pkx_facts": {
+      "state": "invalid",
+      "reason": "held_package_in_transaction",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:hold-ok-installed",
+        "pkx:bus:format=json",
+        "pkx:hold:held",
+        "pkx:apply-result:count=0",
+        "pkx:bus:apply:count=0",
+        "pkx:state-to:invalid:held_package_in_transaction",
+        "pkx:bus:simulate:count=1",
+        "pkx:bus:simulate:flags=6",
+        "pkx:bus:simulate:package=scenario-synth-a:1.1:info=11",
+        "pkx:bus:simulate:exit=1"
+      ],
+      "paths_absent": [
+        "pkx:bus:*:error-code=*",
+        "pkx:state-to:running*"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason": "held_package_in_transaction",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_absent": [
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]"
+  ],
+  "audit_chains": true
+}

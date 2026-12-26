@@ -1,0 +1,559 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Builds the release .debs from a pushed release tag. The binaries are
+# built once on Debian 12 (bookworm), the oldest of the four target
+# releases, and packed once per release: deb12, deb13, ubuntu24.04 and
+# ubuntu26.04 (packaging/deb-target.sh). The four packages hold the
+# same files and differ only in their control data (version suffix,
+# archive keyring). All of this is done twice, in separate target
+# directories, and the job fails when the two sides differ. Then it
+# fills the release values of packaging/install_pezate.sh
+# (packaging/fill-install-script.sh), and the .debs of side A for the
+# targets in PEZATE_PUBLISHED_TARGETS (below; for now ubuntu24.04
+# only), their SPDX 2.3 JSON SBOMs (packaging/sbom.py), the filled
+# install_pezate.sh and a SHA256SUMS file listing those files are kept
+# as a workflow artifact for 7 days. All four targets are still built,
+# compared and checked, so the other three stay tested until they are
+# published. The job also builds the unsigned apt repository tree of
+# those .debs (packaging/build-apt-repo.py) and shows the sha256 of
+# each dists/<suite>/Release in the run summary; the tree is not kept,
+# since the artifact and the inputs named at that step give the same
+# bytes anywhere. Nothing is signed or published here (no GitHub release,
+# no repository upload): signing is a separate, manual step by the
+# maintainers, who compare the sha256 of the artifact with their own
+# build. When they publish, packaging/README ("Publishing a release
+# by hand") checks the uploaded release assets (names and sha256)
+# against SHA256SUMS while the release is still a draft, so a renamed
+# or altered asset is never published. The last asset, SHA256SUMS.asc
+# (the release key's signature of SHA256SUMS), is made and added by
+# hand at that step, never here.
+#
+# The steps follow a rehearsal of the same build in a disposable
+# Debian 12 VM with no network, which gave four packages whose data was
+# the same bytes on both sides.
+#
+# Container: the job runs in the official Debian image debian:bookworm,
+# pinned by digest; the first step refuses any image that is not
+# Debian 12. Its apt checks the archive signatures with the image's
+# debian-archive-keyring: no source is added, and the first step stops
+# when an apt setting turns signature or validity checks off or moves
+# the trusted keyrings (Dir::Etc::Trusted, Dir::Etc::TrustedParts),
+# and when a file it searches cannot be read. It also prints the name
+# and sha256 of every keyring apt trusts for all sources
+# (/etc/apt/trusted.gpg and /etc/apt/trusted.gpg.d/), so the log shows
+# what the archive signatures were checked against.
+# JavaScript actions (checkout, upload-artifact) run in the container
+# with the Node.js that the runner mounts into it (a glibc build; the
+# image's glibc 2.36 is new enough), so no Node.js is installed.
+# actions/checkout needs git in the container, or it downloads the
+# tree without .git and the tag check could not run: git is therefore
+# installed by the first step, from the Debian archive, before the
+# checkout. Nothing from the tree is read or run before the tag check.
+# The steps run as root in the throw-away container; the workspace
+# belongs to the runner's user, so the first step marks it as a git
+# safe.directory.
+#
+# Rust: rustup is not in the image. packaging/install-release-rust.sh
+# installs the rustc, cargo and rust-std tarballs of the pinned version
+# into /opt/rust-<version>, each checked against its pinned sha256
+# right before it is unpacked.
+#
+# Actions: only from the GitHub "actions" organization, each pinned to a
+# full commit SHA checked with git ls-remote against the official
+# repository: actions/checkout (the same commit as ci.yml) and
+# actions/upload-artifact. The token stays read-only (contents: read);
+# upload-artifact does not need more.
+#
+# THIRD_PARTY_NOTICES comes from the committed file
+# packaging/THIRD_PARTY_NOTICES; nothing is installed or generated here.
+# The ci.yml job third-party-notices checks on every CI run (nightly,
+# pull requests, by hand) that the file matches Cargo.lock.
+#
+# The fingerprint of the repository key comes from the committed file
+# packaging/release-key.fingerprint (one line, 40 characters 0-9 A-F),
+# and SECURITY.md must hold the same fingerprint. The first steps after
+# the checkout run in this order: the tag check, the check that
+# packaging/THIRD_PARTY_NOTICES is committed, then the fingerprint
+# check, and then the check that the container image above is not
+# pinned by an all-zero placeholder digest. All of them come before
+# the build dependencies are installed or anything is built, so a tag
+# without the key fails in about a minute rather than after the builds. Until the repository key exists that
+# file is not in the tree, and a release build stops at that check: no
+# fingerprint is made up here.
+
+name: Release build
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
+  # Same pinned toolchain as the stable job in ci.yml; bump both
+  # together, with the pins in packaging/install-release-rust.sh.
+  PEZATE_STABLE: "1.97.1"
+  # The apt repository and its key file, written into install_pezate.sh.
+  # To be confirmed before the first release.
+  PEZATE_REPO_URL: "https://pezate.github.io/packages"
+  PEZATE_KEY_URL: "https://pezate.github.io/packages/pezate-archive-key.asc"
+  # The targets whose .deb and SBOM go into the artifact, separated by
+  # spaces: a subset of the four built targets, each at most once. All
+  # four are built, compared and checked whatever this says. The stage
+  # step reads it, and the fill step writes it into install_pezate.sh,
+  # which refuses the other releases before it touches apt. Version
+  # 1.0 sets it to "deb12 deb13 ubuntu24.04 ubuntu26.04"; nothing else
+  # needs to change then.
+  PEZATE_PUBLISHED_TARGETS: "ubuntu24.04"
+  # --valid-days of the apt repository tree built below (Valid-Until is
+  # the commit time plus this many days; build-apt-repo.py accepts 30
+  # to 90). A rebuild that is compared with the run summary must use
+  # the same value.
+  PEZATE_APT_VALID_DAYS: "90"
+
+jobs:
+  deb:
+    name: release .debs (built once on Debian 12, packed for four target releases, twice, compared)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      # The official Debian image debian:bookworm, pinned by digest so
+      # that a re-tagged image is never used. The digest is that of the
+      # multi-platform image index (the Docker-Content-Digest that Docker
+      # Hub returns for the tag), not that of the linux/amd64 manifest:
+      # the runner resolves the index to its amd64 manifest, and the
+      # index digest is the one the docker-library repo-info record
+      # lists first for the tag. Pinning the index also pins the
+      # manifest of every platform in it, so the amd64 image is fixed
+      # too (the one created 2026-11-23). Read from Docker Hub on
+      # 2026-12-03 (UTC) and checked against repo-info
+      # (repos/debian/remote/bookworm.md).
+      # Update it with each Debian point release the same way: read the
+      # tag's Docker-Content-Digest, check it against repo-info, and
+      # never commit an all-zero placeholder (a later step refuses one).
+      image: debian:bookworm@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+    steps:
+      - name: Check the image and install git (before the checkout)
+        # Only the image's own Debian archive, signatures checked with its
+        # debian-archive-keyring. The first search below stops on any apt
+        # setting that marks a source as trusted, allows insecure,
+        # unauthenticated or weak repositories, forces yes or overrides
+        # Valid-Until; the second on any apt.conf setting of the trusted
+        # keyrings (Dir::Etc::Trusted or Dir::Etc::TrustedParts, also
+        # written inside a Dir::Etc { } scope). Comment lines aside; the
+        # patterns are written so that they do not match this text. A
+        # file that cannot be read stops the step (grep exits 2): no
+        # error is hidden. apt-config then shows the values apt uses.
+        run: |
+          # Read as data, never sourced.
+          id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')
+          ver=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
+          if [ "$id" != debian ] || [ "$ver" != 12 ]; then
+            echo "::error::the container is not Debian 12"
+            exit 1
+          fi
+          w=$(mktemp -d)
+          # Search PATTERN in the existing paths given, into $w/hits; stop
+          # on a read error, or when a match is not a comment line.
+          apt_search() {
+            pat=$1
+            shift
+            for p in "$@"; do
+              if [ -e "$p" ] || [ -L "$p" ]; then
+                rc=0
+                grep -rHnEi -e "$pat" -- "$p" > "$w/hits" || rc=$?
+                if [ "$rc" -gt 1 ]; then
+                  echo "::error::could not read the apt sources or settings in $p"
+                  exit 1
+                fi
+                if grep -Ev '^[^:]*:[0-9]+:[[:space:]]*(#|//)' "$w/hits"; then
+                  return 1
+                fi
+              fi
+            done
+          }
+          bad='trusted[[:space:]]*[=:][[:space:]]*(yes|true|1)|allow-?insecure|allow-?unauthenticated|allow-?weak|allow-?downgrade-?to-?insecure|check-?valid-?until|force-?yes'
+          if ! apt_search "$bad" /etc/apt/sources.list /etc/apt/sources.list.d /etc/apt/apt.conf /etc/apt/apt.conf.d; then
+            echo "::error::an apt setting in the image turns off a signature or validity check"
+            exit 1
+          fi
+          keys='dir::etc::trusted|^[[:space:]]*trusted(parts)?[[:space:]]+"'
+          if ! apt_search "$keys" /etc/apt/apt.conf /etc/apt/apt.conf.d; then
+            echo "::error::an apt setting in the image sets Dir::Etc::Trusted or Dir::Etc::TrustedParts"
+            exit 1
+          fi
+          apt-config dump > "$w/config"
+          grep -i '^Dir::Etc::trusted' "$w/config"
+          grep -qx 'Dir::Etc::trusted "trusted.gpg";' "$w/config"
+          grep -qx 'Dir::Etc::trustedparts "trusted.gpg.d";' "$w/config"
+          # The keyrings apt trusts for every source, by name and sha256.
+          # sha256sum fails on a file it cannot read, and stops the step.
+          set --
+          if [ -e /etc/apt/trusted.gpg ] || [ -L /etc/apt/trusted.gpg ]; then
+            set -- /etc/apt/trusted.gpg
+          fi
+          if [ -d /etc/apt/trusted.gpg.d ]; then
+            ls -lA /etc/apt/trusted.gpg.d
+            for k in /etc/apt/trusted.gpg.d/* /etc/apt/trusted.gpg.d/.[!.]*; do
+              if [ -e "$k" ] || [ -L "$k" ]; then
+                set -- "$@" "$k"
+              fi
+            done
+          fi
+          if [ $# -gt 0 ]; then
+            sha256sum -- "$@"
+          else
+            echo "no keyring in /etc/apt/trusted.gpg or /etc/apt/trusted.gpg.d/"
+          fi
+          rm -rf "$w"
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git ca-certificates
+          dpkg-query -W -f='${Package} ${Version}\n' git ca-certificates
+          git --version
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # actions/checkout v4.4.0 (tag v4), SHA checked with git ls-remote
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # Full history and every tag: the build takes SOURCE_DATE_EPOCH
+          # from the commit time, and the tag check below needs the
+          # annotated tag object, not just the commit. The ref is the
+          # pushed commit, not the tag name: given the tag name, this
+          # version of actions/checkout fetches the tag again as a plain
+          # ref to the commit, so the annotated tag object is lost
+          # (actions/checkout issue 290). The tag check below still ties
+          # the tag to this commit.
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        # The tag must be annotated (an object of type "tag") and point at
+        # the checked-out commit. Its signature is NOT verified here: that
+        # needs the maintainers' public key, which is not in this
+        # repository yet. Until it is, the maintainers verify the tag
+        # signature themselves before signing the package.
+        # Each failed check says which one failed. The tag name is not
+        # printed in the ::error:: lines: it comes from the ref name, and
+        # is kept out of workflow commands.
+        run: |
+          if ! printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::the tag name is not of the form vX.Y.Z"
+            exit 1
+          fi
+          if ! test "$(git cat-file -t "refs/tags/$TAG")" = tag; then
+            echo "::error::the tag is not an annotated tag: create it with git tag -a"
+            exit 1
+          fi
+          if ! test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"; then
+            echo "::error::the tag does not point at the commit being built"
+            exit 1
+          fi
+          git cat-file -p "refs/tags/$TAG" | sed -n '1,/^$/p'
+      - name: Check that packaging/THIRD_PARTY_NOTICES is committed
+        # Before anything is installed or built. Whether it matches
+        # Cargo.lock is checked by the third-party-notices job in ci.yml.
+        run: |
+          if ! git ls-files --error-unmatch packaging/THIRD_PARTY_NOTICES >/dev/null 2>&1 ||
+            [ ! -s packaging/THIRD_PARTY_NOTICES ]; then
+            echo "::error::packaging/THIRD_PARTY_NOTICES is missing or empty: commit it (see packaging/README) before tagging a release"
+            exit 1
+          fi
+          wc -l packaging/THIRD_PARTY_NOTICES
+      - name: Check the repository key fingerprint
+        # Before anything is installed or built, so a tag without the key
+        # fails in seconds. The file is the anchor every install trusts:
+        # SECURITY.md must hold the same fingerprint, so that one commit
+        # cannot change the file alone without SECURITY.md disagreeing.
+        run: |
+          f=packaging/release-key.fingerprint
+          if ! git ls-files --error-unmatch "$f" >/dev/null 2>&1 || [ ! -s "$f" ]; then
+            echo "::error::$f is missing or empty: commit the 40-character fingerprint of the repository key (upper case 0-9 A-F, one line) before tagging a release"
+            exit 1
+          fi
+          if [ "$(wc -l < "$f")" -ne 1 ] || ! grep -Eqx '[0-9A-F]{40}' "$f"; then
+            echo "::error::$f must hold exactly one line of 40 characters 0-9 A-F"
+            exit 1
+          fi
+          fpr=$(cat "$f")
+          if ! grep -Fq -- "$fpr" SECURITY.md; then
+            echo "::error::the fingerprint in $f must also appear in SECURITY.md"
+            exit 1
+          fi
+          echo "repository key fingerprint: $fpr"
+      - name: Check that the container image is not pinned by a placeholder digest
+        # Release builds only (this workflow runs on tags alone, so main
+        # is never blocked): the container image must be pinned by one
+        # digest of 64 lowercase hex digits that is not all zeros.
+        run: |
+          f=.github/workflows/release.yml
+          img=$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$f")
+          if [ "$(printf '%s\n' "$img" | wc -l)" -ne 1 ] ||
+            ! printf '%s\n' "$img" | grep -Eqx 'debian:bookworm@sha256:[0-9a-f]{64}'; then
+            echo "::error::$f must pin exactly one container image, debian:bookworm@sha256:<64 hex digits>"
+            exit 1
+          fi
+          if printf '%s\n' "$img" | grep -Eqx 'debian:bookworm@sha256:0{64}'; then
+            echo "::error::the container image digest in $f is the all-zero placeholder: fill in the digest of the official debian:bookworm image"
+            exit 1
+          fi
+          echo "container image: $img"
+      - name: Install build dependencies (Debian 12 archive only)
+        # From the image's Debian archive only; no other source is added.
+        # jq: build-release-deb.sh reads cargo metadata with it. curl:
+        # the Rust tarballs. python3: sbom.py. binutils: objdump and
+        # readelf for the GLIBC_ check. The installed versions are
+        # printed for the record.
+        run: |
+          pkgs="gcc libc6-dev binutils pkg-config libssl-dev libdbus-1-dev dpkg-dev jq xz-utils curl python3"
+          apt-get install -y --no-install-recommends $pkgs
+          dpkg-query -W -f='${Package} ${Version}\n' libc6 libssl3 libdbus-1-3 debian-archive-keyring $pkgs
+      - name: Install Rust 1.97.1 (pinned standalone tarballs, no rustup)
+        # The three tarballs are checked against the sha256 pinned in the
+        # script right before each is unpacked; the script then checks
+        # rustc's release and commit hash.
+        run: |
+          sh packaging/install-release-rust.sh "$PEZATE_STABLE" "$RUNNER_TEMP/rust-dist"
+          echo "/opt/rust-$PEZATE_STABLE/bin" >> "$GITHUB_PATH"
+      - name: Fetch the locked crates (the only step after the installs that uses the network)
+        run: |
+          rustc --version
+          cargo fetch --locked
+      - name: Build A (once, packed for each of the four target releases)
+        env:
+          CARGO_NET_OFFLINE: "true"
+          PEZATE_RELEASE_TAG: ${{ github.ref_name }}
+        # build-release-targets.sh runs build-release-deb.sh for deb12,
+        # deb13, ubuntu24.04 and ubuntu26.04 with one target directory,
+        # so only the first run builds, and fails if a later run changed
+        # a binary. Each package goes to its own directory.
+        run: |
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-a" \
+            sh packaging/build-release-targets.sh "$RUNNER_TEMP/deb-a"
+      - name: Build B (separate target directory)
+        env:
+          CARGO_NET_OFFLINE: "true"
+          PEZATE_RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target-b" \
+            sh packaging/build-release-targets.sh "$RUNNER_TEMP/deb-b"
+      - name: Rename to the asset file names and compare the two builds
+        env:
+          TAG: ${{ github.ref_name }}
+        # The Debian version is <tag without v>-1~<target>.1 (see
+        # packaging/deb-release-version.sh and packaging/deb-target.sh),
+        # and stays so inside the package. GitHub renames release asset
+        # names that hold special characters
+        # (https://docs.github.com/en/rest/releases/assets), so the file
+        # name writes each "~" as "." before anything is hashed:
+        # pezate_<tag without v>-1.<target>.1_amd64.deb.
+        run: |
+          for t in deb12 deb13 ubuntu24.04 ubuntu26.04; do
+            # Exactly one package per target in each build, so "ls"
+            # below names one file.
+            test "$(find "$RUNNER_TEMP/deb-a/$t" -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
+            test "$(find "$RUNNER_TEMP/deb-b/$t" -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
+            a0=$(ls "$RUNNER_TEMP/deb-a/$t"/pezate_*.deb)
+            b0=$(ls "$RUNNER_TEMP/deb-b/$t"/pezate_*.deb)
+            test "$(basename "$a0")" = "$(basename "$b0")"
+            test "$(dpkg-deb -f "$a0" Version)" = "${TAG#v}-1~$t.1"
+            asset=$(basename "$a0" | tr '~' '.')
+            mv -- "$a0" "$RUNNER_TEMP/deb-a/$t/$asset"
+            mv -- "$b0" "$RUNNER_TEMP/deb-b/$t/$asset"
+            a=$(ls "$RUNNER_TEMP/deb-a/$t"/pezate_*.deb)
+            b=$(ls "$RUNNER_TEMP/deb-b/$t"/pezate_*.deb)
+            test "$(basename "$a")" = "$(basename "$b")"
+            test "$(basename "$a")" = "pezate_${TAG#v}-1.$t.1_amd64.deb"
+            printf '%s\n' "$(basename "$a")" | grep -Eqx '[A-Za-z0-9._-]+'
+            test "$(dpkg-deb -f "$a" Version)" = "${TAG#v}-1~$t.1"
+            sha256sum "$a" "$b"
+            cmp "$a" "$b"
+            dpkg-deb -I "$a"
+          done
+          dpkg-deb -c "$(ls "$RUNNER_TEMP/deb-a/deb12"/pezate_*.deb)"
+      - name: Check the four packages (same data, Debian 12 libraries, keyrings)
+        env:
+          TAG: ${{ github.ref_name }}
+        # Side B is byte for byte side A (above), so side A is checked:
+        # the data of the four packages is the same bytes, no ELF file
+        # needs a GLIBC_ version above 2.36 (bookworm), Depends names
+        # libssl3 and not libssl3t64 and the keyring of its release, and
+        # each Version ends in ~<target>.N.
+        run: |
+          sh packaging/check-release-targets.sh "$RUNNER_TEMP/deb-a" "${TAG#v}"
+      - name: SBOMs of build A (SPDX 2.3 JSON, one per package)
+        env:
+          CARGO_NET_OFFLINE: "true"
+          TAG: ${{ github.ref_name }}
+        # cargo metadata reads the crates fetched above (cargo fetch
+        # without --target fetches those of every platform), offline.
+        # packaging/sbom.py (Python standard library only) lists the
+        # .deb and the crates linked into its binaries: normal
+        # dependencies of the workspace binaries on
+        # x86_64-unknown-linux-gnu, no dev or build-only ones. Its
+        # creation time is SOURCE_DATE_EPOCH, the commit time, as for
+        # the .deb, so the file is reproducible. It fails when a
+        # declared license is not in the accepted list of
+        # packaging/about.toml, and names on stderr the crates that
+        # declare no license. The four SBOMs list the same crates and
+        # differ in the package they describe (name, version, sha256).
+        run: |
+          cargo metadata --format-version 1 --locked --offline > "$RUNNER_TEMP/metadata.json"
+          mkdir "$RUNNER_TEMP/sbom"
+          for t in deb12 deb13 ubuntu24.04 ubuntu26.04; do
+            a=$(ls "$RUNNER_TEMP/deb-a/$t"/pezate_*.deb)
+            SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD) python3 -I packaging/sbom.py \
+              --metadata "$RUNNER_TEMP/metadata.json" --lock Cargo.lock \
+              --deb-name "$(basename "$a")" --deb-version "$(dpkg-deb -f "$a" Version)" \
+              --deb-sha256 "$(sha256sum "$a" | cut -d' ' -f1)" \
+              --version "${TAG#v}" --about packaging/about.toml \
+              --output "$RUNNER_TEMP/sbom/$(basename "$a" .deb).spdx.json"
+          done
+          ls -l "$RUNNER_TEMP/sbom"
+      - name: Fill in install_pezate.sh
+        env:
+          TAG: ${{ github.ref_name }}
+        # The version is the tag without its v and the fingerprint the
+        # one in packaging/release-key.fingerprint (both checked above).
+        # fill-install-script.sh checks every value again (the published
+        # list by the same rules as the stage step below), replaces the
+        # five placeholders, and fails when one is left or the result
+        # does not parse with sh -n. One script serves the four
+        # target releases: it picks the suite from the system's os-release,
+        # and refuses, before it downloads or changes anything, a release
+        # that is not in PEZATE_PUBLISHED_TARGETS, whose package the
+        # repository does not hold.
+        run: |
+          fpr=$(cat packaging/release-key.fingerprint)
+          mkdir "$RUNNER_TEMP/install"
+          sh packaging/fill-install-script.sh "${TAG#v}" "$fpr" "$PEZATE_REPO_URL" "$PEZATE_KEY_URL" \
+            "$PEZATE_PUBLISHED_TARGETS" \
+            packaging/install_pezate.sh "$RUNNER_TEMP/install/install_pezate.sh"
+          sh -n "$RUNNER_TEMP/install/install_pezate.sh"
+      - name: Stage the published packages of build A, their SBOMs, install_pezate.sh and their SHA256SUMS
+        # Runs only when the comparison, the checks, the SBOMs and the
+        # fill above passed (steps stop at the first failure). It stages
+        # the targets in PEZATE_PUBLISHED_TARGETS only, and refuses an
+        # empty list, a target listed twice or one that is not among the
+        # four built above. For n targets (count below), exactly 2n + 2
+        # files: the n .debs, their n SBOMs, the filled install_pezate.sh
+        # and SHA256SUMS, which lists the other 2n + 1 by their bare file
+        # names. Every name must be only A-Z a-z 0-9 . _ - so that GitHub
+        # keeps it as it is when the file is uploaded as a release asset.
+        run: |
+          built="deb12 deb13 ubuntu24.04 ubuntu26.04"
+          count=0
+          seen=" "
+          for t in $PEZATE_PUBLISHED_TARGETS; do
+            case " $built " in
+              *" $t "*) ;;
+              *)
+                echo "::error::PEZATE_PUBLISHED_TARGETS: $t is not one of the built targets ($built)"
+                exit 1
+                ;;
+            esac
+            case "$seen" in
+              *" $t "*)
+                echo "::error::PEZATE_PUBLISHED_TARGETS: $t is listed twice"
+                exit 1
+                ;;
+            esac
+            seen="$seen$t "
+            count=$((count + 1))
+          done
+          if [ "$count" -eq 0 ]; then
+            echo "::error::PEZATE_PUBLISHED_TARGETS names no target"
+            exit 1
+          fi
+          mkdir "$HOME/pezate-artifact"
+          for t in $PEZATE_PUBLISHED_TARGETS; do
+            a=$(ls "$RUNNER_TEMP/deb-a/$t"/pezate_*.deb)
+            sbom="$(basename "$a" .deb).spdx.json"
+            cp "$a" "$HOME/pezate-artifact/"
+            cp "$RUNNER_TEMP/sbom/$sbom" "$HOME/pezate-artifact/"
+          done
+          cp "$RUNNER_TEMP/install/install_pezate.sh" "$HOME/pezate-artifact/"
+          cd "$HOME/pezate-artifact"
+          sha256sum -- pezate_*.deb pezate_*.spdx.json install_pezate.sh > SHA256SUMS
+          cat SHA256SUMS
+          test "$(ls -A | wc -l)" -eq $((2 * count + 2))
+          test "$(wc -l < SHA256SUMS)" -eq $((2 * count + 1))
+          for n in *; do
+            if ! printf '%s\n' "$n" | grep -Eqx '[A-Za-z0-9._-]+'; then
+              echo "::error::asset name $n has a character outside A-Z a-z 0-9 . _ -"
+              exit 1
+            fi
+          done
+          sha256sum -c SHA256SUMS
+      - name: Build the unsigned apt repository tree of the published packages
+        # Nothing is signed and no key is used. The tree is built from
+        # the staged .debs (the ones SHA256SUMS lists) so that the next
+        # step can show the sha256 of each dists/<suite>/Release in the
+        # run summary: the maintainers compare it with the Release they
+        # are about to sign and with their own rebuild. The tree is not
+        # kept; it depends only on these inputs, so the same bytes come
+        # out of any rebuild that uses them:
+        #   - the .deb files of the artifact, under their asset names;
+        #   - one --suite per .deb: the suite of the target that ends
+        #     its Version (packaging/deb-target.sh, the same table as
+        #     in build-apt-repo.py), so only the published suites;
+        #   - SOURCE_DATE_EPOCH: the commit time of the tagged commit
+        #     (git log -1 --format=%ct vX.Y.Z), as for the .deb and the
+        #     SBOM;
+        #   - --valid-days: PEZATE_APT_VALID_DAYS above.
+        # build-apt-repo.py prints, on stdout, one line per suite,
+        # "<sha256>  dists/<suite>/Release"; when it fails the step
+        # stops. The lines are counted and checked against the tree
+        # with sha256sum before the next step shows them.
+        run: |
+          epoch=$(git log -1 --format=%ct HEAD)
+          n=0
+          set --
+          for d in "$HOME"/pezate-artifact/pezate_*.deb; do
+            v=$(dpkg-deb -f "$d" Version)
+            t=${v##*~}
+            suite=$(PEZATE_DEB_TARGET="${t%.*}" sh packaging/deb-target.sh suite)
+            set -- "$@" --suite "$suite"
+            n=$((n + 1))
+          done
+          SOURCE_DATE_EPOCH="$epoch" python3 -I packaging/build-apt-repo.py "$@" \
+            --valid-days "$PEZATE_APT_VALID_DAYS" --output "$RUNNER_TEMP/apt-tree" \
+            "$HOME"/pezate-artifact/pezate_*.deb > "$RUNNER_TEMP/apt-release.sha256"
+          cat "$RUNNER_TEMP/apt-release.sha256"
+          test "$(wc -l < "$RUNNER_TEMP/apt-release.sha256")" -eq "$n"
+          test "$(grep -Ecx '[0-9a-f]{64}  dists/[a-z]+/Release' "$RUNNER_TEMP/apt-release.sha256")" -eq "$n"
+          (cd "$RUNNER_TEMP/apt-tree" && sha256sum -c "$RUNNER_TEMP/apt-release.sha256")
+          cat "$RUNNER_TEMP"/apt-tree/dists/*/Release
+      - name: Show the sha256 of each apt Release in the run summary
+        # One line per suite, sorted by suite name, exactly as
+        # build-apt-repo.py printed them, then the inputs of the tree.
+        run: |
+          {
+            echo "### apt Release sha256 (compare before signing)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/apt-release.sha256"
+            echo '```'
+            echo
+            echo "Unsigned tree built by packaging/build-apt-repo.py from the .deb files of the artifact pezate-release-debs, with SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD) (the commit time of the tagged commit) and --valid-days $PEZATE_APT_VALID_DAYS."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the published .debs, their SBOMs and install_pezate.sh (workflow artifact, 7 days)
+        # actions/upload-artifact v7.0.2 (released 2026-10-07; Node.js 24,
+        # needs runner 2.327.1 or later, which GitHub-hosted runners
+        # have; the inputs used here are unchanged since v4), SHA checked
+        # with git ls-remote. In the container, "~" is the container's
+        # HOME, the same as for the steps above.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pezate-release-debs
+          path: ~/pezate-artifact/
+          if-no-files-found: error
+          retention-days: 7

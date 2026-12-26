@@ -1,0 +1,92 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "root_not_default"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:state-id=5",
+        "step0:state-path=/",
+        "step0:state-matches-audit",
+        "default:differs-from-step0",
+        "helper:root_not_default"
+      ]
+    },
+    "after_strict_facts_1": {
+      "state": "checked",
+      "paths_present": [
+        "probe:strict:ran",
+        "strict:unit:prop=ProtectSystem=strict",
+        "strict:host:root-line=*",
+        "strict:host:snapshots-lines=*",
+        "strict:sandbox:systemd-run-rc=0",
+        "strict:sandbox:mountinfo-read=yes",
+        "strict:sandbox:root-line=*",
+        "strict:sandbox:snapshots-line=*",
+        "strict:sandbox:statx-mnt-id-fd=*",
+        "strict:sandbox:fdinfo-mnt-id=*",
+        "strict:sandbox:fdinfo-matches-statx=*",
+        "strict:sandbox:snapshots-mnt-id-match=*",
+        "strict:sandbox:sysfs-btrfs-fsid-readable=*",
+        "strict:sandbox:proc-self-mountinfo-readable=*",
+        "strict:test-subvolumes=*",
+        "strict:sandbox:access:test-ro-snapshot=*",
+        "strict:host:access:test-ro-snapshot=*",
+        "strict:boot:root-subvolid=*",
+        "strict:boot:default-id=*",
+        "strict:boot:root-is-default=*",
+        "strict:cleanup=ok"
+      ]
+    },
+    "after_strict_facts_2": {
+      "state": "checked",
+      "paths_present": [
+        "probe:strict:ran",
+        "strict:unit:prop=ProtectSystem=strict",
+        "strict:host:root-line=*",
+        "strict:host:snapshots-lines=*",
+        "strict:sandbox:systemd-run-rc=0",
+        "strict:sandbox:mountinfo-read=yes",
+        "strict:sandbox:root-line=*",
+        "strict:sandbox:snapshots-line=*",
+        "strict:sandbox:statx-mnt-id-fd=*",
+        "strict:sandbox:fdinfo-mnt-id=*",
+        "strict:sandbox:fdinfo-matches-statx=*",
+        "strict:sandbox:snapshots-mnt-id-match=*",
+        "strict:sandbox:sysfs-btrfs-fsid-readable=*",
+        "strict:sandbox:proc-self-mountinfo-readable=*",
+        "strict:test-subvolumes=*",
+        "strict:sandbox:access:test-ro-snapshot=*",
+        "strict:host:access:test-ro-snapshot=*",
+        "strict:boot:root-subvolid=*",
+        "strict:boot:default-id=*",
+        "strict:boot:root-is-default=*",
+        "strict:cleanup=ok"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=root_not_default]",
+    "state_changed[to=needs_attention,reason=root_not_default]"
+  ],
+  "audit_absent": [
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=rollback_outcome_unknown]"
+  ],
+  "audit_chains": true
+}

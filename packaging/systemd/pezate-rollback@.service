@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Switches the system back to the snapshot the executor took before
+# applying plan %i. Started only by the executor (the polkit rules let the
+# executor's user start pezate-rollback@<plan id>.service, verb "start"
+# only), for the automatic path and for the manual one alike. Static: no
+# [Install] section, never enabled, never started at boot, and never
+# stopped or restarted by package upgrades.
+#
+# Installed as /usr/lib/systemd/system/pezate-rollback@.service.
+#
+# The helper takes the plan id from %i (still escaped; it refuses a
+# backslash) and reads nothing else from the unit. It never reboots: the
+# switch takes effect at the next boot.
+#
+# Sandboxing: snapper rollback creates snapshots through snapperd over the
+# system bus, then sets the btrfs default subvolume in this process (an
+# ioctl that needs CAP_SYS_ADMIN) and runs snapper's rollback plugins. The
+# system bus is an AF_UNIX path socket, so PrivateNetwork=yes keeps it.
+# Each option below says why it is set;
+# "verify on VM" means: try it with each distribution's snapper and
+# rollback plugins on a test VM before v1.0.
+
+[Unit]
+Description=pezate: roll back to the pre-apply snapshot of plan %i
+Documentation=https://github.com/pezate/pezate
+After=dbus.service
+Wants=dbus.service
+# One attempt per start; the helper itself is idempotent.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/libexec/pezate/pezate-rollback %i
+TimeoutStartSec=15min
+UMask=0027
+
+# No environment for the helper or snapper beyond systemd's minimum; the
+# helper also clears it for snapper. The system bus is the fixed default.
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+# Only the helper's own processes in /proc, and only the per-process
+# files (snapper reads /proc/self/mountinfo). Verify on VM.
+ProtectProc=invisible
+ProcSubset=pid
+
+# The btrfs ioctls work on file descriptors of the mounted filesystem and
+# need no device node. Verify on VM that no rollback plugin (for example
+# one that regenerates the boot loader menu) needs /dev.
+PrivateDevices=yes
+
+# No RequiresMountsFor= on /var/lib/pezate-runner: a rollback must start
+# even when that mount is missing (the helper then writes no tombstone
+# and says so as tombstone_unwritten).
+
+# Capabilities, each for a known need; not smaller than what is believed
+# to work. Verify on VM.
+#   CAP_SYS_ADMIN        snapper's set-default-subvolume ioctl.
+#   CAP_DAC_READ_SEARCH  read the executor's state in /var/lib/pezate-exec
+#                        (owned by pezate-exec, mode 0700).
+#   CAP_CHOWN            give the result directory and files the group
+#                        pezate-exec (root is not a member).
+# CAP_DAC_OVERRIDE is not given: tmpfiles.d makes the result directory,
+# and the helper stops with result_dir_invalid when it is missing.
+# CAP_FOWNER is not given: the helper only changes the group of files
+# root owns, and snapper and its rollback plugins did not need it on a
+# test VM (the rollback scenarios pass without it).
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_CHOWN
+AmbientCapabilities=
+
+# @system-service includes ioctl. @mount is removed (systemd.exec(5),
+# SystemCallFilter=): neither the helper nor snapper can mount or remount,
+# so they cannot undo the read-only view below; snapper rollback on a test
+# VM did not need it. Two lines: "~" inverts only at the start of a list,
+# and the lines are merged in order.
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount
+SystemCallErrorNumber=EPERM
+
+# ProtectSystem=strict (systemd.exec(5)) is an extra layer: nothing in
+# this unit can write /etc, /usr, /boot, or /var outside /.snapshots and
+# the helper's two state directories. It does not stop the switch itself:
+# the helper never sets the default subvolume; snapper rollback does, and
+# needs /.snapshots writable for it. The helper's own checks read through
+# /.snapshots: it opens /.snapshots first and checks the snapshot on that
+# mount, never on / (read-only here), and "btrfs subvolume get-default /"
+# only reads. On a test VM a real snapper rollback passed with exactly
+# these paths. The two state directories carry "-" (systemd.exec(5))
+# so that, if one is missing, the unit still starts and the helper
+# handles it itself: it refuses with its own result code when the result
+# directory is missing, and goes on without a tombstone when the
+# tombstone directory is missing. /.snapshots stays required.
+ProtectSystem=strict
+ReadWritePaths=/.snapshots -/var/lib/pezate-exec/rollback -/var/lib/pezate-runner/rolled_back

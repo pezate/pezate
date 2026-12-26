@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:75 newline
+4:42 newline
+5:1 word bare"set"
+5:5 word bare"-euo"
+5:10 word bare"pipefail"
+5:18 newline
+6:1 word bare"conf=/etc/nginx/nginx.conf"
+6:27 newline
+7:1 word bare"backup=/var/backups/app/nginx.conf.orig"
+7:40 newline
+8:1 word bare"mkdir"
+8:7 word bare"-p"
+8:10 word bare"-m"
+8:13 word bare"0700"
+8:18 word bare"/var/backups/app"
+8:34 newline
+9:1 word bare"cp"
+9:4 word bare"-p"
+9:7 word bare"-T"
+9:10 word bare"--"
+9:13 word dq(param($conf))
+9:21 word dq(param($backup))
+9:30 newline
+10:1 word bare"apt-get"
+10:9 word bare"install"
+10:17 word bare"-y"
+10:20 word bare"--no-install-recommends"
+10:44 word bare"nginx=1.24.0-2+deb12u1"
+10:66 newline
+11:1 word bare"if"
+11:4 op Bang
+11:6 word bare"systemctl"
+11:16 word bare"reload"
+11:23 word bare"nginx.service"
+11:36 op Semi
+11:38 word bare"then"
+11:42 newline
+12:3 word bare"cp"
+12:6 word bare"-p"
+12:9 word bare"-T"
+12:12 word bare"--"
+12:15 word dq(param($backup))
+12:25 word dq(param($conf))
+12:32 newline
+13:3 word bare"systemctl"
+13:13 word bare"restart"
+13:21 word bare"nginx.service"
+13:34 newline
+14:3 word bare"exit"
+14:8 word bare"1"
+14:9 newline
+15:1 word bare"fi"
+15:3 newline
+16:1 word bare"sha256sum"
+16:11 word bare"--"
+16:14 word dq(param($conf))
+16:22 redir Out
+16:24 word bare"/var/lib/app/nginx.sum"
+16:47 redir ErrToOut
+16:51 newline

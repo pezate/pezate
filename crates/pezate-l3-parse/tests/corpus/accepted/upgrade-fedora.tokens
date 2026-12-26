@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:69 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"dnf"
+5:5 word bare"makecache"
+5:15 word bare"--refresh"
+5:25 word bare"-q"
+5:27 newline
+6:1 word bare"dnf"
+6:5 word bare"upgrade"
+6:13 word bare"-y"
+6:16 word bare"--security"
+6:26 newline
+7:1 word bare"dnf"
+7:5 word bare"upgrade"
+7:13 word bare"-y"
+7:16 word bare"--advisory=FEDORA-2026-0001"
+7:44 word bare"openssl-libs"
+7:56 newline
+8:1 word bare"dnf"
+8:5 word bare"check-update"
+8:18 word bare"-q"
+8:21 word bare"openssh-server"
+8:36 op OrOr
+8:39 word bare"true"
+8:43 newline
+9:1 word bare"systemctl"
+9:11 word bare"restart"
+9:19 word bare"sshd.service"
+9:31 newline

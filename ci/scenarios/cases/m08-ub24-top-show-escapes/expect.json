@@ -1,0 +1,75 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_show_text": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "show-text:no-raw-unsafe",
+        "show-text:long-line-whole",
+        "show-text:escape:001B",
+        "show-text:escape:000D",
+        "show-text:escape:0007",
+        "show-text:escape:009B",
+        "show-text:escape:202E",
+        "show-text:escape:202C",
+        "show-text:escape:2066",
+        "show-text:escape:2069",
+        "show-text:escape:200B",
+        "show-text:escape:FEFF",
+        "show-text:escape:2028",
+        "show-text:escape:0009"
+      ],
+      "paths_absent": [
+        "show-text:raw-unsafe:*",
+        "show-text:not-utf8"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    }
+  },
+  "approve_screen_contains": [
+    "Reference: the planner's explanation (written by AI, not checked by pezate)",
+    "\\u{001B}[2J",
+    "\\u{009B}31m",
+    "\\u{202E}gnp.exe\\u{202C}",
+    "\\u{2066}isolated\\u{2069}",
+    "zero\\u{200B}width",
+    "bom\\u{FEFF}",
+    "sep\\u{2028}x\\u{0009}tab",
+    "-LONGEND"
+  ],
+  "approve_screen_absent": [
+    "\u001b",
+    "\u0007",
+    "\u009b",
+    "\u202e",
+    "\u202c",
+    "\u2066",
+    "\u2069",
+    "\u200b",
+    "\ufeff",
+    "\u2028"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests.
+[allow]
+packages = ["scenario-synth-a"]
+packages_all_security = false
+units = ["scenario-leftover.service"]
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Short, so the scenario does not wait the default five minutes.
+second_check_after = "30s"
+
+[repositories]
+# The test repositories are served from /srv/pezate-test/<name>.
+official = ["_srv_pezate-test_"]
+
+# Scenario hosts declare a preview protection level.
+[host]
+protection_level = "PL1"

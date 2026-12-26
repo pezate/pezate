@@ -1,0 +1,64 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "helper:rolled_back"
+      ],
+      "paths_absent": [
+        "audit-count:boot_changed_while_awaiting_reboot=[1-9]*"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "linux-image-0.0.0-pezatetest": "1.0"
+      },
+      "paths_present": [
+        "before-reboot:install-kernel-like",
+        "boot:tree-changed-since-prepare",
+        "/boot/pezate-test-kernel-like-0.0.0-pezatetest",
+        "status-warning:boot_changed_while_awaiting_reboot",
+        "audit-seen:boot_changed_while_awaiting_reboot",
+        "audit-count:boot_changed_while_awaiting_reboot=1",
+        "waited:<=720",
+        "boot-inventory:at-switch-recorded"
+      ],
+      "paths_absent": [
+        "waited:timed-out",
+        "status-warning:boot_watch_unavailable"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:boot_changed_while_awaiting_reboot=1"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[from=running,boot_inventory_changed=False]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "boot_changed_while_awaiting_reboot"
+  ],
+  "audit_chains": true,
+  "audit_absent": [
+    "boot_watch_unavailable",
+    "rollback_result[code=rollback_kernel_mismatch]",
+    "state_changed[reason=rollback_kernel_mismatch]",
+    "state_changed[boot_inventory_changed=True]"
+  ]
+}

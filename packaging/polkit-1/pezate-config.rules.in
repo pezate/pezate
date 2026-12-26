@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+//
+// TEMPLATE, not a rules file. Installed by the package as
+// /usr/share/pezate/polkit/pezate-config.rules.in and never into a polkit
+// rules directory. pezate-config-apply (run by root by hand; the package
+// scripts run it only on upgrade, with --only-if-unchanged, and only after
+// an earlier apply left /etc/pezate/polkit-applied; never at first
+// install) reads it, fills the placeholders from the validated
+// configuration and writes the result to
+// /etc/polkit-1/rules.d/50-pezate.rules (temporary file, then rename).
+// The generated file is not owned by the package; purge removes it.
+//
+// Placeholders: each occurs exactly once below, written as the name
+// between two "@" signs, and is replaced as a whole by a JSON array of
+// strings written by a JSON encoder (never by joining strings), after
+// each value was checked again with the plan model's rules:
+//   PEZATE_ALLOWED_UNITS          [allow] units, full unit names, e.g.
+//                                 ["nginx.service"]
+//   PEZATE_STOP_UNITS             the [allow] units that may also be
+//                                 stopped: pezate-config-apply removes
+//                                 every unit for which the executor's own
+//                                 protected-stop check (Rust crate
+//                                 pezate-unit-policy) is true, e.g.
+//                                 ["nginx.service"] from
+//                                 ["nginx.service", "ssh.service"]; the
+//                                 names and their matching stay in Rust
+//                                 and are not repeated here. Refused
+//                                 units (systemd-*, pezate's own units)
+//                                 can never be in [allow] units at all
+//   PEZATE_HEALTHCHECK_UNITS      one unit per [healthcheck] profiles
+//                                 entry, exactly
+//                                 "pezate-healthcheck@<profile>.service",
+//                                 or "pezate-healthcheck-net@<profile>.service"
+//                                 for a profile also in net_profiles, e.g.
+//                                 ["pezate-healthcheck@nginx.service",
+//                                  "pezate-healthcheck-net@web.service"];
+//                                 the profile is 1 to 64 bytes of
+//                                 [a-z0-9_-], not starting with "-"
+// pezate-config-apply must refuse a template in which a placeholder does
+// not occur exactly once, and a result in which an "@" sign is still
+// directly followed by "PEZATE_". Until it is filled this file is not valid JavaScript, so a copy put
+// into a rules directory by mistake is rejected by polkit rather than
+// run.
+//
+// The template version below goes into the hash written to
+// /etc/pezate/polkit-applied, so that a changed template makes the
+// executor ask for pezate-config-apply again.
+//
+// pezate-template-version: 3
+//
+// Grants pezate-exec, and nobody else, only
+// org.freedesktop.systemd1.manage-units with an exact unit and verb:
+//   - "restart" or "reload" for a unit in the allow-list;
+//   - "stop" only for a unit in the stop list, the allow-list without
+//     the protected-stop units (remote and console entry, network,
+//     firewall, cloud agents);
+//   - "start" for a unit in the health-check list (exact match of the
+//     whole unit name, never a prefix): the configured profile in the
+//     no-network template, or in the loopback template for a net profile,
+//     never both.
+// Anything else is NOT_HANDLED, as in the fixed rules
+// (/usr/share/polkit-1/rules.d/49-pezate-fixed.rules), and is then
+// refused by /usr/share/polkit-1/rules.d/90-pezate-deny.rules, which
+// polkit reads after this file. A narrowed
+// allow-list takes effect only when pezate-config-apply is run again.
+
+(function () {
+    "use strict";
+
+    var EXEC_USER = "pezate-exec";
+    var ALLOWED_UNITS = @PEZATE_ALLOWED_UNITS@;
+    var STOP_UNITS = @PEZATE_STOP_UNITS@;
+    var HEALTHCHECK_UNITS = @PEZATE_HEALTHCHECK_UNITS@;
+    var UNIT_VERBS = ["restart", "reload"];
+
+    polkit.addRule(function (action, subject) {
+        if (subject.user !== EXEC_USER ||
+                action.id !== "org.freedesktop.systemd1.manage-units") {
+            return polkit.Result.NOT_HANDLED;
+        }
+        var unit = action.lookup("unit");
+        var verb = action.lookup("verb");
+        if (typeof unit !== "string" || typeof verb !== "string") {
+            return polkit.Result.NOT_HANDLED;
+        }
+        if (UNIT_VERBS.indexOf(verb) >= 0 && ALLOWED_UNITS.indexOf(unit) >= 0) {
+            return polkit.Result.YES;
+        }
+        if (verb === "stop" && STOP_UNITS.indexOf(unit) >= 0) {
+            return polkit.Result.YES;
+        }
+        if (verb === "start" && HEALTHCHECK_UNITS.indexOf(unit) >= 0) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.NOT_HANDLED;
+    });
+}());

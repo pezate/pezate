@@ -1,0 +1,26 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "refused before the run: the installed packages changed",
+      "phases": {
+        "after_run": {
+          "state_in": [
+            "invalid"
+          ],
+          "reason_in": [
+            "inventory_changed"
+          ],
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          }
+        }
+      },
+      "audit_absent": [
+        "snapshot_recorded",
+        "package_apply_result"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:71 newline
+4:69 newline
+5:71 newline
+6:29 newline
+7:1 word bare"set"
+7:5 word bare"-euo"
+7:10 word bare"pipefail"
+7:18 newline
+8:1 word bare"put"
+8:4 op LParen
+8:5 op RParen
+8:7 op LBrace
+8:8 newline
+9:3 word bare"cat"
+9:7 word bare"--"
+9:10 word bare"/srv/app/app.conf"
+9:28 redir Out
+9:30 word dq(param($1))
+9:34 newline
+10:3 word bare"chmod"
+10:9 word bare"0644"
+10:14 word bare"--"
+10:17 word dq(param($1))
+10:21 newline
+11:1 op RBrace
+11:2 newline
+12:1 word bare"put"
+12:5 word bare"/srv/app/out/app.conf"
+12:26 newline
+13:1 word bare"put"
+13:5 word bare"/etc/cron.d/app"
+13:20 newline

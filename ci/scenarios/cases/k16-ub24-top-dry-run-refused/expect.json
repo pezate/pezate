@@ -1,0 +1,101 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_config_tamper": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-tamper:not-supported",
+        "config-apply:exit=4",
+        "config-apply:refused:config_invalid",
+        "config-apply:refused:config_invalid:not_supported",
+        "config-apply:refused-field:approval.mode",
+        "notify-event:config-dropped-key:approval.mode:not_supported",
+        "planner:status=1",
+        "planner:refused:not_supported",
+        "planner:refused-field:approval.mode",
+        "scan:status=1",
+        "scan:refused:config_invalid",
+        "scan:refused:config_invalid:not_supported",
+        "audit-count:snapshot_recorded=0"
+      ],
+      "paths_absent": [
+        "config-apply:exit=0",
+        "notify-event:config-invalid:*",
+        "notify-event:config-dropped-key:approval.maintenance_window:*",
+        "notify-event:config-replaced-key:*",
+        "planner:request-written",
+        "scan:timeout"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "config_unreadable_at_run"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_config_restart": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-state:active=failed",
+        "exec-state:status=4",
+        "exec-refused:config_invalid",
+        "exec-refused:config_invalid:not_supported",
+        "exec-refused-field:approval.mode",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged"
+      ],
+      "paths_absent": [
+        "exec-state:active=active",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "after_config_restore": {
+      "state": "invalid",
+      "reason_in": [
+        "config_unreadable_at_run"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-restored:not-supported",
+        "exec-state:active=active",
+        "audit-count:snapshot_recorded=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=config_unreadable_at_run]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "restore_backend_changed"
+  ],
+  "audit_chains": true
+}

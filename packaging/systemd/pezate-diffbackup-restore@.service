@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Rolls back plan %i on a server without snapshots (snapshot backend
+# "diff-backup"): installs again the earlier .deb files that
+# pezate-diffbackup-save@%i.service copied and checked, and writes back
+# the configuration files it copied. Started only by the executor (the
+# polkit rules let the executor's user start
+# pezate-diffbackup-restore@<plan id>.service, verb "start" only). Static:
+# no [Install] section, never enabled, never started at boot, and never
+# started, stopped or restarted by the package scripts. The package's
+# prerm refuses a remove while an instance is active.
+#
+# Installed as /usr/lib/systemd/system/pezate-diffbackup-restore@.service.
+#
+# The helper takes the plan id from %i and reads nothing else from the
+# unit; the first argument "restore" is fixed here. It reads no input
+# from the executor: only its own record in /var/lib/pezate-diffbackup/,
+# and only for the latest plan it saved, once. Its result goes to
+# /var/lib/pezate-exec/diff/.
+#
+# The helper runs dpkg, and dpkg runs the maintainer scripts of the
+# packages it installs again, which may write anywhere in the system,
+# set setuid and setgid bits from the packages, and restart services.
+# So, unlike the save unit, this unit has no ProtectSystem=, no
+# RestrictSUIDSGID= and no NoNewPrivileges=. Which further limits the
+# maintainer scripts still run under is to be measured on a test VM;
+# until then only the options below are set. The unit keeps CAP_SYS_ADMIN,
+# so RestrictAddressFamilies= does not imply NoNewPrivileges=yes here
+# (systemd.exec(5); to be checked on a test VM with the maintainer
+# scripts of the packages it installs again).
+#
+# Written from systemd.service(5), systemd.exec(5),
+# systemd.resource-control(5), systemd.kill(5), systemd.unit(5) and
+# capabilities(7).
+
+[Unit]
+Description=pezate: roll back plan %i by installing the earlier packages again
+Documentation=https://github.com/pezate/pezate
+# One attempt per start; the helper restores a record only once.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# No User= on purpose: a system service runs as root when User= is not
+# set (systemd.exec(5)). On a test host with systemd 255, User=root left
+# CAP_SETUID out of the helper's permitted and effective sets, so the
+# child that runs gpgv could not drop to pezate-gpgv and every save was
+# refused. Without User= the helper keeps the capabilities listed below.
+ExecStart=/usr/libexec/pezate/pezate-diffbackup restore %i
+# The executor waits 31 minutes for the job, longer than this.
+TimeoutStartSec=30min
+# The maintainer scripts dpkg runs inherit this umask, so it is the usual
+# one; the helper sets the modes of its own files itself.
+UMask=0022
+# On a timeout or a stop, every process of the unit is killed, also the
+# maintainer scripts' children (systemd.kill(5)); stated, not left to the
+# default.
+KillMode=control-group
+
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectHome=yes
+
+# Every capability of root but these (a leading "~" inverts the list,
+# systemd.exec(5)): no kernel modules, reboot, raw I/O, tracing of other
+# processes, clock changes, MAC policy or BPF programs.
+CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_BOOT CAP_SYS_RAWIO CAP_SYS_PTRACE CAP_SYS_TIME CAP_MAC_ADMIN CAP_BPF

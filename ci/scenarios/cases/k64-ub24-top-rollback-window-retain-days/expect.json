@@ -1,0 +1,79 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_retain_config": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "config-apply:exit=0",
+        "config-apply-warning:retain_days_rounded",
+        "config-apply-warning-text:retain_days_rounded",
+        "status-warning:retain_days_rounded",
+        "status-text:retain-days-rounded-line",
+        "default:same-as-step0"
+      ],
+      "paths_absent": [
+        "config-apply-warning:value-shown"
+      ]
+    },
+    "after_rollback": {
+      "state": "needs_attention",
+      "reason": "snapshot_too_old",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "clock:advanced-days=8",
+        "manual-rollback:exit=1",
+        "manual-rollback:says:snapshot_too_old",
+        "helper:snapshot_too_old",
+        "helper:detail=max_age",
+        "helper:exit-status=33",
+        "snapper:unchanged",
+        "default:unchanged",
+        "default:same-as-step0",
+        "root:is-default",
+        "status-warning:retain_days_rounded"
+      ],
+      "paths_absent": [
+        "snapper:changed",
+        "default:changed",
+        "helper:rolled_back",
+        "manual-rollback:refused:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "state_changed[to=done]",
+    "rollback_issued",
+    "rollback_accepted",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=snapshot_too_old]",
+    "state_changed[to=needs_attention,reason=snapshot_too_old]"
+  ],
+  "audit_absent": [
+    "rollback_refused",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=rollback_outcome_unknown]"
+  ],
+  "audit_chains": true
+}

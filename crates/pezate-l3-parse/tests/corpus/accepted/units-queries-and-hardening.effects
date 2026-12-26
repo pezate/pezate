@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool systemctl
+tool true
+unit is-active "auditd.service"
+unit is-enabled "multi-user.target"
+unit show "dbus.service"
+unit start "app.timer"
+unit status "debug-shell.service"
+unit status "systemd-journald.service"
+unit stop "debug-shell.service"
+unit try-restart "app-worker.service"
+unit try-restart "app.service"
+flag loop

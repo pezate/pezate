@@ -1,0 +1,95 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pz_pause_twice": {
+      "paths_present": [
+        "pause-user:exit=0",
+        "pause-user:ok",
+        "first-status-json:paused=true",
+        "first-status-json:paused-by-uid=4271",
+        "first-status-json:paused-at=set",
+        "first-status-text:paused-since-by=scenario-pz-admin",
+        "first-status-text:paused-since-top",
+        "first-status-text:paused-since-time=json",
+        "first-audit:paused=1",
+        "first-audit:paused-already=0",
+        "first-audit:notify-paused=1",
+        "pause-root:exit=0",
+        "pause-root:ok",
+        "second-status-json:paused=true",
+        "second-status-json:paused-by-uid=4271",
+        "second-status-text:paused-since-by=scenario-pz-admin",
+        "second-status-text:paused-since-time=json",
+        "second-audit:paused=2",
+        "second-audit:paused-already=1",
+        "second-audit:notify-paused=1",
+        "pz:paused-at-kept"
+      ],
+      "paths_absent": [
+        "pause-user:refused:*",
+        "pause-root:refused:*",
+        "pz:paused-at-changed",
+        "first-status-warning:second_check_paused"
+      ]
+    },
+    "after_pz_hold": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "hold:state=approved",
+        "hold:no-run",
+        "status-json:paused=true",
+        "status-json:paused-by-uid=4271",
+        "status-text:paused-since-by=scenario-pz-admin"
+      ],
+      "paths_absent": [
+        "hold:run-started",
+        "status-warning:second_check_paused"
+      ]
+    },
+    "after_pz_resume": {
+      "paths_present": [
+        "before-status-json:paused=true",
+        "resume1:exit=0",
+        "resume1:ok",
+        "mid-status-json:paused=false",
+        "mid-status-json:paused-by-uid=none",
+        "mid-status-json:paused-at=none",
+        "mid-status-text:no-paused-since",
+        "resume2:exit=0",
+        "resume2:ok",
+        "after-audit:resumed=2",
+        "after-audit:resumed-not-paused=1",
+        "after-audit:notify-paused=1"
+      ],
+      "paths_absent": [
+        "resume1:refused:*",
+        "resume2:refused:*"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    }
+  },
+  "audit_in_order": [
+    "paused[op=pause,uid=4271,paused_by_uid=4271,already_paused=None]",
+    "notify_queued[kind=paused]",
+    "paused[op=pause,uid=0,paused_by_uid=4271,already_paused=True]",
+    "state_changed[to=approved]",
+    "resumed[op=resume,uid=0,was_paused=True]",
+    "resumed[op=resume,uid=0,was_paused=False]"
+  ],
+  "audit_absent": [
+    "state_changed[to=invalid]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=rolling_back]",
+    "paused[paused_by_uid=0]",
+    "resumed[op=resume,uid=4271]"
+  ],
+  "audit_chains": true
+}

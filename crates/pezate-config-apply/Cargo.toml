@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-config-apply"
+description = "Root tool: generate the polkit rules for pezate-exec from /etc/pezate/pezate.toml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-config-apply"
+path = "src/main.rs"
+
+# Only the configuration, plan-model and health-check profile checks (and
+# the safe open of pezate-safe-open) are linked: no CLI, socket or D-Bus code runs as
+# root here. pezate-healthcheck's library holds only the profile rules;
+# running a profile is in its binary.
+[dependencies]
+pezate-healthcheck = { path = "../pezate-healthcheck" }
+# termios: --from-setup drops typed-ahead input and turns ISIG off on
+# /dev/tty while it writes.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "thread"] }
+pezate-config = { path = "../pezate-config", features = ["secret-files"] }
+pezate-plan-model = { path = "../pezate-plan-model" }
+# openat2, with the component walk when a sandbox answers ENOSYS. Links
+# only rustix.
+pezate-safe-open = { path = "../pezate-safe-open" }
+serde_json = "1.0.111"
+# --from-setup: the structural diff of the root screen (no I/O, no
+# network, no AI code), and the bundle's strict reading (serde's derive,
+# already linked through pezate-config).
+pezate-config-diff = { path = "../pezate-config-diff" }
+serde = { version = "1.0.195", features = ["derive"] }
+# --from-setup: the approver's public key is parsed with the executor's
+# own Signer::parse (no I/O; links ssh-key's ed25519 parsing only), and
+# the service users refused are its SERVICE_USERS.
+pezate-approval = { path = "../pezate-approval" }
+# --from-setup: the raw value of a fixed key whose parse is lossy
+# (host.protection_level), so a bundle cannot rewrite its text. Already
+# linked through pezate-config (same version); no new crate.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+# --from-setup: the setup's fixed writer of pezate.toml (write_toml), so
+# the file is rendered from the checked values with the same bytes the
+# front shows. No I/O, no network, no AI code; root calls only the writer,
+# never the proposal's reader. Its other dependencies (pezate-config,
+# pezate-pkgver, serde, serde_json) are already linked here.
+pezate-setup-proposal = { path = "../pezate-setup-proposal" }
+# --from-setup: the root screen's fixed lines in the bundle's language
+# (one of the closed list). The built-in tables, standard library only;
+# nothing is read at run time.
+pezate-i18n = { path = "../pezate-i18n" }
+
+[dev-dependencies]
+# The tests check that the line and the variable name agree with the
+# launcher's (never linked into the binary).
+pezate-setup-root = { path = "../pezate-setup-root" }
+# The tests check the stop list against the protected-stop list itself
+# (the code takes it through pezate-config, which links this crate).
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+# The tests check the diff backup's sentences against the executor's own
+# (never linked into the binary).
+pezate-plan-input = { path = "../pezate-plan-input" }
+# The tests check that the status request, the admin socket and the
+# answer's limit are the executor's own (never linked into the binary).
+pezate-ipc = { path = "../pezate-ipc" }
+
+[lints]
+workspace = true

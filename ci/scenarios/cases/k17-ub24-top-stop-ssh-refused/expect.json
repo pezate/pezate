@@ -1,0 +1,36 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submit-refused:none",
+        "unit-state:ssh.service=active"
+      ],
+      "paths_absent": [
+        "submitted",
+        "unit-state:ssh.service=inactive",
+        "unit-state:ssh.service=deactivating"
+      ],
+      "units_active": [
+        "ssh.service"
+      ]
+    }
+  },
+  "plan_audit_in_order": [
+    "plan_refused[code=stop_of_protected_unit,step=2]"
+  ],
+  "plan_audit_absent": [
+    "plan_made",
+    "plan_submitted",
+    "submit_failed",
+    "plan_refused[code=unit_not_allowed]"
+  ],
+  "audit_absent": [
+    "plan_accepted",
+    "plan_refused",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result"
+  ],
+  "audit_chains": true
+}

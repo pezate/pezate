@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:75 newline
+4:65 newline
+5:1 word bare"x=" dq(subst[
+  5:12 newline
+  6:1 word bare"true"
+  6:5 newline
+])
+7:3 newline

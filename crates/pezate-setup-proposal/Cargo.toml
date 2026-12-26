@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-setup-proposal"
+description = "Strict reading of the setup proposal pezate-setup-proposal/1, the fields it may change, its merge into pezate.toml and the machine writer of the result"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# src/ucd.rs holds ranges taken from the Unicode Character Database,
+# under the Unicode License v3; the rest is the workspace's Apache-2.0.
+license = "Apache-2.0 AND Unicode-3.0"
+repository.workspace = true
+publish.workspace = true
+
+# Root links this crate (the setup bundle is checked again there), so it
+# must stay small: no AI client, no model code, no network crate.
+[dependencies]
+# The parsed configuration and the same validation as a hand-written file.
+pezate-config = { path = "../pezate-config" }
+# The package name format (`Format`) that `parse_for` takes.
+pezate-pkgver = { path = "../pezate-pkgver" }
+# The duplicate-key and depth check is a serde visitor.
+serde = "1.0.195"
+serde_json = "1.0.111"
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true

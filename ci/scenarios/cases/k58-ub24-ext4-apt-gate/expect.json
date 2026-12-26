@@ -1,0 +1,74 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=noble",
+        "deb:target=ubuntu24.04"
+      ]
+    },
+    "after_install_pezate_install": {
+      "state": "checked",
+      "paths_present": [
+        "install:exit=0",
+        "install:pezate-installed"
+      ]
+    },
+    "after_install_pezate_os": {
+      "state": "checked",
+      "paths_present": [
+        "installed-version:target=ubuntu24.04"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    },
+    "after_rules_dir_pass": {
+      "state": "checked",
+      "paths_present": [
+        "rules-dir:exit=0",
+        "rules-dir:refused=none",
+        "rules-dir:owner-line=root",
+        "rules-dir:record-owner=root",
+        "rules-dir:record-format=3",
+        "rules-dir:record-matches-line=yes",
+        "rules-dir:rules-file=0:0:644",
+        "rules-dir:pass-done"
+      ],
+      "paths_absent": [
+        "rules-dir:owner-line=none",
+        "rules-dir:owner-line=other",
+        "rules-dir:record-owner=none",
+        "rules-dir:record-owner=other",
+        "rules-dir:record-matches-line=no",
+        "rules-dir:owner-line=polkitd",
+        "rules-dir:record-owner=polkitd"
+      ]
+    },
+    "after_apt_gate": {
+      "state": "checked",
+      "paths_present": [
+        "apt-gate:facts-ran",
+        "gate:config=auto-low-risk",
+        "gate:status-wait=seen",
+        "gate:auto-approval=present",
+        "gate:ready=true",
+        "gate:config-restored",
+        "gate:restored-answers=yes",
+        "apt-gate:done",
+        "polkit:dirs-same"
+      ],
+      "paths_absent": [
+        "gate:ready=false",
+        "gate:ready=other",
+        "gate:auto-approval=absent",
+        "polkit:dirs-changed"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    }
+  }
+}

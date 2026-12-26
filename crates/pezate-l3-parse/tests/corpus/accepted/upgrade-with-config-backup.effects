@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+tool cp
+tool mkdir
+tool sha256sum
+tool systemctl
+builtin exit
+write exact cp "/etc/nginx/nginx.conf"
+write exact mkdir "/var/backups/app"
+write exact cp "/var/backups/app/nginx.conf.orig"
+write exact > "/var/lib/app/nginx.sum"
+read cp "/etc/nginx/nginx.conf"
+read sha256sum "/etc/nginx/nginx.conf"
+read cp "/var/backups/app/nginx.conf.orig"
+unit reload "nginx.service"
+unit restart "nginx.service"
+package install "nginx=1.24.0-2+deb12u1"
+flag version_pinned

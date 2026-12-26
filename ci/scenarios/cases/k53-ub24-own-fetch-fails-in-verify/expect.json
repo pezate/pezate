@@ -1,0 +1,61 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_of_setup": {
+      "paths_present": [
+        "of-setup:timer-stopped"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_of_verify": {
+      "paths_present": [
+        "of:fetch-before-due=failed",
+        "of:fetch:ActiveState=failed",
+        "of:fetch:Result=exit-code",
+        "of:fetch:ExecMainStatus=193",
+        "of:failed-after-fetch=pezate-fetch.service",
+        "of:failed-after-check=pezate-fetch.service"
+      ],
+      "paths_absent": [
+        "of:failed-before-fetch=pezate-fetch.service",
+        "of:audit-no-verifying"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "second_check_due",
+    "state_changed[from=verifying,to=rolling_back,failure=second_check_failed,check_code=failed_units_increased]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[from=running,to=rolling_back]",
+    "state_changed[from=verifying,to=done]",
+    "state_changed[to=needs_attention]",
+    "failed_units_excused"
+  ],
+  "audit_chains": true
+}

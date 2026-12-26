@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-plan-model"
+description = "The procedure/v1 format: strict parsing, canonical form, hashing and shape checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The places a `file` step may never write (`paths`).
+pezate-path-policy = { path = "../pezate-path-policy" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+# Opening the planner's status file without following links (feature
+# `plan-status`), as the notifier and the configuration reader do.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"], optional = true }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_derive = "1.0.195"
+serde_json = "1.0.111"
+sha2 = "0.10.8"
+
+[features]
+# The pezate-feed/1 format shared by the collector and the planner. Off by
+# default so the executor does not compile it. It includes `os-support`.
+feed = ["os-support"]
+# The pezate-os-support/1 fact the collector writes.
+os-support = []
+# The pezate-collect-status/1 file the collector writes for `pezate
+# status`; only the os-support fact, not the feed format.
+collect-status = ["os-support"]
+# The pezate-plan-status/1 file the planner writes and the notifier
+# reads (for `ai_unavailable`).
+plan-status = ["dep:rustix"]
+# The pezate-notify/1 notification payload the executor writes and the
+# notifier reads.
+notify = []
+
+[lints]
+workspace = true

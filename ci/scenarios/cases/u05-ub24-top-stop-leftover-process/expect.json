@@ -1,0 +1,37 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state_in": [
+        "awaiting_reboot",
+        "rolled_back"
+      ],
+      "reason": "unit_processes_remain"
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "cleanup:scenario-leftover.service:procs-after=0",
+        "audit:check-marks-events=0"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=rolling_back,failure=unit_processes_remain]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=verifying]",
+    "state_changed[to=done]",
+    "check_marks"
+  ],
+  "audit_chains": true
+}

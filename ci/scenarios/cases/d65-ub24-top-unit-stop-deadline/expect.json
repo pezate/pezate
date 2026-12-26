@@ -1,0 +1,34 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "rollback_manual_required"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "job:scenario-slow-stop.service:stop",
+        "unit-state:scenario-slow-stop.service=deactivating"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "step_started[step=2]",
+    "state_changed[from=running,to=needs_attention,failure=deadline_exceeded]"
+  ],
+  "audit_absent": [
+    "step_started[step=3]",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

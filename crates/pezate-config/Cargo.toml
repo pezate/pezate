@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-config"
+description = "Strict parsing and validation of /etc/pezate/pezate.toml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+toml = { version = "0.8.8", default-features = false, features = ["parse", "display"] }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"], optional = true }
+pezate-safe-open = { path = "../pezate-safe-open", optional = true }
+
+[features]
+# Reading the webhook's secret files (module `secret_file`), for the
+# notifier and pezate-config-apply, and the notifier's status file
+# (module `notify_status`), written by the notifier and read by `pezate
+# status`. The executor does not enable it.
+secret-files = ["dep:rustix", "dep:pezate-safe-open"]
+
+[lints]
+workspace = true

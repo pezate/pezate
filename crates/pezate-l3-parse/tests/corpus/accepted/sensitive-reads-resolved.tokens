@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:56 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"for"
+5:5 word bare"f"
+5:7 word bare"in"
+5:10 word bare"/etc/hostname"
+5:24 word bare"/etc/ssh/ssh_host_ed25519_key"
+5:53 op Semi
+5:55 word bare"do"
+5:57 newline
+6:3 word bare"sha256sum"
+6:13 word bare"--"
+6:16 word dq(param($f))
+6:20 newline
+7:1 word bare"done"
+7:5 newline

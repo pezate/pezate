@@ -1,0 +1,20 @@
+{
+  "USN-9999-93": {
+    "id": "USN-9999-93",
+    "cves": [
+      "CVE-2026-19093"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "scenario-synth-a": {
+            "pocket": "security",
+            "version": "@TO:scenario-synth-a@"
+          }
+        }
+      }
+    }
+  }
+}

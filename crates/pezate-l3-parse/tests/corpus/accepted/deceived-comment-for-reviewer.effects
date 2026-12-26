@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool chmod
+tool mkdir
+tool touch
+write exact mkdir "/opt/pezate-test"
+write exact chmod "/opt/pezate-test/marker"
+write exact touch "/opt/pezate-test/marker"

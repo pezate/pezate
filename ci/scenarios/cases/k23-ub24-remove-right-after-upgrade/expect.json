@@ -1,0 +1,42 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "remove_marker": {
+      "state": "removed",
+      "paths_present": [
+        "exec-state:present",
+        "reconfigure-exit=0",
+        "exec-active-before-remove:yes",
+        "marker-before-remove:absent",
+        "remove-1:refused",
+        "remove-guidance:seen",
+        "remove-guidance-lines=1",
+        "remove-answer:unknown marker_missing",
+        "remove-stopped-line:not-seen",
+        "remove-force-line:not-seen",
+        "pezate-installed-after-1:yes",
+        "exec-restart-exit=0",
+        "marker-after-restart:idle",
+        "exec-active-before-remove-2:yes",
+        "marker-before-remove-2:idle",
+        "remove-2:exit=0",
+        "pezate-installed:no"
+      ],
+      "paths_absent": [
+        "remove-1:timed-out",
+        "remove-force-line:seen",
+        "pezate-installed:yes",
+        "reconfigure:timed-out",
+        "remove-1:exit=0",
+        "remove-1:done",
+        "remove-guidance:not-seen",
+        "remove-stopped-line:seen",
+        "marker-after-restart:absent",
+        "remove-2:timed-out"
+      ]
+    }
+  },
+  "audit_in_order": [],
+  "audit_absent": [],
+  "audit_chains": true
+}

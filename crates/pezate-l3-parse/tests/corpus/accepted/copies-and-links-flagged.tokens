@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:70 newline
+4:74 newline
+5:58 newline
+6:64 newline
+7:73 newline
+8:41 newline
+9:1 word bare"set"
+9:5 word bare"-euo"
+9:10 word bare"pipefail"
+9:18 newline
+10:1 word bare"cp"
+10:4 word bare"-p"
+10:7 word bare"--"
+10:10 word bare"/srv/app/app.service"
+10:31 word bare"/etc/systemd/system"
+10:50 newline
+11:1 word bare"mv"
+11:4 word bare"--"
+11:7 word bare"/srv/app/app-cleanup"
+11:28 word bare"/etc/cron.d/app-cleanup"
+11:51 newline
+12:1 word bare"cp"
+12:4 word bare"-rT"
+12:8 word bare"--"
+12:11 word bare"/srv/app/lib"
+12:24 word bare"/usr/lib"
+12:32 newline
+13:1 word bare"ln"
+13:4 word bare"-sT"
+13:8 word bare"--"
+13:11 word bare"/etc/profile.d/app.sh"
+13:33 word bare"/etc/app-profile.sh"
+13:52 newline
+14:1 word bare"ln"
+14:4 word bare"-s"
+14:7 word bare"--"
+14:10 word bare"/usr/local/bin/app"
+14:29 word bare"/srv/app/bin-app"
+14:45 newline

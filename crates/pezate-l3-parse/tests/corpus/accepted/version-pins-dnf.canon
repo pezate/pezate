@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='install'
+readonly v2='openssl-3.0.7-27.el9'
+dnf "${v1}" -y "${v2}"

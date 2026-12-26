@@ -1,0 +1,63 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "unit-state:scenario-stop.service=inactive",
+        "unit-state:scenario-stop.socket=active"
+      ]
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "prop:scenario-stop.service:active-state=inactive",
+        "prop:scenario-stop.service:triggered-by=scenario-stop.socket",
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one:line:unit_can_be_triggered:scenario-stop.service",
+        "status-all:line:unit_can_be_triggered:scenario-stop.service",
+        "status-one-json:check-marks:scenario-stop.service=unit_can_be_triggered",
+        "status-all-json:check-marks:scenario-stop.service=unit_can_be_triggered",
+        "audit:check-marks:scenario-stop.service:mark=unit_can_be_triggered",
+        "audit:check-marks:scenario-stop.service:check=unit_inactive",
+        "audit:check-marks:scenario-stop.service:active-state=inactive",
+        "audit:check-marks:scenario-stop.service:plan-hash=sha256"
+      ],
+      "paths_absent": [
+        "status-one:line:unit_masked:*",
+        "status-one:line:unit_stopped_failed:*",
+        "status-all:line:unit_masked:*",
+        "status-all:line:unit_stopped_failed:*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning",
+        "audit:check-marks:scenario-stop.service:mark=unit_masked",
+        "audit:check-marks:scenario-stop.service:mark=unit_stopped_failed",
+        "audit:check-marks:scenario-stop.service:processes-read=*"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "check_marks[unit=scenario-stop.service,check=unit_inactive]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

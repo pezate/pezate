@@ -1,0 +1,52 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "a replacing file step that would be a hand-off, on a file with a user xattr, is refused at submit (has_xattr): nothing stored or written, the file keeps its content and its attribute",
+      "phases": {
+        "after_prepare": {
+          "paths_present": [
+            "hand-off-file:before-placed",
+            "hand-off-file:xattr-set"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "submit-refused:has_xattr",
+            "hand-off-file:no-folder",
+            "hand-off-file:start:target=before",
+            "hand-off-file:start:target-mode=0:0:644",
+            "hand-off-file:start:target-xattr=kept",
+            "hand-off-file:start:leftover=0"
+          ],
+          "paths_absent": [
+            "submitted",
+            "hand-off:stored",
+            "submit-refused:file_step_needs_helper",
+            "hand-off-file:start:target-xattr=lost"
+          ]
+        }
+      },
+      "audit_in_order": [
+        "plan_refused[code=has_xattr]"
+      ],
+      "audit_absent": [
+        "hand_off_stored",
+        "hand_off_fetched",
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "snapshot_recorded",
+        "package_apply_result"
+      ],
+      "plan_audit_in_order": [
+        "submit_failed[executor_code=has_xattr]"
+      ],
+      "plan_audit_absent": [
+        "plan_submitted",
+        "plan_stored_for_hand_off"
+      ]
+    }
+  ]
+}

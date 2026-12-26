@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/etc/app/version'
+readonly v4='listen'
+readonly v7='^ID='
+readonly v8='/etc/os-release'
+readonly v9='1'
+readonly v11='/etc/app/list'
+readonly v15='/etc/app/name'
+readonly v16='x'
+readonly v17='/etc/app/app.conf'
+f1() {
+  cat -- "${v1}"
+}
+f2() {
+  local v2="${1}"
+  local v3="$(cat -- "${v2}")"
+  grep -c -e "${v4}" -- "${v3}" || return "${?}"
+}
+v5="$(id -u)"
+v6="$(grep -e "${v7}" -- "${v8}" | head -n "${v9}")"
+v10="$(head -n "${v9}" -- "${v11}"; true)"
+v12="$(f1)"
+v13="$(v14="$(cat -- "${v15}")"; grep -c -e "${v16}" -- "${v14}")"
+f2 "${v17}"
+cat -- "${v5}" "${v6}" "${v10}" "${v12}" "${v13}"

@@ -1,0 +1,11 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_gpgv_rohome_probe": {
+      "state": "checked",
+      "paths_present": [
+        "probe:gpgvro:ran"
+      ]
+    }
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_unit_mark_setup": {
+      "state": "checked",
+      "paths_present": [
+        "failed-units=0"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "unit-state:scenario-failstop.service=failed"
+      ]
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "failed-units=1",
+        "prop:scenario-failstop.service:active-state=failed",
+        "prop:scenario-failstop.service:result=exit-code",
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one:line:unit_stopped_failed:scenario-failstop.service",
+        "status-all:line:unit_stopped_failed:scenario-failstop.service",
+        "status-one-json:check-marks:scenario-failstop.service=unit_stopped_failed",
+        "status-all-json:check-marks:scenario-failstop.service=unit_stopped_failed",
+        "audit:check-marks:scenario-failstop.service:mark=unit_stopped_failed",
+        "audit:check-marks:scenario-failstop.service:check=unit_inactive",
+        "audit:check-marks:scenario-failstop.service:active-state=failed",
+        "audit:check-marks:scenario-failstop.service:plan-hash=sha256",
+        "audit:check-marks:scenario-failstop.service:result=exit-code",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:events=1",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:mark=unit_stopped_failed",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:active-state=failed",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:result=exit-code",
+        "audit:check-marks:scenario-failstop.service:by:unit_stop:plan-hash=sha256",
+        "audit:check-marks:scenario-failstop.service:by:unit_inactive:events=2",
+        "audit:check-marks:scenario-failstop.service:by:unit_inactive:mark=unit_stopped_failed",
+        "audit:failed-units-excused-events=2",
+        "audit:failed-units-excused:check=failed_units_increased",
+        "audit:failed-units-excused:decision=own_stopped_units_not_counted",
+        "audit:failed-units-excused:unit=scenario-failstop.service",
+        "audit:failed-units-excused:failed-before=0",
+        "audit:failed-units-excused:failed-now=1",
+        "audit:failed-units-excused:failed-counted=0",
+        "audit:failed-units-excused:plan-hash=sha256",
+        "notice:kind=done",
+        "notice:done:code=unit_stopped_failed",
+        "notice:done:last-code=unit_stopped_failed",
+        "notify-journal:notifier:done:suffix=warnings-1-own-plan",
+        "notify-journal:notifier:done:ends-warnings-1-own-plan=yes",
+        "notify-journal:notifier:done:tolerant-grep=yes",
+        "notify-journal:exec:done:suffix=warnings-1-own-plan",
+        "notify-journal:exec:done:ends-warnings-1-own-plan=yes",
+        "notify-journal:exec:done:tolerant-grep=yes"
+      ],
+      "paths_absent": [
+        "status-one:line:unit_masked:*",
+        "status-one:line:unit_can_be_triggered:*",
+        "status-all:line:unit_masked:*",
+        "status-all:line:unit_can_be_triggered:*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning",
+        "audit:check-marks:scenario-failstop.service:mark=unit_masked",
+        "audit:check-marks:scenario-failstop.service:mark=unit_can_be_triggered",
+        "failed-units=0",
+        "audit:check-marks:scenario-failstop.service:processes-read=*",
+        "notice:*:names-unit",
+        "notice:done:code=unit_masked",
+        "notice:done:code=unit_can_be_triggered",
+        "audit:failed-units-excused:plan-hash=absent",
+        "audit:failed-units-excused:plan-hash=other",
+        "audit:failed-units-excused:unit=other",
+        "notify-journal:timed-out",
+        "notify-journal:notifier:done-lines=0",
+        "notify-journal:notifier:done:suffix=none",
+        "notify-journal:notifier:done:suffix=other",
+        "notify-journal:notifier:done:ends-warnings-1-own-plan=no",
+        "notify-journal:notifier:done:tolerant-grep=no",
+        "notify-journal:exec:done-lines=0",
+        "notify-journal:exec:done:suffix=none",
+        "notify-journal:exec:done:suffix=other",
+        "notify-journal:exec:done:ends-warnings-1-own-plan=no",
+        "notify-journal:exec:done:tolerant-grep=no"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "check_marks[unit=scenario-failstop.service,check=unit_stop]",
+    "failed_units_excused[check=failed_units_increased,decision=own_stopped_units_not_counted,failed_before=0,failed_now=1,failed_counted=0]",
+    "check_marks[unit=scenario-failstop.service,check=unit_inactive]",
+    "state_changed[from=running,to=verifying]",
+    "failed_units_excused[check=failed_units_increased,decision=own_stopped_units_not_counted,failed_before=0,failed_now=1,failed_counted=0]",
+    "check_marks[unit=scenario-failstop.service,check=unit_inactive]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

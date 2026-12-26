@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool mkdir
+tool systemctl
+tool tee
+builtin [[
+write exact >> "/etc/app/env"
+write exact mkdir "/etc/nginx/conf.d"
+write exact tee "/etc/nginx/conf.d/app.conf"
+data d1
+data d2
+data_write d1 tee "/etc/nginx/conf.d/app.conf"
+data_write d2 >> "/etc/app/env"
+unit reload "nginx.service"
+flag data_to_file

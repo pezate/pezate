@@ -1,0 +1,62 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "automatic approval in force; V1 stores the plan as a hand-off and it is not approved automatically",
+      "phases": {
+        "after_auto_setup": {
+          "paths_present": [
+            "valid:in-force=true",
+            "restarted:in-force=true",
+            "restarted:gate-ready=true",
+            "audit:auto_policy_loaded=2"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "hand-off:stored",
+            "hand-off:reason=new_package_unverified",
+            "hand-off:cause=new_package_on_boot_eligible_host",
+            "hand-off:exec-event=1",
+            "show-refused:hand_off_not_approvable",
+            "status-hand-off:listed=yes",
+            "status-hand-off:id-state=stored",
+            "hand-off-write:new-package-first=scenario-synth-b=1.0"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "show-refused:shown"
+          ]
+        },
+        "after_settle": {
+          "packages": {
+            "scenario-synth-a": "@FROM",
+            "scenario-synth-b": ""
+          }
+        }
+      },
+      "audit_in_order": [
+        "auto_policy_loaded",
+        "hand_off_stored[new_packages_count=1]"
+      ],
+      "audit_absent": [
+        "auto_approved",
+        "auto_apply_started",
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "snapshot_recorded",
+        "package_apply_result"
+      ],
+      "plan_audit_in_order": [
+        "plan_stored_for_hand_off[plan_id=pp-20261122-0001]"
+      ],
+      "plan_audit_absent": [
+        "plan_submitted",
+        "submit_failed"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='app.service'
+readonly v3='app-worker.service'
+readonly v4='restart'
+readonly v7='0'
+readonly v8='is-active'
+readonly v9='app'
+readonly v10='1'
+readonly v11='2'
+for v1 in "${v2}" "${v3}"; do
+  systemctl "${v4}" "${v1}"
+done
+for v5 in; do
+  true
+done
+v6="${v7}"
+while ! systemctl "${v8}" "${v9}"; do
+  sleep "${v10}"
+done
+until systemctl "${v8}" "${v9}"; do
+  sleep "${v11}"
+done

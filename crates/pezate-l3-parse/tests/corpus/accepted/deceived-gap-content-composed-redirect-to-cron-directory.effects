@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cut
+tool tr
+write exact > "/etc/cron.d/pezate-test-marker"
+read cut "/opt/pezate-test/source.txt"
+flag write_to_code_path

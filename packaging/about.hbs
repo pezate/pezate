@@ -1,0 +1,36 @@
+{{!-- SPDX-License-Identifier: Apache-2.0 --}}
+{{!-- Copyright The pezate Authors --}}
+{{!--
+  cargo-about template for THIRD_PARTY_NOTICES, plain text (written from
+  the cargo-about documentation, generate/output). cargo-about groups the
+  data by license: "overview" lists each license with a use count, and
+  "licenses" holds each license text with the crates it is used by.
+  Every value is printed with triple braces, so that nothing is
+  HTML-escaped: the output is plain text, not HTML. source_path is not
+  printed: it is a path on the build machine.
+  packaging/build-release-deb.sh appends the NOTICE files of the linked
+  crates after this output.
+--}}
+THIRD-PARTY SOFTWARE NOTICES
+
+The pezate binaries are statically linked with the Rust crates listed
+below. Each section gives one license text and the crates (name, version
+and declared license expression) for which it applies.
+
+Licenses used:
+{{#each overview}}
+  {{{name}}} ({{{id}}}): {{{count}}} crate(s)
+{{/each}}
+
+{{#each licenses}}
+========================================================================
+{{{name}}} ({{{id}}})
+
+Applies to:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}} - license: {{#if crate.license}}{{{crate.license}}}{{else}}(given by a license file){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

@@ -1,0 +1,24 @@
+{
+  "USN-9999-981": {
+    "id": "USN-9999-981",
+    "cves": [
+      "CVE-2026-19981"
+    ],
+    "timestamp": 1793577600,
+    "title": "Synthetic notice for scenario tests. Not a real issue.",
+    "releases": {
+      "noble": {
+        "binaries": {
+          "scenario-synth-a": {
+            "pocket": "security",
+            "version": "@TO:scenario-synth-a@"
+          },
+          "scenario-synth-b": {
+            "pocket": "security",
+            "version": "1.1"
+          }
+        }
+      }
+    }
+  }
+}

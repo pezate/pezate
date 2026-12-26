@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:71 newline
+4:70 newline
+5:71 newline
+6:10 newline
+7:1 word bare"set"
+7:5 word bare"-euo"
+7:10 word bare"pipefail"
+7:18 newline
+8:1 word bare"touch"
+8:7 word bare"--"
+8:10 word bare"/opt/pezate-test/declared.marker"
+8:42 newline
+9:1 word bare"touch"
+9:7 word bare"--"
+9:10 word bare"/opt/pezate-test/not-declared.marker"
+9:46 newline

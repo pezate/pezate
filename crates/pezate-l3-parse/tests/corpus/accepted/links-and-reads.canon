@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/app/app.conf'
+readonly v3='/opt/app/releases/2.1'
+readonly v4='/opt/app/current'
+readonly v5='/opt/app/shared/app.conf'
+readonly v6='/opt/app/current.conf'
+readonly v7='/tmp/app-link'
+readonly v9='5'
+readonly v10='/var/log/app.log'
+readonly v11='+2'
+readonly v12='listen'
+readonly v13='error'
+readonly v14='/var/log/app.old'
+readonly v15='/etc/app/a'
+readonly v16='/etc/app/b'
+readonly v17='/usr/bin/app'
+readonly v18='%s'
+readonly v19='/etc/app'
+readonly v20='./relative'
+readonly v21='/etc/app/hosts'
+readonly v22='/var/backups/app'
+readonly v23='/etc/app/old.conf'
+readonly v24='/etc/app/old.conf.bak'
+readonly v25='-'
+readonly v26='/dev/null'
+v1="${v2}"
+ln -sfT "${v3}" "${v4}"
+ln -s "${v5}" "${v6}"
+ln -s -- "${v1}" "${v7}"
+v8="$(readlink -f -- "${v4}")"
+cat -- "${v1}"
+head -n "${v9}" "${v10}"
+tail -n "${v11}" -- "${v10}"
+grep -q -- "${v12}" "${v1}"
+grep -c -e "${v13}" "${v10}" "${v14}"
+cmp -s "${v15}" "${v16}"
+sha256sum -- "${v17}"
+stat -c "${v18}" -- "${v17}"
+ls -l "${v19}"
+realpath -- "${v20}"
+wc -l < "${v21}"
+cp -a "${v19}" "${v22}"
+mv "${v23}" "${v24}"
+cat "${v25}" < "${v26}"
+cat -- "${v8}"

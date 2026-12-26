@@ -1,0 +1,113 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:kill",
+        "pkx:fault:watcher-started"
+      ]
+    },
+    "after_pkx_facts": {
+      "state": "awaiting_reboot",
+      "reason": "owner_changed_during_apply",
+      "paths_present": [
+        "pkx:bus:format=json",
+        "pkx:fault:watcher-ended",
+        "pkx:fault:trigger=seen",
+        "pkx:fault:postinst=started",
+        "pkx:fault:packagekitd-pid=found",
+        "pkx:fault:killed=yes",
+        "pkx:fault:result=seen",
+        "pkx:fault:result-code=owner_changed_during_apply",
+        "pkx:fault:leave-running-to=rolling_back",
+        "pkx:bus:owner:lost-during-apply=yes",
+        "pkx:apply-result:count=1",
+        "pkx:apply:code=owner_changed_during_apply",
+        "pkx:apply:started=true",
+        "pkx:apply:settled=false",
+        "pkx:apply:cancel-asked=false",
+        "pkx:bus:apply:count=1",
+        "pkx:bus:apply:flags=2",
+        "pkx:bus:apply:hint=interactive=false",
+        "pkx:state-to:rolling_back:owner_changed_during_apply",
+        "pkx:state-to:awaiting_reboot:owner_changed_during_apply",
+        "pkx:unexpected:total=1",
+        "pkx:unexpected:scenario-synth-a:version:1.0:none:1.1",
+        "pkx:unexpected-state:scenario-synth-a=half-configured",
+        "pkx:status-text:unexpected:scenario-synth-a:after=none:left=half-configured",
+        "pkx:status-json:unexpected:scenario-synth-a:after=null:after_state=half-configured",
+        "pkx:fault:dpkg-after-kill-2s=gone",
+        "pkx:fault:at-result-audit=not-clean",
+        "pkx:fault:at-result-status=install-ok-half-configured",
+        "pkx:fault:at-result-pm-proc=none",
+        "pkx:fault:at-leave-running-status=install-ok-half-configured",
+        "pkx:bus:apply:package=scenario-synth-a:1.1:info=12"
+      ],
+      "paths_absent": [
+        "pkx:bus:apply:count=[02-9]*",
+        "pkx:bus:apply:cancel-called",
+        "pkx:unexpected:none",
+        "pkx:unexpected-state:scenario-synth-a=none",
+        "pkx:unexpected-state:scenario-synth-a=unpacked",
+        "pkx:status-text:unexpected:scenario-synth-a:*:left=unpacked",
+        "pkx:status-json:unexpected:scenario-synth-a:*:after_state=unpacked",
+        "pkx:unexpected-state:*=other",
+        "pkx:status-text:none",
+        "pkx:status-text:unexpected:scenario-synth-a:*:left=none",
+        "pkx:status-json:none",
+        "pkx:status-json:unexpected=none",
+        "pkx:status-json:unexpected:*:after=missing:*",
+        "pkx:status-json:unexpected:*:after_state=missing",
+        "pkx:status-json:unexpected:*:after_state=null",
+        "pkx:status-json:unexpected:*:after_state=other",
+        "pkx:status-text:unexpected:*:left=other",
+        "pkx:bus:owner:gained=[1-9]*",
+        "pkx:bus:apply:exit=*"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "reason": "owner_changed_during_apply"
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    },
+    "after_pkx_boot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:boot:postinst-started=absent"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=running]",
+    "snapshot_recorded",
+    "package_apply_result[code=owner_changed_during_apply]",
+    "package_manager_wait[after=owner_changed_during_apply,result=free]",
+    "state_changed[from=running,to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[from=awaiting_reboot,to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "state_changed[to=done]",
+    "package_apply_result[code=ok]"
+  ],
+  "audit_chains": true
+}

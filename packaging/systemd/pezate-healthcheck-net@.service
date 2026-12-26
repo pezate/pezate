@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Runs the health-check profile %i, one run per start, reaching loopback
+# and nothing else: for the launcher's built-in HTTP check. Started only by
+# the executor for a config_test check (the generated polkit rules let the
+# executor's user start exactly pezate-healthcheck-net@<profile>.service,
+# verb "start", for each profile in [healthcheck] net_profiles). Static: no
+# [Install] section, never enabled, never started at boot.
+#
+# Installed as /usr/lib/systemd/system/pezate-healthcheck-net@.service.
+# The variant without network is pezate-healthcheck@.service; the two
+# differ only in the network lines and PEZATE_HEALTHCHECK_NET. The launcher
+# runs only an http profile here (net = true), never a command.
+#
+# What runs is defined by root in /etc/pezate/healthcheck.d/%i.toml; the
+# launcher checks the name again, refuses a profile file that is not
+# root's or that others can write, and runs the program without a shell
+# and with an empty environment except PATH. The executor reads only how
+# the run ended: exit 0 passes; a non-zero exit fails the check;
+# Result=timeout (TimeoutStartSec) is check_timeout.
+#
+# The instance name is passed as %i (still escaped), never %I: the
+# launcher refuses anything but [a-z0-9_-], so an escaped name such as
+# a\x2fb is refused rather than unescaped into a path.
+
+[Unit]
+Description=pezate: health check %i (loopback only)
+Documentation=https://github.com/pezate/pezate
+# Bounds a loop of checks; each procedure runs only a few.
+StartLimitIntervalSec=10min
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/pezate/pezate-healthcheck %i
+Environment=PEZATE_HEALTHCHECK_NET=1
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+# A hung check is stopped and counts as failed (Result=timeout). The stop
+# is short, so that the executor's wait (90 s) always sees systemd's end.
+TimeoutStartSec=60
+TimeoutStopSec=5
+UMask=0077
+
+# An unprivileged user allocated by systemd while the unit runs (uid
+# 61184..65519), with no capabilities. The name is fixed, so that
+# 90-pezate-deny.rules can name it: without User=, systemd derives a name
+# from "pezate-healthcheck@<profile>", which has an "@", and so hashes it.
+# The name must stay out of sysusers.d: an existing user of that name
+# would be used instead of a dynamic one. No PrivateUsers=: the launcher
+# checks that the profile file is owned by uid 0, which a user namespace
+# would show as nobody.
+DynamicUser=yes
+User=pezate-healthcheck
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Filesystem: everything read-only, no writable path. A config test that
+# insists on writing (a pid or log file) fails here and must be written
+# to avoid it (for example nginx -t -q with an error log on stderr).
+ProtectSystem=strict
+ProtectHome=yes
+# The check never reaches the system bus, so it can ask polkit or systemd
+# for nothing. "-": no error where a path does not exist.
+InaccessiblePaths=-/run/dbus/system_bus_socket -/var/run/dbus/system_bus_socket
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Network: the host's namespace, but IP only to and from loopback
+# (127.0.0.0/8 and ::1). The allow list is checked before the deny list,
+# so everything else is dropped. Verify on VM that a connection to a
+# non-loopback address of this host is refused.
+IPAddressAllow=localhost
+IPAddressDeny=any
+# Only the loopback interface, and no Unix sockets: in the host's
+# namespace, AF_UNIX would reach the host's abstract sockets. The check
+# makes no Unix socket; its output goes to the journal through the
+# descriptors systemd hands it.
+RestrictNetworkInterfaces=lo
+RestrictAddressFamilies=AF_INET AF_INET6

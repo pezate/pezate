@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+read cat ""
+read cat "\"q\""
+read cat "$x"
+read cat "a \"b\" c"
+read cat "a 'b' c"
+read cat "a\\b"
+read cat "abc"
+read cat "it's"
+read cat "litval"
+read cat "pvalq"
+read cat "val"
+read cat "val-"
+read cat "val-y"
+read cat "vallit"
+read cat "valval"

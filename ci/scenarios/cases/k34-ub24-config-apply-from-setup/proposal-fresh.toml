@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (k34, proposal for a host
+# with no pezate.toml: only keys the setup may set, the rest default;
+# no [host], since the setup may not declare the protection level).
+[allow]
+packages = ["nginx", "nginx-common"]
+units = ["nginx.service"]

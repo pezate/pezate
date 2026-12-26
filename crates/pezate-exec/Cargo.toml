@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-exec"
+description = "The executor's logic: states, checks before running, refused places and machine marks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-approval = { path = "../pezate-approval" }
+pezate-ipc = { path = "../pezate-ipc" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+# The resolution, its hash and the boot tables, shared with the root helpers.
+pezate-plan-input = { path = "../pezate-plan-input" }
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_derive = "1.0.195"
+serde_json = "1.0.111"
+
+[dev-dependencies]
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
+
+[lints]
+workspace = true

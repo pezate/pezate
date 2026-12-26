@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:86 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"cat"
+5:5 word bare"/etc/shadow"
+5:16 newline

@@ -1,0 +1,74 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_tdir_remove": {
+      "state": "verifying",
+      "paths_present": [
+        "tdir:before-mode=750",
+        "tdir:before-owner=root:pezate-exec",
+        "tdir:removed"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:state-id=5",
+        "step0:state-path=/",
+        "step0:state-matches-audit",
+        "default:differs-from-step0",
+        "default:is-rollback-new-default",
+        "helper:rolled_back",
+        "helper:new-default-id-is-default"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "before-reboot:tombstone-check",
+        "tdir:helper-code=rolled_back",
+        "tdir:tombstone-unwritten=dir_missing"
+      ],
+      "paths_absent": [
+        "tombstone-report=switched-without-tombstone-unreported"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "landing:rollback-result=rolled_back",
+        "landing:subvolid-matches-new-default-id"
+      ]
+    },
+    "after_tdir_after": {
+      "paths_present": [
+        "tdir:after-done"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=done]"
+  ],
+  "audit_chains": true
+}

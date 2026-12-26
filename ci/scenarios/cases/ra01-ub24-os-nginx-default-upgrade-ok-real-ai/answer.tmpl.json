@@ -1,0 +1,1 @@
+{"text": "{\"created_at\":\"@NOW@\",\"expires_at\":\"@EXPIRES@\",\"explain\":\"Not used: this case asks a real AI endpoint, nothing is recorded.\",\"host_id\":\"@HOST_ID@\",\"inventory_hash\":\"@INVENTORY_HASH@\",\"plan_id\":\"@PLAN_ID@\",\"schema\":\"procedure/v1\",\"steps\":[{\"op\":\"snapshot\"}]}", "input_tokens": 0, "output_tokens": 0}

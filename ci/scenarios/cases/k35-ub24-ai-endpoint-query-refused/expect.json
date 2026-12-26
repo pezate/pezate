@@ -1,0 +1,70 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_endpoint_query": {
+      "state": "checked",
+      "paths_present": [
+        "dry:rc=4",
+        "dry:code=config_invalid",
+        "dry:detail=ai_endpoint_query",
+        "dry:field=ai.endpoint",
+        "apply:rc=4",
+        "apply:code=config_invalid",
+        "apply:detail=ai_endpoint_query",
+        "apply:field=ai.endpoint",
+        "apply:etc-unchanged",
+        "planner:status=1",
+        "planner:refused:ai_endpoint_query",
+        "planner:refused-field:ai.endpoint",
+        "exec-state:active=failed",
+        "exec-state:status=4",
+        "exec-refused:config_invalid",
+        "exec-refused:config_invalid:ai_endpoint_query",
+        "exec-refused-field:ai.endpoint"
+      ],
+      "paths_absent": [
+        "dry:rc=0",
+        "apply:rc=0",
+        "apply:etc-changed",
+        "planner:request-written",
+        "exec-state:active=active"
+      ]
+    },
+    "after_endpoint_fragment": {
+      "state": "checked",
+      "paths_present": [
+        "dry:rc=4",
+        "dry:code=config_invalid",
+        "dry:detail=ai_endpoint_query",
+        "dry:field=ai.endpoint",
+        "apply:rc=4",
+        "apply:code=config_invalid",
+        "apply:detail=ai_endpoint_query",
+        "apply:field=ai.endpoint",
+        "apply:etc-unchanged",
+        "planner:status=1",
+        "planner:refused:ai_endpoint_query",
+        "planner:refused-field:ai.endpoint",
+        "exec-state:active=failed",
+        "exec-state:status=4",
+        "exec-refused:config_invalid",
+        "exec-refused:config_invalid:ai_endpoint_query",
+        "exec-refused-field:ai.endpoint"
+      ],
+      "paths_absent": [
+        "dry:rc=0",
+        "apply:rc=0",
+        "apply:etc-changed",
+        "planner:request-written",
+        "exec-state:active=active"
+      ]
+    },
+    "after_endpoint_restore": {
+      "state": "checked",
+      "paths_present": [
+        "restore:apply-rc=0",
+        "exec-state:active=active"
+      ]
+    }
+  }
+}

@@ -1,0 +1,3035 @@
+.\" SPDX-License-Identifier: Apache-2.0
+.\" Copyright The pezate Authors
+.\"
+.\" Hand-written; the date below is fixed for reproducible builds.
+.\" crates/pezate-config-apply/tests/man.rs checks this page against the code.
+.TH PEZATE-CONFIG-APPLY 8 2026-11-29 "pezate" "System Administration"
+.SH NAME
+pezate\-config\-apply \- generate the polkit rules of pezate from its configuration
+.SH SYNOPSIS
+.B pezate\-config\-apply
+.RB [ \-\-dry\-run ]
+.RB [ \-\-needrestart\-list\-only ]
+.br
+.B pezate\-config\-apply
+.RB [ \-\-dry\-run ]
+.B \-\-only\-if\-unchanged
+.br
+.B pezate\-config\-apply \-\-from\-setup
+.br
+.B pezate\-config\-apply \-\-auto\-policy
+.br
+.B pezate\-config\-apply \-\-help
+.SH DESCRIPTION
+.B pezate\-config\-apply
+turns the allowlist and the health-check profiles of
+.I /etc/pezate/pezate.toml
+into the polkit rules that let the executor, user
+.BR pezate\-exec ,
+restart and reload the allowlisted units, stop those of them that are not
+protected-stop units (remote and console logins, network, firewall, cloud
+agents: the same check the executor makes), and start the health-check
+unit of each configured profile.
+Root runs it after every change to the configuration:
+.PP
+.RS
+.B sudo pezate\-config\-apply
+.RE
+.PP
+Until it has been run for the current configuration, the executor refuses
+new runs and approvals, and
+.B pezate status
+says so.
+The package scripts do not run it on a first install; on an upgrade they
+run it with
+.B \-\-only\-if\-unchanged
+when
+.I /etc/pezate/polkit\-applied
+exists.
+.PP
+It refuses to run unless the effective user id is 0.
+It then:
+.IP 1. 4
+reads
+.I /etc/pezate/pezate.toml
+(not a symbolic link, owned by root, not writable by group or others, and
+readable by everyone: it is
+.B root:root
+mode 0644 and holds no secrets) and validates it as the executor does;
+a file that group or others cannot read is refused as
+.B config_invalid
+with
+.BR config_not_world_readable ,
+and a secret written in it as
+.B config_invalid
+with
+.BR secret_in_config ,
+and an
+.B ai.endpoint
+that contains
+.B ?
+or
+.B #
+(a query or a fragment, which could carry a secret) as
+.B config_invalid
+with
+.B ai_endpoint_query
+and the field
+.BR ai.endpoint ;
+.IP 2. 4
+reads every configured health-check profile in
+.I /etc/pezate/healthcheck.d/
+with the launcher's own rules and checks that its form agrees with
+.B net_profiles
+(otherwise
+.B healthcheck_profile_invalid
+with
+.BR net_does_not_match_config ),
+that the file is readable by others, as the health-check units read it as
+a dynamic user (otherwise
+.B healthcheck_profile_invalid
+with
+.BR profile_not_world_readable ),
+and for an HTTPS profile with
+.B ca_file
+checks that file as the launcher reads it (see
+.BR "HTTPS HEALTH CHECKS" );
+.IP 3. 4
+with
+.B webhook = true
+in
+.BR [notify] ,
+reads and checks the webhook's URL and key files as the notifier does
+(owned by root, group
+.BR pezate\-notify ,
+mode 0640 or stricter, not a symbolic link, the URL's host allowed, the key
+long enough); this step is skipped with
+.BR \-\-only\-if\-unchanged ;
+.IP 4. 4
+with
+.BR \-\-only\-if\-unchanged ,
+checks
+.I /etc/pezate/polkit\-applied
+(see that option);
+.IP 5. 4
+reads the template
+.IR /usr/share/pezate/polkit/pezate\-config.rules.in ,
+checks its version and its placeholders, fills in each value as a JSON
+array, and refuses a result in which a placeholder remains;
+.IP 6. 4
+checks every file it will write, then writes
+.I /etc/polkit\-1/rules.d/50\-pezate.rules
+and
+.I /etc/pezate/polkit\-applied
+(and, if asked, the needrestart drop-in) by atomic rename, owned
+root:root, mode 0644, and prints each path written, the hash of the
+rules and the line
+.B "rules\-dir\-owner: root"
+or
+.B "rules\-dir\-owner: polkitd"
+(see
+.BR "The polkit rules directory" ).
+.PP
+The executor reads the configuration only when it starts, and until it
+is restarted after a change
+.B pezate status
+shows
+.BR executor_config_stale .
+After the files are written, the tool asks the running executor (read
+only, on its admin socket) which configuration it loaded and whether a
+procedure is running.
+When the executor still uses another configuration than the file, the
+tool asks
+.PP
+.RS 4
+.nf
+The executor still uses the previous settings. Restart it now so they take effect? [Y/n]
+.fi
+.RE
+.PP
+Enter alone or
+.B y
+restarts it;
+.BR n ,
+.BR N ,
+.B no
+and the end of input do not, and any other answer asks again, at most
+three times.
+The question is asked only when standard input and standard output are
+both terminals and the executor says that no procedure is running or
+rolling back, and never with
+.BR \-\-only\-if\-unchanged .
+Otherwise, and after any answer but yes, the tool restarts nothing and
+its last line is
+.PP
+.RS 4
+.nf
+The executor still uses the previous settings. When no procedure is running (pezate status), run: sudo systemctl restart pezated\-exec
+.fi
+.RE
+.PP
+After a yes it asks the executor once more, since a procedure may have
+started meanwhile (an executor stopped while a procedure runs rolls that
+procedure back at its next start); when one is running by then, or the
+executor no longer answers, it restarts nothing and prints the line
+above.
+Otherwise it prints
+.B "Restarting the executor."
+and runs
+.B /usr/bin/systemctl restart pezated\-exec.service
+(no shell, a fixed
+.B PATH
+as the only environment variable, no input; the program and every
+directory above it must be root's and not writable by group or others).
+Since systemd counts the unit as started as soon as its process exists,
+the tool then asks the executor itself again, at once and after each
+pause of a second for at most 10 seconds, which configuration it
+loaded.
+When it answers with the hash of the file just written, the last line
+is
+.PP
+.RS 4
+.nf
+The executor restarted and uses the new settings.
+.fi
+.RE
+.PP
+When the restart failed (its exit status is printed first), when the
+executor answers with another configuration, or when it does not
+answer in that time, the tool runs
+.B /usr/bin/systemctl is\-active pezated\-exec.service
+once, the same way, and its last line is
+.PP
+.RS 4
+.nf
+The executor did not restart (systemctl reported \fIstate\fP). Check it with systemctl status pezated\-exec, then run sudo systemctl restart pezated\-exec.
+.fi
+.RE
+.PP
+where
+.I state
+is the word
+.B is\-active
+printed
+.RB ( active ,
+.BR reloading ,
+.BR inactive ,
+.BR failed ,
+.BR activating ,
+.B deactivating
+or
+.BR maintenance ),
+or
+.B unknown
+for anything else.
+Two lines go to the system log
+.RI ( /dev/log ,
+.BR authpriv.notice ):
+.B "config\-apply is restarting pezated\-exec after a settings change"
+before the restart, and after it
+.B "config\-apply restarted pezated\-exec after a settings change result=ok"
+or
+.BR "config\-apply restarted pezated\-exec after a settings change result=failed state=\fIstate\fP" .
+The exit status of the tool does not depend on the question or on the
+restart.
+When the executor gives no answer (it is not running, or too slow), the
+tool asks nothing and its last line (with
+.B \-\-only\-if\-unchanged
+too) is
+.PP
+.RS 4
+.nf
+pezate could not ask the executor which settings it uses. If they changed, run sudo systemctl restart pezated\-exec when no procedure is running (pezate status shows it).
+.fi
+.RE
+.PP
+An executor that already uses the file as it is, or whose answer does
+not say which configuration it loaded, adds no line.
+With
+.B \-\-dry\-run
+and after a refusal none of this happens.
+.PP
+It does not create
+.IR /etc/polkit\-1/rules.d ,
+reads no environment variable (except the one of
+.BR \-\-from\-setup ),
+does not use the working directory and uses no network.
+It does not restart or reload polkit; when polkit does not pick up the new
+rules by itself, reload it with
+.BR "systemctl reload polkit" .
+.PP
+When the kernel answers
+.BR openat2 (2)
+with ENOSYS (an old kernel or a seccomp filter), the files are opened one
+path component at a time with the same checks, and one line starting with
+.B "pezate\-config\-apply: note: openat2_fallback:"
+goes to standard error.
+The exit status does not change.
+.PP
+With
+.BR \-\-from\-setup ,
+the guided first-time setup hands its proposed configuration to this
+tool, which shows the change on the terminal, asks root to approve it,
+and then writes it and does steps 5 and 6 above; see
+.BR "GUIDED SETUP" .
+.SS The polkit rules directory
+.I /etc/polkit\-1
+and
+.I /etc/polkit\-1/rules.d
+are opened without following a link, the second through the first.
+.I /etc/polkit\-1
+must be owned by root, group root
+.RB ( polkit_dir_wrong_owner ),
+and not writable by group or others
+.RB ( polkit_dir_writable_by_others ).
+.I /etc/polkit\-1/rules.d
+is accepted in exactly two shapes:
+.IP root 4
+owned by root and not writable by group or others; group read is
+fine, as in
+.B root:polkitd
+mode 0750;
+.IP polkitd 4
+owned by the user
+.B polkitd
+of
+.IR /etc/passwd ,
+looked up by name, group root, mode exactly 0700, as the polkitd
+package of Debian 12 ships it.
+The uid must be a system uid: not 0 and at most
+.B SYS_UID_MAX
+of
+.I /etc/login.defs
+(999 when the file is missing, cannot be read with the checks below or
+gives no well-formed value; with several, the smallest).
+.PP
+Any other owner, or the
+.B polkitd
+owner with another group, is
+.BR rules_dir_wrong_owner ;
+an accepted owner with another mode is
+.BR rules_dir_wrong_mode .
+.I /etc/passwd
+is read only when the directory is not root's.
+Both files are read as the other inputs are (no link, owned by root, not
+writable by group or others; at most 4 MiB and 256 KiB); a line that is
+not well formed is skipped, and a
+.I /etc/passwd
+with more than one
+.B polkitd
+line gives no user.
+The accepted shape is printed and recorded in
+.I /etc/pezate/polkit\-applied
+as its line
+.BR rules\-dir\-owner .
+The files are written into the directory as in step 6, whichever the
+shape.
+.SH OPTIONS
+Each option may be given once.
+.TP
+.B \-\-dry\-run
+Check everything and print what would be written, each file under a line
+.BI "=== would write " path " (mode 0644, owner root:root)" ,
+then
+.BR "=== dry run: nothing was changed" .
+Nothing is written.
+It also needs root.
+.TP
+.B \-\-needrestart\-list\-only
+Also write
+.IR /etc/needrestart/conf.d/pezate.conf ,
+which sets needrestart to list the services that need a restart instead of
+restarting them.
+Off by default.
+Refused with
+.B needrestart_not_installed
+when
+.I /etc/needrestart/conf.d
+does not exist.
+Not accepted together with
+.BR \-\-only\-if\-unchanged .
+.TP
+.B \-\-only\-if\-unchanged
+The upgrade path.
+Write only when
+.I /etc/pezate/polkit\-applied
+exists, parses and records the configuration input of the current
+configuration (allow.units and the health-check profiles), so that only
+the template or the stop list this version derives from allow.units may
+have changed.
+Otherwise write nothing and exit with status 8.
+.TP
+.B \-\-from\-setup
+The last step of the guided first-time setup, executed by the setup's
+root launcher; not meant to be typed by hand.
+It reads the setup's proposal from standard input, asks on
+.I /dev/tty
+and writes only what root approved there; see
+.BR "GUIDED SETUP" .
+Accepted only on its own.
+.TP
+.B \-\-auto\-policy
+Make the signed automatic-approval policy, the only way to make one
+(the guided setup does not sign a policy), on a host whose
+.I /etc/pezate/pezate.toml
+declares
+.B protection_level = \(dqPL0\(dq
+in
+.B [host]
+and uses
+.B backend = \(dqsnapper\(dq
+in
+.BR [snapshot] ,
+for the person who ran
+.B sudo
+.RB ( SUDO_UID ),
+whose approval key must be in
+.IR /etc/pezate/signers.d .
+Run it as
+.BR "sudo pezate\-config\-apply \-\-auto\-policy" ;
+it needs a terminal
+.RI ( /dev/tty ).
+It shows the policy in place, if any, and the whole new policy, asks
+.B y
+(any other answer writes nothing:
+.BR declined ),
+has the person's key sign it, checks the signature and places it,
+replacing the one in place only after that
+.BR y ;
+see
+.BR "Automatic approval" .
+It is also how a policy is renewed before it ends, or after automatic
+approval stopped.
+Signing a policy is your approval, given in advance, of every procedure
+it covers; pezate does not ask you again before it applies them.
+A rollback itself can fail.
+Refused on a host not declared Protect\-0
+.RB ( auto_not_pl0 ),
+and when started with a file descriptor open other than 0, 1 and 2
+.RB ( auto_fd_inherited ;
+.B sudo
+closes the others).
+There is no option to answer for the person.
+Accepted only on its own.
+.TP
+.B \-\-help
+Print the usage text and exit with status 0.
+Accepted only on its own.
+.SH GUIDED SETUP
+.B pezate\-config\-apply \-\-from\-setup
+is the end of the guided first-time setup that runs as root.
+The setup's root launcher,
+.BR pezate\-setup\-root ,
+executes it with the setup's proposal, the bundle, on standard input
+(fd 0, a pipe) and with the setup lock still held; people do not type
+it.
+Once the bundle is read, the fixed lines of its root screen and its last
+lines follow the language chosen in the setup (this page shows them in
+English); lines before that, and every other mode, stay English.
+To change a configuration that exists, edit
+.I /etc/pezate/pezate.toml
+and run
+.B sudo pezate\-config\-apply
+instead.
+The
+.B pezate
+command starts the guided setup when run with no arguments, until a
+configuration has been applied on this host, or as
+.BR "pezate setup" ;
+see
+.BR pezate (1)
+and
+.I /usr/libexec/pezate/pezate\-setup\-root
+in
+.BR FILES .
+.PP
+The bundle is one JSON object with exactly the keys below.
+Any other key, a repeated key, a missing key or a value of another
+form is refused as
+.BR bundle_invalid ,
+with no detail, since the bytes may hold the key.
+The bundle is read from fd 0 only, through a descriptor of its own and
+not through a buffer that is kept, at most 64 KiB (65536 bytes); a
+longer one is refused as
+.BR bundle_too_large .
+The only other inherited descriptor read is fd 3, the launcher's own
+frame (see
+.BR "The approval key and the group" );
+the one named by
+.B PEZATE_SETUP_LOCK_FD
+is only compared with the lock file (step 3).
+When fd 3 is open but is not a pipe (for example a file given with
+.B 3<
+when root runs this tool by hand), the run is refused as
+.B launcher_invalid
+with the detail
+.BR unreadable ;
+close it
+.RB ( 3<&\- )
+to run with no key and no group step.
+.TP
+.B base_sha256
+The hash of the
+.I pezate.toml
+the proposal was made from:
+.B sha256:
+followed by 64 lowercase hexadecimal digits, or
+.B none
+when there was no file.
+.TP
+.B config_toml
+The proposed
+.IR pezate.toml .
+Only printable ASCII (0x20 to 0x7e) and the newline are accepted; any
+other byte is refused as
+.B bundle_invalid
+with the detail
+.BR config_toml_bytes ,
+so that nothing is written that the diff on the terminal cannot show.
+Only its values are used: the file written is rendered from them (see
+step 10a).
+.TP
+.B language
+The language of the AI's answers, one of
+.BR en ,
+.BR zh ,
+.BR fr ,
+.BR de ,
+.BR es ,
+.BR ja ,
+.B ko
+or
+.BR other .
+It must be the
+.B ai.language
+of
+.BR config_toml ,
+or the bundle is refused as
+.BR bundle_invalid .
+.TP
+.B ai_key
+Optional.
+The AI key: 1 to 512 bytes of printable ASCII without spaces.
+It is not printed, sent to the system log or put in an error, and
+the memory that held it and the bundle is overwritten with zeros when it
+is no longer used (as far as the program can: a key with JSON escapes
+passes through the JSON reader's own buffer).
+.PP
+The steps, in this order; each refusal writes nothing, unless said
+otherwise:
+.IP 1. 4
+it refuses unless the effective user id is 0
+.RB ( not_root );
+.IP 2. 4
+it sets the core file size limit (RLIMIT_CORE) to 0 and makes the
+process not dumpable, as the bundle may hold the key
+.RB ( harden_failed ),
+and reads the clock
+.RB ( clock_invalid );
+.IP 3. 4
+it takes the setup lock,
+.IR /run/pezate\-setup.lock :
+opened without following links, created with mode 0600 when missing,
+and a regular file of root with no permission bits for group or others
+.RB ( lock_unsafe ).
+When
+.B PEZATE_SETUP_LOCK_FD
+is set, as the launcher sets it, its value must be a descriptor number
+above 2 that refers to the same file
+.RB ( lock_unsafe );
+the lock then counts as held only when
+.I /proc/locks
+shows the exclusive lock on that file held by this process.
+The lock is then moved from that inherited descriptor to this tool's
+own, which is closed on exec: a copy of the inherited descriptor is
+taken with
+.BR pidfd_getfd (2)
+from this process itself, unlocked, and this tool's descriptor takes the
+lock; when another process takes the lock in that moment, the run stops
+with
+.B setup_busy
+before anything is written.
+So the programs this tool runs
+.RB ( usermod (8),
+.BR gpasswd (1)),
+which still inherit fd 3 (read to its end by then) and the inherited
+descriptor, cannot keep the lock after this tool ends.
+Where the kernel does not allow
+.BR pidfd_getfd (2),
+the inherited descriptor keeps the lock, as before.
+A lock held by another process is
+.BR setup_busy .
+This is the only environment variable read;
+.IP 4. 4
+it opens
+.I /etc/pezate
+.RB ( config_not_found )
+and, when the setup marker
+.I /etc/pezate/polkit\-applied
+exists (a configuration was applied before, by hand or by an earlier
+setup), prints on standard output
+.RS
+.PP
+pezate: a configuration already exists; to change it, edit /etc/pezate/pezate.toml and run: sudo pezate\-config\-apply
+.RE
+.IP "" 4
+and refuses with
+.BR setup_already_done ;
+.IP 5. 4
+it reads the bundle from fd 0 and parses it, refusing unknown keys
+(see above), then the launcher's frame from fd 3
+.RB ( launcher_invalid ;
+see
+.BR "The approval key and the group" );
+.IP 6. 4
+it reads the current
+.I /etc/pezate/pezate.toml
+with the checks of step 1 of
+.B DESCRIPTION
+(a missing file is allowed) and refuses unless
+.B base_sha256
+is its hash, or
+.B none
+when there is no file
+.RB ( config_changed_since_setup );
+.IP 7. 4
+it parses the current file and the proposed one as for the hand-written
+path; the current file is refused as
+.BR config_invalid ,
+the proposed one as
+.B setup_config_invalid
+with the same detail and field;
+.IP 8. 4
+it compares the two configurations, the proposed one with the built-in
+defaults when there is no current file, and refuses a change to a key
+that the setup may not change
+.RB ( setup_field_not_allowed ,
+with the key or the table name as the detail; see below), and takes
+the protection level only on the terms of
+.B The protection level
+below
+.RB ( protection_level_not_offered );
+.IP 9. 4
+it refuses the proposed
+.B [ai]
+table unless the planner's checks accept it
+.RB ( setup_ai_refused ,
+with the check's code and field); the hand-written path only warns
+.RB ( ai_config_refused );
+.IP 10. 4
+it refuses a
+.B language
+that is not the proposed
+.B ai.language
+.RB ( bundle_invalid );
+.IP 10a. 4
+it renders the
+.I pezate.toml
+it will write from the values just checked, in the layout the setup
+always writes: the line
+.RS
+.PP
+.EX
+# Written by pezate setup. See /usr/share/doc/pezate/pezate.toml.example.
+.EE
+.RE
+.IP "" 4
+then every table in a fixed order, every key of each table, and lists
+one entry per line.
+Only the values are written; comments, blank lines and the order of
+.B config_toml
+are not carried over.
+The rendered file must read back as exactly the values the change on
+the terminal is built from; otherwise the run is refused as
+.B setup_config_invalid
+with the detail
+.B render_differs
+(and the field, when known), for example for a
+.B host.protection_level
+that is kept but is not a valid level;
+.IP 11. 4
+with a person on fd 3, it checks them, their key,
+.I /etc/pezate/signers.d
+and the group
+.B pezate\-admin
+.RB ( approver_refused ,
+.BR launcher_invalid ,
+.BR signer_exists ,
+.BR signers_invalid ,
+.BR signers_not_default ,
+.BR admin_group_missing ;
+see
+.BR "The approval key and the group" ),
+then refuses a change with more than 20 lines asked one at a time:
+the marked lines, the line of
+.B host.protection_level
+(marked or not), and the
+.BR [APPROVER] ,
+.BR [GROUP] ,
+.B [SNAPPER]
+and
+.B [RESTART]
+lines
+.RB ( too_many_marks );
+.IP 12. 4
+it checks the place of the AI key.
+With
+.BR ai_key ,
+.I /etc/pezate/ai.d
+must exist
+.RB ( ai_key_dir_missing ),
+not be a symbolic link and be owned by root:root with mode 0700, and a
+key file placed there must be a regular file of root that this tool can
+read back, so that it can be put back if a later write fails; otherwise
+.BR ai_key_file_mode .
+Without
+.BR ai_key ,
+a key file that is not a regular file of root:root with mode 0600 or
+0400 is
+.BR ai_key_file_mode ,
+and an
+.B ai.endpoint
+with no key placed is
+.BR ai_key_not_placed ;
+.IP 13. 4
+it runs every check and builds every file of steps 2, 3, 5 and 6 of
+.B DESCRIPTION
+for the proposed configuration, before anything is asked, with the same
+refusals, and reads the current polkit rules with the checks of step 16,
+so that a rules file that could not be put back is refused with the
+same code before any question;
+.IP 14. 4
+it opens
+.IR /dev/tty ,
+which must be a character device
+.RB ( no_terminal ),
+and shows the change there (see
+.BR "The approval" );
+an answer of
+.B n
+or the end of input writes nothing
+.RB ( declined );
+.IP 15. 4
+it turns off the terminal's signal characters (ISIG), so that Ctrl-C
+does not stop the writes, and checks again that
+.B base_sha256
+is the hash of the current file
+.RB ( config_changed_since_setup )
+and that the marker does not exist
+.RB ( setup_already_done );
+.IP 16. 4
+it reads the current polkit rules,
+.IR /etc/polkit\-1/rules.d/50\-pezate.rules ,
+if there are any, again, without following a link, so that they can be
+put back if a later step fails; they may have changed since step 13.
+A file that is not a regular file
+.RB ( not_regular ),
+not owned by root
+.RB ( wrong_owner ),
+writable by group or others
+.RB ( writable_by_others )
+or larger than 1 MiB
+.RB ( too_large )
+is refused before anything is written;
+.IP 17. 4
+with
+.BR ai_key ,
+it writes
+.I /etc/pezate/ai.d/api\-key
+by atomic rename, root:root, mode 0600, prints
+.B wrote /etc/pezate/ai.d/api\-key (mode 0600; the key is not shown)
+and checks the file again: type, owner, group, mode 0600, and that the
+planner finds the key placed
+.RB ( ai_key_file_mode );
+.IP 17a. 4
+with a key to register, it writes
+.IB /etc/pezate/signers.d/ name .pub
+(root:root, mode 0644; the directory is made root:root 0755 when
+missing, and taken away again if this or any later step fails, but
+only when it is still the directory this run made, by device and inode,
+and empty) and
+prints
+.BI "wrote /etc/pezate/signers.d/" name .pub\fR.\fP
+The executor reads every name in
+.IR signers.d ,
+so no temporary name is made there: the file is made unnamed in
+.I signers.d
+.RB ( O_TMPFILE ,
+see
+.BR open (2)),
+written and synced, and only then given its name with
+.BR linkat (2),
+first through its own descriptor
+.RB ( AT_EMPTY_PATH ,
+which root may use), and, where the kernel refuses that, through
+.IR /proc/self/fd .
+Where the file system has no
+.BR O_TMPFILE ,
+it is written as a temporary file in
+.I /etc/pezate
+and moved in with
+.BR renameat2 (2)
+and
+.BR RENAME_NOREPLACE .
+Either way a file of that name is not replaced, also one that appeared
+a moment before
+.RB ( signer_exists ),
+and a crash leaves no file in
+.IR signers.d ;
+.IP 18. 4
+when the change is not empty or there was no
+.IR pezate.toml ,
+it writes a copy of the current file (if any) as
+.I /etc/pezate/pezate.toml.before\-setup
+and, after checking
+.B base_sha256
+once more,
+.I /etc/pezate/pezate.toml
+(the file rendered in step 10a),
+both root:root mode 0644 by atomic rename; an unchanged file is left as
+it is.
+When the second check fails, the copy stays and
+.I pezate.toml
+is not written;
+.IP 18a. 4
+with a person to add, it runs
+.B /usr/sbin/usermod \-a \-G pezate\-admin \-\- \fIname\fP
+(no shell, an environment of
+.B PATH
+only, its output not shown), reads
+.I /etc/group
+again and checks that the person is a member
+.RB ( group_add_failed ),
+and prints
+.BI "added " name " to the group pezate\-admin" \fR;\fP
+.IP 18b. 4
+on a configuration at Protect\-0 or Protect\-1 with
+.B snapshot.backend = \(dqsnapper\(dq
+where root itself reads
+.I /
+as btrfs and finds snapper, with
+.B pezate\-exec
+a system user (uid 100 to 999) in
+.IR /etc/passwd ,
+the snapper step, each part a marked line
+.B [SNAPPER]
+asked with its own
+.BR y .
+The configuration used is the one named by
+.B snapshot.config
+only when root finds that name in
+.IR /etc/snapper/configs ;
+the bundle's name is never passed to snapper.
+When it is not there and the name is
+.BR root ,
+it runs
+.B /usr/bin/snapper \-c root create\-config /
+and then
+.B /usr/bin/snapper \-c root set\-config TIMELINE_CREATE=no
+(the timeline is turned off only on a configuration this run created).
+.B snapper create\-config
+also adds the configuration name to
+.B SNAPPER_CONFIGS
+in
+.IR /etc/default/snapper ,
+even when it fails; so when
+.I /etc/snapper/configs
+does not exist, there is no snapper step (pezate does not create the
+directory), and the screen says to set it up by hand.
+A configuration whose
+.B SUBVOLUME
+is not
+.B \(dq/\(dq
+is not used.
+Then it adds
+.B pezate\-exec
+to the configuration's
+.BR ALLOW_USERS ,
+keeping the names listed, with
+.B /usr/bin/snapper \-c \fIname\fP set\-config \(dqALLOW_USERS=\fIusers\fP pezate\-exec\(dq
+(one argument, no shell, an environment of
+.B PATH
+only, no input), and reads the file back
+.RB ( snapper_failed ).
+.B ALLOW_USERS
+lets pezate\-exec create, delete, undochange and rollback snapshots
+of
+.I /
+with that configuration (snapper(8), PERMISSIONS).
+.B SYNC_ACL
+is never changed.
+An
+.B ALLOW_USERS
+line of any form but
+.B ALLOW_USERS=\(dq\fIname name ...\fP\(dq
+(names of lower-case letters, digits,
+.BR _ ,
+.BR \- ,
+.BR . ,
+separated by one space) is left alone, and the screen shows the
+command to run by hand instead.
+Before snapper runs,
+.I /usr/bin/snapper
+is looked at again, with every directory above it
+.RI ( / ,
+.IR /usr ,
+.IR /usr/bin ):
+each must be root's and not writable by group or others.
+When a later step fails,
+.B ALLOW_USERS
+is set back to the names before, and a configuration this run created
+is kept (the next run uses it); the failure lines end with
+.BR "kept: the snapper configuration root (created by this setup)" ;
+.IP 18c. 4
+it restarts the executor, a marked line
+.B "+ restart pezated\-exec.service [RESTART]"
+asked on its own
+on every run, last among the marked lines, since the executor reads
+its configuration only when it starts:
+.B /usr/bin/systemctl restart pezated\-exec.service
+and then asks
+.B /usr/bin/systemctl is\-active
+about
+.B pezated\-exec.service
+(quiet: only its exit status is read)
+at once and after each second, for at most 10 seconds (no shell, an
+environment of
+.B PATH
+only, no input; before each run,
+.I /usr/bin/systemctl
+and every directory above it are looked at as for snapper), and prints
+.BR "restarted pezated\-exec.service" .
+It comes before the polkit rules and the marker: the executor that ran
+before the setup finds no marker, so it accepts no approval, and the
+one that finds the marker started on the files written above.
+When the restart fails or the executor is not active in time, nothing
+is undone and the setup goes on (see step 21);
+.IP 19. 4
+it writes the polkit rules and the marker
+.I /etc/pezate/polkit\-applied
+as in step 6 of
+.BR DESCRIPTION ,
+also for an empty change, so that the setup is finished.
+When one of steps 15 to 19 fails (the restart of step 18c never counts
+as failing here), the files written so far are put
+back, the person is taken out of the group again with
+.B /usr/bin/gpasswd \-d \fIname\fP \-\- pezate\-admin
+and the public key removed (with
+.I signers.d
+when this run made it) (see
+.BR "When a step after the approval fails" ).
+Then the terminal's signal characters are turned back on (also when a
+step failed);
+.IP 20. 4
+it sends one line to the system log
+.RI ( /dev/log ,
+facility authpriv, level notice, tag
+.BR pezate\-config\-apply ):
+.RS
+.PP
+.EX
+setup_applied base=\fIhash\fP config=\fIhash\fP changes=\fIN\fP widen=\fIN\fP lower=\fIN\fP remove=\fIN\fP narrow=\fIN\fP destination=\fIN\fP fields=\fIkeys\fP lowered=\fIchanges\fP sudo_uid=\fIuid\fP signer=\fIname\fP fingerprint=\fIfp\fP signer_added=yes|already|none signer_file=\fIfile\fP|\- group_added=\fIname\fP|already|none ai_key_written=yes|no snapper_config_created=yes|no allow_users_added=yes|no executor_restarted=yes|failed protection_level=\fIlevel\fP applies_changes=yes|no
+.EE
+.RE
+.IP "" 4
+with the hashes of the old file
+.RB ( none
+for no file) and of the new one, the number of changes and of marked
+changes of each kind, the names of the changed keys joined by commas
+.RB ( \- " for none),"
+each change marked
+.B [LOWER]
+as
+.IB key : before > after
+joined by commas
+.RB ( lowered= ;
+a fixed word, number or boolean is shown as it is, a text value only as
+.BR text ,
+an unset value as
+.BR \- ,
+and
+.B \-
+for no such change),
+.BI sudo_uid= uid
+from
+.B SUDO_UID
+.RB ( \- " when unset, " invalid " when it is not a number;"
+.B pezate\-setup\-root
+passes the one it checked), the person of fd 3 and the SHA256
+fingerprint of their approval key
+.RB ( \- " for none),"
+whether that key was added to
+.I signers.d
+.RB ( already
+when it was there, under any name), the file of
+.I signers.d
+that holds it (the one written, or for
+.B already
+the one that held it before;
+.B \-
+for none), who was added to
+.B pezate\-admin
+.RB ( already
+for a member), whether an AI key was written, whether the snapper
+configuration was created and
+.B pezate\-exec
+added to its
+.B ALLOW_USERS
+(step 18b), whether the executor was restarted (step 18c), and the
+protection level of the configuration written
+.RB ( PL0 " to " PL3 ,
+.B not_declared
+or
+.BR invalid )
+with whether pezate applies changes at it
+.RB ( yes
+only for
+.B PL0
+and
+.BR PL1 ,
+as the screen says); it does not hold a
+text value of the configuration, a public key or the AI key.
+Any local process can write to
+.I /dev/log
+with the same tag, so the line is a record, not a proof.
+When it cannot be sent, the warning
+.B setup_record_not_sent
+is printed and the exit status stays 0;
+.IP 21. 4
+it prints the paths written and what was done, then what was done with
+the approval key (see
+.BR "The approval key and the group" ),
+and the last screen (nothing on automatic approval; see
+.BR "Automatic approval" ).
+Before the last screen, and only when the setup succeeded, it asks
+systemd once to start the first download:
+.B /usr/bin/systemctl start
+with systemctl's no\-block option, so that it does not wait for the
+download, and the unit
+.B pezate\-fetch.service
+(run as in step 18c; the unit is the one
+.B pezate\-fetch.timer
+starts every hour, and it is given nothing).
+No unit is enabled or changed.
+When that fails, the exit status and everything written stay the same,
+and it prints
+.RS
+.PP
+pezate could not start the first download now. The timer pezate\-fetch.timer starts it within an hour.
+.RE
+.IP "" 4
+When this run added the person to
+.BR pezate\-admin ,
+it asks to log in again and says what happens next:
+.RS
+.PP
+.EX
+pezate setup is complete. Log in again for the group pezate\-admin to take effect.
+pezate now downloads vulnerability information for the first time. This usually takes 2 to 3 hours (about 2.5 hours in our tests); most of this time is spent downloading data, and pezate asks the AI only when there is something to plan from. To see the progress, run pezate status.
+.EE
+.RE
+.IP "" 4
+Otherwise (a member already, or no person):
+.RS
+.PP
+.EX
+pezate setup is complete.
+pezate now downloads vulnerability information for the first time. This usually takes 2 to 3 hours (about 2.5 hours in our tests); most of this time is spent downloading data, and pezate asks the AI only when there is something to plan from. To see the progress, run pezate status.
+.EE
+.RE
+.IP "" 4
+When the restart of step 18c failed, it prints the warnings instead of
+sending them to standard error, then, as its last line,
+.RS
+.PP
+pezate setup wrote the configuration, but pezated\-exec did not start again. See: journalctl \-u pezated\-exec.service. When it is fixed: sudo systemctl restart pezated\-exec.service
+.RE
+.IP "" 4
+and refuses with
+.BR executor_restart_failed ;
+every file stays written.
+.SS Automatic approval
+A host declared Protect\-0
+.RB ( "protection_level = \(dqPL0\(dq"
+in
+.BR [host] )
+may let the executor approve by itself the security updates that
+pezate's fixed rules class as low-risk, taking a snapper restore point
+first, while
+.I /etc/pezate/pezate.toml
+has
+.B mode = \(dqauto\-low\-risk\(dq
+in
+.B [approval]
+and
+.B mode = \(dqauto\(dq
+in
+.BR [rollback] ,
+and a policy signed by an approver is in
+.IR /etc/pezate/auto\-approval/ .
+The policy is made only with
+.BR "sudo pezate\-config\-apply \-\-auto\-policy" .
+The setup does not change
+.BR approval.mode ,
+declares
+.B host.protection_level
+only where the current file declares none (see
+.B The protection level
+in
+.BR "GUIDED SETUP" ),
+does not sign a policy, and its proposal cannot name one: the policy is
+fixed code of this tool, not anything the setup's unprivileged parts
+or the AI wrote.
+With automatic approval, you type the passphrase once, when you sign
+the policy; plans inside the policy are then approved without it, so the
+passphrase does not protect against a bad advisory feed.
+It protects a stolen approval key, not the judgment of what the policy
+allows.
+The policy is one line of canonical JSON, the format
+.B pezate\-policy/1
+the executor reads: automatic approval on, the executor's host id (read
+from
+.IR /run/pezate\-exec/host_id ),
+.BR \(dqPL0\(dq ,
+.BR \(dqsnapper\(dq ,
+a random id, the time it is made and an end 30 days later.
+Which updates qualify and how many a day are fixed in the executor's
+code; the policy cannot widen them.
+.PP
+At the end of the setup (step 21 of
+.BR "GUIDED SETUP" ),
+the setup asks nothing about it and prints nothing about it.
+.B pezate help
+names the command below.
+.PP
+.B \-\-auto\-policy
+takes the setup lock, reads
+.IR pezate.toml ,
+and finds the person
+.B SUDO_UID
+names in
+.IR /etc/passwd ,
+whose public approval key must be in
+.IR /etc/pezate/signers.d ;
+then:
+.IP 0. 4
+before it opens anything, it lists
+.IR /proc/self/fd :
+a file descriptor open other than 0, 1, 2 and the one it lists them
+with is
+.B auto_fd_inherited
+(3).
+.BR sudo (8)
+closes the others; every descriptor this tool opens later is
+close-on-exec, so the signing child gets 0, 1 and 2 only;
+.IP 1. 4
+the policy in place, if any (after the line
+.BR "The policy in place now (it would be replaced):" ,
+or, when it is not a readable text file,
+.BR "(the file in place is not printable text; it is not shown)" ),
+and the whole new policy are shown, after the line
+.BR "The automatic-approval policy to sign (/etc/pezate/auto-approval/policy.json):" ,
+with what else it needs, then:
+.RS
+.PP
+Signing a policy is your approval, given in advance, of every procedure
+it covers; pezate does not ask you again before it applies them.
+A rollback itself can fail.
+.RE
+.IP "" 4
+and it asks
+.RB ( "Sign this policy with your approval key (~/.config/pezate/approval_ed25519) and place it? Type y to sign [y/N]:" ,
+or, with a policy in place,
+.BR "Replace the policy in place with this one, ..." );
+only
+.B y
+goes on: Enter, any other answer or the end of input writes nothing
+.RB ( declined );
+.IP 2. 4
+the approval key is looked at as root without opening it: in the home
+directory of the person's
+.I /etc/passwd
+line, every directory walked from
+.I /
+with no link,
+.I ~/.config/pezate
+must be the person's with mode 0700 or narrower, and
+.I ~/.config/pezate/approval_ed25519
+a regular file of the person with mode 0600 or narrower, and neither a
+link; otherwise nothing is signed
+.RB ( bad_key_mode );
+.IP 3. 4
+.B /usr/bin/ssh\-keygen \-y \-P \(aq\(aq \-f \fI~/.config/pezate/approval_ed25519\fP
+runs as the person, exactly as the signing of the next step does (the
+same uid, primary gid, environment and working directory), with
+standard input, output and error on
+.IR /dev/null ,
+in a process group of its own, to ask whether the key opens with the
+empty passphrase; only the empty one is ever given, so it never asks,
+and no passphrase is ever on a command line.
+Exit status 0 means the key has no passphrase: nothing is signed
+.RB ( approval_key_no_passphrase ,
+33); add one, as yourself, with
+.B ssh\-keygen \-p \-f ~/.config/pezate/approval_ed25519
+and run
+.B \-\-auto\-policy
+again.
+Any other exit status goes on (a key that cannot be opened then fails
+to sign).
+When
+.I /usr/bin/ssh\-keygen
+is missing or not root's, cannot be started, or has not ended after 10
+seconds (its process group is then killed), nothing is signed
+.RB ( passphrase_check_failed ,
+35).
+pezate never reads the key or its passphrase; only
+.B ssh\-keygen
+does.
+A security key (an
+.B sk\-
+key type, such as
+.BR sk\-ssh\-ed25519@openssh.com ,
+in
+.IR ~/.config/pezate/approval_ed25519.pub )
+is refused before the policy is shown
+.RB ( approval_key_kind_not_supported ,
+34);
+.IP 4. 4
+.B /usr/bin/ssh\-keygen \-Y sign \-n pezate\-policy/1 \-f \fI~/.config/pezate/approval_ed25519\fP
+runs as the person (their uid and primary gid, no supplementary group,
+the environment only
+.B HOME
+and
+.BR PATH ,
+so no
+.BR ssh\-agent (1)
+key can sign; with
+.B PR_SET_NO_NEW_PRIVS
+set, see
+.BR prctl (2)),
+with the policy on its standard input and the signature read from its
+standard output (at most 8 KiB).
+It asks for the key passphrase on the terminal.
+After 300 seconds it is killed and its output pipe closed; once it has
+exited, what the pipe holds is read and the pipe closed, without waiting
+for a process it started.
+When the passphrase typed was wrong, it is run again with the same
+policy bytes, up to 3 runs in all; the policy is not made or asked
+about again.
+Before the second and the third run, the terminal shows
+.RS 4
+.PP
+The passphrase did not unlock the approval key. Try again (2 of 3):
+.RE
+.IP "" 4
+(then 3 of 3).
+It is run again only when it exited with a status other than 0 and all
+it wrote to its standard error is the one line
+.BR ssh\-keygen (1)
+prints for a wrong passphrase for this key; a run that was killed, timed
+out or failed in another way is not repeated.
+When the run that ends the signing exited with a status other than 0,
+the terminal shows the line "ssh\-keygen said:" and then what that run
+wrote to its standard error (at most 8 KiB are read, every byte other
+than printable ASCII and the line end replaced by "?"), which is never
+written to a log; what a run that is followed by another wrote is not
+shown.
+After the third wrong passphrase nothing is placed
+.RB ( policy_sign_failed ).
+Root does not open the private key;
+.IP 5. 4
+root checks the signature over its own bytes, not over anything the
+child returned, in the namespace
+.BR pezate\-policy/1 ,
+with the executor's own check and the keys of
+.IR /etc/pezate/signers.d ,
+and that the key is the person's
+.RB ( policy_sign_failed );
+.IP 6. 4
+the two files are placed, root:root mode 0644.
+Into an empty (or missing) directory, each file is made unnamed and
+given its name with
+.BR linkat (2),
+not over a file; one that appears meanwhile is
+.B policy_exists
+(6), and what this run placed is removed again.
+Over a policy in place, both files are written in a new directory
+.I /etc/pezate/.auto\-approval.new
+.RB ( policy_staging_left
+(6) when it is there already, left by a run that stopped), which is
+swapped with
+.I /etc/pezate/auto\-approval
+in one
+.BR renameat2 (2)
+.BR RENAME_EXCHANGE ,
+so the executor reads either the old pair or the new one; then the old
+directory is removed (a warning
+.B old_policy_left
+when it cannot).
+.PP
+When a policy is placed, it prints
+.BI "Automatic approval policy placed: /etc/pezate/auto-approval/policy.json (" hash ", signed by " fp ", until " time ")."
+and, while the configuration it read still keeps automatic approval
+off, one more line that names exactly the settings to make:
+.B [approval] mode = \(dqauto\-low\-risk\(dq
+while
+.B approval.mode
+is another value,
+.B [rollback] mode = \(dqauto\(dq
+while
+.B rollback.mode
+is not
+.BR auto ,
+or both, joined with
+.BR and :
+.RS
+.PP
+.EX
+Automatic approval is signed but not active yet: set \fIsettings\fP in /etc/pezate/pezate.toml, then run sudo pezate\-config\-apply. See pezate\-config\-apply(8).
+.EE
+.RE
+.PP
+With both set already it prints no such line.
+Like the other lines of
+.BR \-\-auto\-policy ,
+it is English whatever
+.B ai.language
+is.
+It sends one line to the system log, as the setup does:
+.RS
+.PP
+.EX
+auto_policy_placed policy=\fIhash\fP policy_id=\fIid\fP not_after=\fItime\fP signer=\fIfp\fP replaced=yes|no sudo_uid=\fIuid\fP
+.EE
+.RE
+.PP
+Its refusals, each followed by its sentence on a second line:
+.B auto_fd_inherited
+(3),
+.B auto_not_pl0
+and
+.B auto_not_snapper
+(16),
+.B auto_no_approval_key
+(17: no
+.BR SUDO_UID ,
+or the person's
+.I ~/.config/pezate/approval_ed25519.pub
+is missing or not in
+.IR signers.d ),
+.B bad_key_mode
+(18),
+.B policy_sign_failed
+(19),
+.B approval_key_no_passphrase
+(33),
+.B approval_key_kind_not_supported
+(34),
+.B passphrase_check_failed
+(35),
+.B host_id_unavailable
+(7),
+.B policy_exists
+and
+.B policy_staging_left
+(6), and the codes it shares with
+.BR \-\-from\-setup ,
+such as
+.B approver_refused
+(a
+.B SUDO_UID
+of root, not a number, or not one person's
+.I /etc/passwd
+line) and
+.BR signers_not_default .
+To stop automatic approval, remove
+.IR /etc/pezate/auto\-approval/policy.json ,
+or the key from
+.IR /etc/pezate/signers.d .
+.SS The approval key and the group
+.B pezate\-setup\-root
+looks for the approval key of the person who ran the setup (the one
+.B SUDO_UID
+names, checked against
+.IR /etc/passwd ),
+at one fixed place in their home directory from
+.IR /etc/passwd :
+.I ~/.config/pezate/approval_ed25519
+and its
+.IR .pub .
+When both are missing, it runs
+.BR "ssh\-keygen \-t ed25519" ,
+as that person and not as root, which asks the person for a
+passphrase; when both are there, it runs
+.B ssh\-keygen \-y
+as the person to check that the public key is the private key's.
+A key just made is checked with
+.B ssh\-keygen \-y
+in the same way, which asks for the new passphrase once more, so that a
+public key put in its place meanwhile is not registered.
+The device and inode of the private key are taken right after
+.B ssh\-keygen
+made it (for an existing pair, before
+.BR "ssh\-keygen \-y" )
+and must be the same after the public key was read; when both files
+were swapped together for another pair and are still swapped then, the setup stops with
+.RS
+.PP
+pezate\-setup\-root: ~/.config/pezate/approval_ed25519 was replaced by another file while the setup was checking it; it was not used and nothing was written. Run the setup again.
+.RE
+.PP
+and the code
+.BR approval_key_mismatch .
+Only one of them, a link or another kind of file, or a pair that does
+not match, stops the setup before anything is written.
+pezate does not read the private key or its passphrase; only
+.B ssh\-keygen
+does.
+.PP
+The approval key must have a passphrase.
+Before
+.B ssh\-keygen
+asks for it, the setup says
+.RS
+.PP
+A passphrase is required: pezate refuses an approval key without one, and you type it at every approval. pezate never reads it; only ssh\-keygen does. If you forget it, nobody can recover it: you then make a new key and register it again (see "2. Allow yourself to approve" in the getting\-started guide).
+.RE
+.PP
+Whether a key has one is asked of
+.BR ssh\-keygen (1),
+run as the person and never as root, without a shell:
+.B /usr/bin/ssh\-keygen \-y \-P \(aq\(aq \-f
+.IR ~/.config/pezate/approval_ed25519 ,
+with standard input, output and error on
+.IR /dev/null ,
+in a session of its own with no terminal, with
+.B PATH
+as its whole environment (so without
+.BR SSH_AUTH_SOCK ,
+.BR SSH_ASKPASS ,
+.BR SSH_ASKPASS_REQUIRE ,
+.B DISPLAY
+and
+.BR WAYLAND_DISPLAY ),
+and killed after 10 seconds.
+The argument after
+.B \-P
+is always the empty passphrase; a real passphrase is never put on a
+command line.
+Exit status 0 means that the key opens with the empty passphrase, so it
+has none.
+.PP
+A key
+.B ssh\-keygen
+just made is checked so right away.
+When it has no passphrase, a part of the setup that runs as the person
+deletes both files, and only when they are still the two files
+.B ssh\-keygen
+made in this run (the device and inode of each, taken right after it
+ended); root deletes nothing in the person's home directory.
+The setup then says
+.RS
+.PP
+.BI "pezate setup: the key you just made has no passphrase, and pezate does not accept an approval key without one, so the key was deleted. ssh\-keygen asks again now (try " n " of 3): type a passphrase that is not empty."
+.RE
+.PP
+and
+.B ssh\-keygen
+asks again, three times in all.
+After the third key without a passphrase, which is deleted too, it
+stops with
+.RS
+.PP
+pezate setup: the key you just made still has no passphrase after 3 tries, so nothing was written. Run pezate again when you are ready to choose a passphrase.
+.RE
+.PP
+and the code
+.B approval_key_no_passphrase
+(exit status 36).
+When one of the two files is no longer the one this run made, nothing
+is deleted and the setup stops with the line of
+.B approval_key_mismatch
+above; when they could not be deleted, it stops with
+.B approval_key_failed
+and
+.RS
+.PP
+pezate\-setup\-root: ~/.config/pezate/approval_ed25519 has no passphrase and could not be deleted; delete both files, then run pezate again.
+.RE
+.PP
+A pair that is already there is checked before any part of the setup
+starts and before anything is asked, and again right before
+.BR "ssh\-keygen \-y" .
+The setup never changes or deletes it, and does not run
+.B ssh\-keygen \-p
+itself.
+When the key has no passphrase, the setup stops with
+.B approval_key_no_passphrase
+and
+.RS
+.PP
+pezate setup: your approval key ~/.config/pezate/approval_ed25519 has no passphrase, and pezate does not use an approval key without one. Add a passphrase with: ssh\-keygen \-p \-f ~/.config/pezate/approval_ed25519 (ssh\-keygen asks for it on your terminal; pezate never reads it). Then run pezate again.
+.RE
+.PP
+When its private key has a permission bit for group or others (its
+mode is not 0600 or narrower; looked at without opening the file), it
+stops with
+.B approval_key_unusable
+and
+.RS
+.PP
+pezate\-setup\-root: ~/.config/pezate/approval_ed25519 has a permission bit for your group or for others; nothing was written. Close it with: chmod 600 ~/.config/pezate/approval_ed25519, then run pezate again.
+.RE
+.PP
+A security key (a public key of an
+.B sk\-
+type) is not used in this version: the setup stops with
+.B approval_key_kind_not_supported
+(exit status 37) and
+.RS
+.PP
+pezate setup: your approval key ~/.config/pezate/approval_ed25519.pub is a security key (sk\-ssh\-ed25519), and pezate does not use a security key as the approval key in this version; nothing was written. Move both files away, then run pezate again to make an ed25519 key with a passphrase.
+.RE
+.PP
+When the passphrase check itself does not end, the setup stops with
+.BR approval_key_failed .
+When
+.I /usr/bin/ssh\-keygen
+is missing, is not a regular file owned by root with no write permission
+for group or others, or has no execute permission, the setup stops
+before any part of it starts, with
+.RS
+.PP
+pezate\-setup\-root: /usr/bin/ssh\-keygen is missing, is not a regular file of root that only root may change, or is not executable, so the approval key cannot be made or checked; nothing was written. Install the package openssh\-client and run the setup again, or do both steps by hand as in "2. Allow yourself to approve" of the getting\-started guide.
+.RE
+.PP
+A person whose primary group is root's (gid 0) gets no key step.
+The launcher then reads the public key only, with no link followed and
+no mount point crossed, as
+a regular file of the person not writable by group or others, and puts
+it on fd 3 with the person's name:
+.RS
+.PP
+.EX
+{"schema":"pezate\-setup\-launcher/1","signer_pubkey":"ssh\-ed25519 \fIbase64\fP","signer_name":"\fIname\fP","group_user":"\fIname\fP"}
+.EE
+.RE
+.PP
+or, with no person (root's own shell, a person refused, a home that
+cannot be used), the
+.B schema
+key alone.
+The bundle on fd 0 cannot carry these keys.
+The frame is one JSON object of at most 4096 bytes; any other key, a
+repeated key, only some of the three keys, two different names, or a
+name that does not pass the rule below is refused as
+.BR launcher_invalid .
+When there is no fd 3 at all, as when root runs this tool by hand,
+there is no key and no group step.
+.PP
+A name is 1 to 32 bytes: a lowercase ASCII letter or
+.B _
+first, then lowercase letters, digits,
+.BR _ ,
+.B \-
+and
+.BR . ,
+with no
+.BR .. ;
+so it cannot start with
+.BR \- ,
+nor hold
+.BR / .
+The person is checked again here: the name is not
+.B root
+nor one of the package's service users
+.RB ( pezate\-exec ,
+.BR pezate ,
+.BR pezate\-collect ,
+.BR pezate\-audit ,
+.BR pezate\-notify ,
+.BR pezate\-scan ,
+.BR pezate\-setup ,
+.BR pezate\-gpgv ),
+it has exactly one line in
+.IR /etc/passwd ,
+with a uid from 1000 to 59999 that is
+.BR SUDO_UID ,
+a primary group other than 0 (root's group),
+and a login shell other than
+.B nologin
+or
+.BR false ;
+otherwise
+.B approver_refused
+with the reason as the detail
+.RB ( name ,
+.BR service_user ,
+.BR passwd ,
+.BR system_uid ,
+.BR root_group ,
+.BR no_login ,
+.BR sudo_uid ).
+The key is parsed as the executor parses a key of
+.I signers.d
+.RB ( launcher_invalid
+with the parser's code: only
+.B ssh\-ed25519
+and
+.B sk\-ssh\-ed25519@openssh.com
+keys) and written with no comment.
+.B approval.signers
+must be the default
+.I /etc/pezate/signers.d/
+.RB ( signers_not_default ).
+Every file of
+.I signers.d
+must be read as the executor reads it
+.RB ( signers_invalid ),
+and, with the key to add, it may hold at most 256 files, the
+executor's own limit
+.RB ( signers_invalid
+with the detail
+.BR too_many ).
+A file
+.IB name .pub
+with another key is not replaced
+.RB ( signer_exists );
+when a file already holds the same key, under any name, nothing is
+written for it and the screen says
+.RS
+.PP
+.BI "Approval key: " fp " is already registered as /etc/pezate/signers.d/" file "; not written again."
+.RE
+.PP
+The group
+.B pezate\-admin
+must be in
+.I /etc/group
+.RB ( admin_group_missing );
+a member already (listed, or by their primary group) is not added, and
+the screen says
+.BI "Group: " name " is already in pezate\-admin; not changed."
+.PP
+Otherwise the change shows, after its own marked lines, each asked on
+its own:
+.RS
+.PP
+.EX
++ signers.d/\fIname\fP.pub \fIname\fP SHA256:\fIfingerprint\fP [APPROVER]
++ pezate\-admin \fIname\fP [GROUP]
+.EE
+.RE
+.PP
+Under the
+.B [APPROVER]
+line, after its note, the screen says where the fingerprint comes from:
+.RS
+.PP
+The fingerprint shown is that of the public key ssh\-keygen printed from your private key (ssh\-keygen \-y), not one pezate read from anywhere else; when the key was just made, it should be the fingerprint ssh\-keygen printed then: if it is not, type n.
+.RE
+.PP
+.B pezate\-setup\-root
+does not clear the screen while
+.B ssh\-keygen
+makes and checks the key; right before this screen it scrolls those
+lines up and clears the screen, so the fingerprint
+.B ssh\-keygen
+printed is in the terminal's scrollback just above.
+.PP
+and then, as the last note of that line,
+.RS
+.PP
+The key has a passphrase (ssh\-keygen checked it as you; pezate does not read it). You type it at every approval.
+.RE
+.PP
+An answer of
+.B n
+writes nothing, and nobody is added to the group.
+With no person, the screen and the end of the output say
+.RS
+.PP
+No approval key was registered and nobody was added to pezate-admin: to approve plans, do both by hand as in "2. Allow yourself to approve" of the getting-started guide (put an ed25519 public key in /etc/pezate/signers.d/ and run: sudo usermod -a -G pezate-admin <your user>, then log in again).
+.RE
+.PP
+The key must have a passphrase; pezate refuses one without it when you approve, but the executor cannot tell.
+.PP
+After the writes, the output says
+.RS
+.PP
+.BI "Approval key registered: " "name fp" " in /etc/pezate/signers.d/" name ".pub. Your private key stays in ~/.config/pezate/approval_ed25519, where pezate approve, rollback and keep look for it."
+.RE
+.PP
+and, when this run added the person to the group, the last screen asks
+them to log in again (step 21 of
+.BR "GUIDED SETUP" ).
+.SS When a step after the approval fails
+A file counts as written only once its atomic rename over the old file
+succeeded.
+A write that fails before its rename removes its temporary file, if it
+created one, and leaves the old file as it was.
+When one of steps 15 to 19 fails before any file was written (turning
+off the signal characters, the checks of step 15, reading the polkit
+rules in step 16, the first write failing before its rename, such as
+writing the AI key in step 17, or, with no
+.I pezate.toml
+before the setup and no
+.BR ai_key ,
+the second check of
+.B base_sha256
+in step 18), there is nothing to put back, and standard output shows
+.RS
+.PP
+pezate setup: stopped before writing anything; no file was changed
+.RE
+.PP
+When a later step fails, every file written so far is put back in the
+reverse order of writing, with the terminal's signal characters still
+off.
+This includes the file of the step that failed when that step failed
+after its rename (when the directory could not be synced); a file whose
+write failed before its rename is not put back:
+.IP 1. 4
+the marker
+.I /etc/pezate/polkit\-applied
+is removed;
+.IP 2. 4
+the polkit rules read in step 16 are written back, or the rules file is
+removed when there was none;
+.IP 3. 4
+.I /etc/pezate/pezate.toml
+is written back from the
+.I /etc/pezate/pezate.toml.before\-setup
+of this run, which is read without following a link and used only when
+its hash is
+.BR base_sha256 ,
+or it is removed when there was no file before the setup;
+.IP 4. 4
+the AI key placed before is written back (root:root, mode 0600), or
+the new key file is removed when there was none.
+.PP
+Each file is written back by atomic rename, as in the steps, and
+removing a symbolic link does not remove what it points to.
+The copy
+.I pezate.toml.before\-setup
+is kept.
+Putting back stops at the first file that cannot be put back.
+When every file is as it was and this run wrote the copy
+.IR pezate.toml.before\-setup ,
+standard output shows
+.RS
+.PP
+pezate setup: a write failed; every file was put back as it was before the setup (the copy pezate.toml.before\-setup is kept)
+.RE
+.PP
+When every file is as it was and this run did not write the copy (no
+.I pezate.toml
+before the setup, an unchanged file, or a failure before the copy was
+written), it shows
+.RS
+.PP
+pezate setup: a write failed; every file was put back as it was before the setup
+.RE
+.PP
+Otherwise it shows
+.RS
+.PP
+pezate setup: a write failed and the files could not all be put back; these files may be left as the setup wrote them:
+.RE
+.PP
+followed by the files, one per line, indented by two spaces.
+When this run wrote the copy
+.IR pezate.toml.before\-setup ,
+so that the copy is the file this run replaced, these lines follow:
+.RS
+.PP
+.EX
+To put the configuration back by hand, run:
+  sudo cp /etc/pezate/pezate.toml.before\-setup /etc/pezate/pezate.toml
+then run: sudo pezate\-config\-apply
+.EE
+.RE
+.PP
+When there was a
+.I pezate.toml
+before the setup but this run did not write the copy, this run did not
+change
+.I pezate.toml
+either; a copy that exists is from an earlier run and is not named.
+These lines follow:
+.RS
+.PP
+.EX
+/etc/pezate/pezate.toml was not changed by this run: remove the files listed above
+by hand (sudo rm <file>), then run the setup again.
+.EE
+.RE
+.PP
+When there was no
+.I pezate.toml
+before the setup:
+.RS
+.PP
+.EX
+There was no /etc/pezate/pezate.toml before the setup: remove the files listed above
+by hand (sudo rm <file>), then run the setup again.
+.EE
+.RE
+.PP
+When the AI key file is among the files left, one more line follows:
+.RS
+.PP
+the AI key was not put back to the previous one: run the setup again, or remove \fIpath\fP by hand
+.RE
+.PP
+where
+.I path
+is the installed key file,
+.IR /etc/pezate/ai.d/api\-key .
+In every case one line is sent to the system log, to the same place
+and with the same tag as in step 20:
+.RS
+.PP
+.EX
+setup_failed step=\fIstep\fP code=\fIcode\fP restored=none|yes|no|partial base=\fIhash\fP config=\fIhash\fP fields=\fIkeys\fP
+.EE
+.RE
+.PP
+where
+.B code
+is the code of the refusal,
+.B base
+and
+.B config
+are the hashes of the old and the proposed file and
+.B fields
+the names of the changed keys, as in
+.BR setup_applied .
+.B restored
+is one of a closed list:
+.B none
+when no file had been written,
+.B yes
+when something was written and every file is as it was,
+.B no
+when the first file to put back could not be, and
+.B partial
+when some files were put back and then one could not be.
+.B step
+is the step that failed:
+.B signals
+(turning off the signal characters, step 15),
+.B base_check
+(the checks of step 15),
+.B rules_read
+(step 16),
+.B key
+and
+.B key_check
+(writing and checking the AI key, step 17),
+.B signer
+(writing the approval key, step 17a),
+.B before_setup
+(the copy),
+.B base_recheck
+(the second check of
+.BR base_sha256 )
+and
+.B config
+(writing
+.IR pezate.toml ,
+step 18),
+.B group
+(step 18a), and
+.B rules
+and
+.B marker
+(step 19).
+When this line cannot be sent, standard output shows, after the lines
+above,
+.RS
+.PP
+pezate\-config\-apply: warning: setup_record_not_sent: the record of this failed setup could not be sent to the system log (/dev/log)
+.RE
+.PP
+and the exit status does not change.
+The exit status and the refusal on standard error are those of the step
+that failed (see
+.BR "EXIT STATUS" ).
+.PP
+With the signal characters off, Ctrl\-C, Ctrl\-\e and Ctrl\-Z on the
+terminal send nothing while the files are written and put back.
+Other signals are not blocked, such as a hang-up of the terminal,
+SIGTERM or SIGKILL.
+Such a signal can end the run at any point, and then nothing is put
+back.
+If it comes during a write, before the rename, the temporary file of
+that write
+(.\fIname\fP.tmp\-\fIpid\fP)
+is left behind.
+If it comes between two writes, the files written so far stay as the
+setup wrote them.
+.PP
+Each run of
+.B pezate\-config\-apply \-\-from\-setup
+looks for such temporary files right after it opens
+.I /etc/pezate
+(step 4), before the check of the setup marker.
+It looks in
+.I /etc/pezate
+and
+.IR /etc/pezate/ai.d ,
+and for the rules file's own temporary name only in
+.IR /etc/polkit\-1/rules.d .
+For each file found, standard output shows one line:
+.RS
+.PP
+pezate setup: a temporary file left by an interrupted run was not removed: \fIpath\fP
+.RE
+.PP
+The run does not remove these files and goes on as usual.
+A file in
+.I /etc/pezate/ai.d
+may hold the AI key.
+Check each file, then remove it by hand.
+.SS The approval
+The screen begins with its heading, an empty line and its first line:
+.RS
+.PP
+.EX
+== Review and save ==
+
+pezate setup: review the change to /etc/pezate/pezate.toml.
+.EE
+.RE
+.PP
+The name in the heading follows the setup's language; the
+.B ==
+marks around it do not.
+An empty line follows, then the change, one line per changed key, with a mark in
+brackets for a change that widens what can be done
+.RB ( WIDEN ),
+lowers a protection, check, rollback or watching
+.RB ( LOWER ),
+takes out an entry
+.RB ( REMOVE ),
+turns off a capability that protects
+.RB ( NARROW ),
+or changes where data is sent
+.RB ( DESTINATION ).
+With
+.BR ai_key ,
+a line says
+.B "AI key: will be placed (not shown)"
+or, when a key is placed already,
+.BR "AI key: will replace the key placed now (neither is shown)" .
+The lines under the change (that line, and the protection level and
+notices described below) come after one empty line, and an empty line
+comes before each question.
+.PP
+Then two lines give the protection level of the configuration written,
+whatever the change, and say in plain words whether pezate applies
+changes at it, for example
+.RS
+.PP
+.EX
+Protection level: Protect-1 (chosen by you in this setup; pezate cannot tell how important this server is).
+    Protect-1: your own machine, where a problem affects only you. pezate applies changes here.
+.EE
+.RE
+.PP
+The words
+.B "chosen by you in this setup"
+repeat what the setup's unprivileged parts handed over; see
+.BR "The protection level" .
+For a level kept from the current file the first line ends
+.BR "(declared in /etc/pezate/pezate.toml; the setup keeps it)." ;
+for Protect\-2 and Protect\-3 the second line ends
+.BR "pezate does not apply changes here in this version: it collects advisories and reports only." ;
+with no valid level they say
+.B "Protection level: not declared, so pezate treats this server as Protect-2."
+(or that the line is not one of the four names) and
+.BR "pezate does not apply changes on this server until Protect-0 or Protect-1 is declared." .
+.PP
+When the configuration sets
+.BR "snapshot.backend = \(dqdiff\-backup\(dq" ,
+the next line is the diff backup's notice, the same text as the approval
+screens of
+.BR pezate (1)
+show:
+.RS
+.PP
+Diff backup (experimental): pezate saves the configuration files and the previous packages that this procedure changes. Other files changed by package scripts, data and other state are not saved, so a rollback may not put the system back completely.
+.RE
+.PP
+On a host where a snapshot method is available
+.RI ( /
+is btrfs), the same line goes on with
+.RS
+.PP
+A snapshot method is available on this host, but the administrator chose the diff backup in the configuration. The diff backup cannot restore everything, and it does not undo changes made by hand.
+.RE
+.PP
+The bundle does not choose the diff backup: it may not change
+.B snapshot.backend
+(see
+.BR "Keys the setup may not change" ).
+Only one proposal of the setup's own fixed code may, and only when
+every one of these holds: the proposed file keeps
+.B snapper
+(the default),
+.I /
+is not btrfs (the same look as for the sentence above), and the
+configuration declares the host Protect\-0
+.RB ( "host.protection_level = \(dqPL0\(dq" ,
+in the current file or chosen in this setup; see
+.BR "The protection level" ).
+Before the change is shown, the screen then says, under the heading
+(which the approval screen after it does not show again),
+.RS
+.PP
+pezate setup proposes one more change of its own: / on this host is not btrfs, so snapper cannot take restore points here, and this host is declared Protect-0.
+.RE
+.PP
+followed by the line
+.B "[LOWER] snapshot.backend"
+from
+.B snapper
+to
+.BR diff\-backup ,
+the sentence
+.RS
+.PP
+The diff backup (experimental) takes no snapshot. It saves only the earlier versions of the packages an update upgrades, and their conffiles, and reinstalls them on rollback. Nothing else is saved, so a rollback cannot undo every change, and the rollback itself can fail. Steps it cannot cover are handed over for you to run. If the earlier versions cannot be saved after you approve, pezate stops before it changes any package and does not apply the update.
+.RE
+.PP
+and the question
+.RS
+.PP
+Add this change? Type y to add it, n to keep snapshot.backend as it is [y/N]:
+.RE
+.PP
+.B y
+adds the line to the change below, where it is marked
+.B LOWER
+and asked again on its own with the same sentence, and the diff
+backup's notice is shown.
+Any other answer prints
+.B "snapshot.backend is kept as it is; the proposal was not added."
+and the setup goes on with the proposed file as it is; the end of
+input refuses with
+.BR declined .
+Nothing applies it without these answers: automatic approval
+.RB ( "approval.mode = \(dqauto\-low\-risk\(dq" )
+plays no part in the setup.
+Otherwise only root sets the diff backup, in
+.IR /etc/pezate/pezate.toml .
+.PP
+Each marked line, whatever its mark, is then shown again on its own as
+.BI [ i / n ]
+with a note on the mark, and asked:
+.RS
+.PP
+Approve this marked change? [Y/n]:
+.RE
+.PP
+The line of
+.B host.protection_level
+is shown on its own in the same way, also when it carries no mark (a
+level chosen where none was declared is marked
+.B LOWER
+only for Protect\-0 and Protect\-1), with the level's second line above
+as its note, and asked:
+.RS
+.PP
+Approve this protection level? [Y/n]:
+.RE
+.PP
+Then the whole change is asked:
+.RS
+.PP
+Write this configuration, make the system changes above and restart the executor? [Y/n]:
+.RE
+.PP
+An empty line (Enter alone, the default) or
+.B y
+approves.
+.BR n ,
+.B N
+or
+.BR no ,
+or the end of input, prints
+.B "Nothing was written."
+and refuses with
+.BR declined .
+Any other answer (a line longer than 64 bytes,
+.B Y
+and
+.B yes
+included) asks again, up to three times in all, then refuses in the
+same way.
+When what it opened as
+.I /dev/tty
+is not a terminal, nothing is read and it refuses with
+.BR declined .
+Input typed before a question is shown is dropped, so only what is
+typed after it can answer it.
+A failure to write to the terminal is
+.BR terminal_unwritable .
+.PP
+When
+.B \-\-from\-setup
+refuses before it begins to write its first file (any refusal,
+.B declined
+among them, but not
+.BR setup_already_done ),
+the last two lines it prints on standard error, after its
+.B refused:
+line and its hint, are
+.RS
+.PP
+pezate did not change anything in /etc/pezate during this setup, so there is nothing to remove or undo. Run pezate again to start over.
+.br
+To configure pezate by hand instead, see pezate help.
+.RE
+.PP
+followed, when the launcher's frame named an approver (its approval key
+step ran, so the key is in that person's home), by
+.RS
+.PP
+Your approval key stays in ~/.config/pezate; the next run checks it and asks for its passphrase.
+.RE
+.PP
+Once it has begun to write, it does not print these lines, whatever the
+result: a failure then prints what was written and put back instead.
+.PP
+When the proposed file acts exactly as the current one (or as the
+built-in defaults when there is no file), the change is empty: the
+screen shows
+.B "The configuration is unchanged."
+and asks only
+.RS
+.PP
+Finish the setup with this configuration (place the AI key, if any, make the system changes above, apply the polkit rules and restart the executor)? [Y/n]:
+.RE
+.PP
+Since the marker does not exist at this point (step 4), a yes
+still writes the AI key, if the bundle holds one, restarts the
+executor, and writes the polkit rules and the marker, so that the next
+run does not start the setup again.
+.SS Keys the setup may not change
+The setup may propose only the keys it is meant to set.
+Every key the comparison knows is in one of three closed lists: the keys
+that must keep their current value, the keys the setup may change, and
+.BR host.protection_level ,
+which the person chooses (see
+.BR "The protection level" ).
+A proposal that changes a key of the first list, or a key in none of
+them, is refused as
+.B setup_field_not_allowed
+with the key as the detail, even if root would answer
+.BR y .
+With no current file, the keys of the first list must keep the
+built-in defaults.
+.PP
+Keys that must keep their current value:
+.BR approval.mode ,
+.BR approval.signers ,
+.BR allow.file_paths ,
+.BR level_b.sources ,
+.BR snapshot.backend ,
+.BR scan.paths ,
+.BR ai.auditor_model ,
+.BR ai.ca_file ,
+.BR ai.timeout_sec ,
+.BR ai.retries ,
+every
+.B notify.
+key
+.RB ( notify.email ,
+.BR notify.journal ,
+.BR notify.spool ,
+.BR notify.webhook ,
+.BR notify.webhook_url_file ,
+.BR notify.webhook_key_file ,
+.BR notify.allowed_hosts ,
+.BR notify.allow_private ,
+.BR notify.timeout_sec ,
+.BR notify.retries ,
+.BR notify.max_per_hour ,
+.BR notify.format ,
+.BR notify.include ),
+.B repositories.official
+and
+.BR repositories.custom_packages .
+.PP
+Besides the comparison, the setup also compares the parsed values of
+these keys, and the whole
+.BR [scan] ,
+.B [notify]
+and
+.B [repositories]
+tables, with the current configuration (or the built-in defaults when
+there is no current file).
+A difference is refused as
+.B setup_field_not_allowed
+with the key or the table name
+.RB ( scan ,
+.B notify
+or
+.BR repositories )
+as the detail, even if the comparison shows no line for it.
+A change the comparison shows is refused first, with its key.
+Lists are compared as sets, as the comparison compares them: a
+different order or a repeated entry is not a difference.
+.PP
+Keys the setup may change:
+.BR approval.second_signer ,
+.BR allow.packages ,
+.BR allow.packages_all_security ,
+.BR allow.units ,
+.BR allow.sshd_options ,
+.BR allow.sysctl_keys ,
+.BR allow.modules_block ,
+.BR level_b.enabled ,
+.BR snapshot.config ,
+.BR snapshot.retain_days ,
+.BR rollback.mode ,
+.BR healthcheck.second_check_after ,
+.BR healthcheck.profiles ,
+.BR healthcheck.net_profiles ,
+.BR healthcheck.settle ,
+.BR healthcheck.ignore_ports ,
+.BR healthcheck.ignore_units ,
+.BR ai.provider ,
+.BR ai.endpoint ,
+.BR ai.model ,
+.B ai.language
+and
+.BR ai.language_name .
+.B level_b.enabled
+has no effect in this version: Level-B steps are not run, whatever it
+says (the planner refuses a model answer with one as
+.BR level_b_disabled ,
+and the executor as
+.BR level_b_unsupported ).
+.PP
+A change of
+.B approval.second_signer
+that weakens it (marked
+.BR LOWER )
+is also refused as
+.BR setup_field_not_allowed .
+A change of
+.BR ai.provider ,
+.B ai.endpoint
+or
+.B ai.model
+is always marked
+.BR DESTINATION ,
+so each of these is asked on its own.
+.PP
+The comparison marks a change of
+.B snapshot.backend
+to a method that does not restore everything as lower; its rule is
+.BR "snapshot.backend: to diff\-backup or none: LOWER" .
+The setup refuses any change of that key, as above.
+.SS The protection level
+The AI model's proposal cannot name
+.BR host.protection_level :
+where none is declared, the setup's dialogue asks the person for it.
+This tool cannot tell which level the person typed: it receives the
+value from the setup's unprivileged parts, which could pass another
+level that is offered on this server.
+The person compares the level on the root screen with the one they
+chose, and answers
+.B n
+when they differ.
+This tool takes it again only from root's own reading of this server:
+whether
+.I /
+is btrfs (statfs(2)) and whether snapper is installed
+.RI ( /usr/bin/snapper
+is a regular file of root, not writable by group or others, executable,
+in a directory of root that group and others cannot write, reached with
+no symbolic link; it is not run).
+Neither the bundle, the setup's inspector nor the AI decides these
+facts.
+From them, the levels offered are Protect\-0, Protect\-2 and Protect\-3,
+and Protect\-1 as well only where
+.I /
+is btrfs and snapper is installed.
+.PP
+A proposal that keeps the level as it is is accepted (when the current
+value is not one of the four names, its raw text must stay the same
+too).
+Otherwise:
+.IP \(bu 2
+when the current file declares a level (a valid one, or a line whose
+value is not valid), the setup keeps it: a proposal that changes it,
+raises it, lowers it or takes the line out is refused as
+.B setup_field_not_allowed
+with the detail
+.BR host.protection_level ;
+.IP \(bu 2
+when none is declared (no line, or no file), a proposed value that is
+not one of
+.BR \(dqPL0\(dq " to " \(dqPL3\(dq ,
+or a level that is not offered on this server, is refused as
+.B protection_level_not_offered
+with the proposed level's code
+.RB ( invalid ,
+.BR PL1 ,
+\&...) as the detail;
+.IP \(bu 2
+when none is declared and the level is offered, it is taken, shown with
+its two lines and asked on its own
+(see
+.BR "The approval" ).
+.PP
+These refusals come before anything is asked, and nothing is written.
+.SH EXIT STATUS
+Errors go to standard error as
+.BI "pezate\-config\-apply: refused: " code
+followed, where known, by details in parentheses: for
+.B config_invalid
+the configuration's own code and the field, for
+.B healthcheck_profile_invalid
+the rule's code and the profile name, for
+.B setup_config_invalid
+and
+.B setup_ai_refused
+the code (for
+.B setup_config_invalid
+also
+.BR render_differs ,
+see step 10a of
+.BR "GUIDED SETUP" )
+and the field, for
+.B setup_field_not_allowed
+the key or the table name, for
+.B protection_level_not_offered
+the proposed level's code, and for
+.B bundle_invalid
+only
+.B config_toml_bytes
+(see
+.BR "GUIDED SETUP" ).
+For some codes of the configuration, such as
+.BR secret_in_config ,
+a colon and a hint on how to fix it follow.
+This line is a stable interface.
+For some codes of
+.B \-\-from\-setup
+and
+.BR \-\-auto\-policy ,
+a second line says what to do next.
+The codes and their exit statuses:
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A failure without a listed code.
+.TP
+.B 2
+.BR usage :
+an unknown or repeated option, or options not accepted together
+(such as
+.B \-\-from\-setup
+or
+.B \-\-auto\-policy
+with any other).
+The usage text is printed.
+.TP
+.B 3
+.BR not_root ,
+.BR clock_invalid ,
+and with
+.BR \-\-auto\-policy :
+.BR auto_fd_inherited .
+.TP
+.B 4
+.BR config_not_found ,
+.BR config_invalid ,
+.BR secret_file_too_open ,
+.BR healthcheck_profile_invalid ,
+and with
+.BR \-\-from\-setup :
+.BR setup_config_invalid ,
+.BR setup_ai_refused ,
+.BR ai_key_not_placed ,
+.BR setup_field_not_allowed ,
+.BR protection_level_not_offered ,
+.BR approver_refused ,
+.BR signers_not_default ,
+.BR admin_group_missing .
+.B secret_file_too_open
+is no longer given for
+.IR pezate.toml ,
+which holds no secrets; a webhook secret file that is too open is
+refused as
+.B config_invalid
+with
+.B secret_file_too_open
+as the detail.
+.TP
+.B 5
+.BR template_not_found ,
+.BR template_not_utf8 ,
+.BR template_no_version ,
+.BR template_version_mismatch ,
+.BR template_placeholder_count ,
+.BR template_unknown_placeholder ,
+.BR bad_value ,
+.BR bad_unit_name ,
+.BR bad_healthcheck_profile ,
+.BR leftover_placeholder ,
+.BR encode_failed .
+.TP
+.B 6
+.BR rules_dir_missing ,
+.BR rules_dir_wrong_owner ,
+.BR rules_dir_wrong_mode ,
+.BR polkit_dir_wrong_owner ,
+.BR polkit_dir_writable_by_others ,
+.BR needrestart_not_installed ,
+.BR target_is_symlink ,
+.BR target_not_regular ,
+.BR link_in_path ,
+.BR not_directory ,
+.BR not_regular ,
+.BR wrong_owner ,
+.BR writable_by_others ,
+.BR too_large ,
+.BR bad_path ,
+.BR not_found ,
+.BR temp_file_exists ,
+and with
+.BR \-\-from\-setup :
+.BR ai_key_file_mode ,
+.BR ai_key_dir_missing ,
+.BR signer_exists ,
+.BR signers_invalid ,
+and with
+.BR \-\-auto\-policy :
+.BR policy_exists ,
+.BR policy_staging_left .
+.TP
+.B 7
+.BR openat2_unavailable ,
+.BR permission ,
+.BR io ,
+.BR crash ,
+and with
+.BR \-\-from\-setup :
+.BR harden_failed ,
+.BR group_add_failed ,
+.BR snapper_failed ,
+and with
+.BR \-\-auto\-policy :
+.BR host_id_unavailable .
+.TP
+.B 8
+With
+.BR \-\-only\-if\-unchanged ,
+nothing was written:
+.BR not_applied_before ,
+.BR applied_invalid ,
+.BR config_changed_since_apply .
+Nothing is wrong with the system; a line follows that says to review
+.I /etc/pezate/pezate.toml
+and run
+.BR "sudo pezate\-config\-apply" .
+.PP
+Statuses 9 to 15 are given only with
+.B \-\-from\-setup
+(and 10, 14 and 15 also with
+.BR \-\-auto\-policy ,
+which then wrote nothing); in each case
+.IR pezate.toml ,
+the polkit rules and the marker were not written:
+.TP
+.B 9
+.BR bundle_invalid ,
+.BR bundle_too_large ,
+.BR launcher_invalid .
+.TP
+.B 10
+.BR setup_busy ,
+.BR lock_unsafe .
+.TP
+.B 11
+.BR setup_already_done .
+.TP
+.B 12
+.BR config_changed_since_setup .
+.TP
+.B 13
+.BR too_many_marks .
+.TP
+.B 14
+.BR declined .
+.TP
+.B 15
+.BR no_terminal ,
+.BR terminal_unwritable .
+.PP
+Statuses 16 to 19 are given only with
+.BR \-\-auto\-policy ,
+which then wrote nothing:
+.TP
+.B 16
+.BR auto_not_pl0 ,
+.BR auto_not_snapper .
+.TP
+.B 17
+.BR auto_no_approval_key .
+.TP
+.B 18
+.BR bad_key_mode .
+.TP
+.B 19
+.BR policy_sign_failed .
+.PP
+Status 32 is given only with
+.BR \-\-from\-setup ,
+after every file was written; nothing is put back:
+.TP
+.B 32
+.BR executor_restart_failed :
+.B systemctl restart pezated\-exec.service
+failed, or the executor was not active 10 seconds later.
+systemd allows
+.B pezated\-exec.service
+at most 5 starts in 10 minutes
+.RB ( StartLimitBurst=5 ,
+.BR StartLimitIntervalSec=10min ),
+and the restart by the setup counts as one.
+If you run the setup several times in a row, systemd can refuse the
+restart and the setup ends with this status; wait 10 minutes and run it
+again.
+.PP
+Statuses 33 to 35 are also given only with
+.BR \-\-auto\-policy ,
+which then signed and wrote nothing (see
+.B Automatic approval
+in
+.BR "GUIDED SETUP" ):
+.TP
+.B 33
+.BR approval_key_no_passphrase :
+the approval key opens with the empty passphrase.
+.TP
+.B 34
+.BR approval_key_kind_not_supported :
+the approval key is a security key.
+.TP
+.B 35
+.BR passphrase_check_failed :
+.B ssh\-keygen
+could not check, as the person, that the key has a passphrase.
+.PP
+With
+.BR \-\-from\-setup ,
+a failure after the final yes
+puts back the files written so far, if any (see
+.B "When a step after the approval fails"
+in
+.BR "GUIDED SETUP" );
+the status is still that of the step that failed, whether or not every
+file could be put back, and also when the record of the failure could
+not be sent to the system log.
+.PP
+It may also print warnings on standard error; the exit status and the
+files written do not change:
+.RS
+.PP
+pezate\-config\-apply: warning: ai_config_refused: the [ai] settings are refused by the planner's checks, so it makes no plans; nothing else depends on them
+.PP
+pezate\-config\-apply: warning: ai_key_file_mode: the AI key file must be a regular file /etc/pezate/ai.d/api\-key owned by root:root with mode 0600 or 0400, in the directory /etc/pezate/ai.d owned by root:root with mode 0700
+.PP
+pezate\-config\-apply: warning: ai_key_not_placed: [ai] endpoint is set but the AI key is not placed, so the planner cannot start: install \-o root \-g root \-m 0600 <file> /etc/pezate/ai.d/api\-key
+.PP
+pezate\-config\-apply: warning: bad_protection_level: [host] protection_level is not one of "PL0", "PL1", "PL2" or "PL3", so this host is treated as Protect-2 and changes are not applied on it: write it as one of these names in upper case in double quotes, such as protection_level = \(dqPL1\(dq, or remove the line
+.PP
+pezate\-config\-apply: warning: retain_days_rounded: [snapshot] retain_days is more than 7, so it is read as 7: pezate rolls back only to a snapshot at most 7 days old; write a value from 1 to 7
+.RE
+.PP
+The first is followed by the code and the field in parentheses. The last two come after the others, in this order.
+.B snapshot.retain_days
+takes 1 to 7, the root rollback helper's fixed window in days; a
+value from 8 to 365, which earlier versions accepted, is not refused:
+it is read as 7, with the last warning, and the executor starts as
+usual and says the same in
+.BR "pezate status" .
+.PP
+With
+.BR \-\-from\-setup ,
+the problems of the first three are refusals instead (see
+.BR "GUIDED SETUP" ),
+the last two are still warnings, and one more warning may follow the
+writes (after a failed write, a warning with the same code goes to
+standard output instead; see
+.BR "GUIDED SETUP" ):
+.RS
+.PP
+pezate\-config\-apply: warning: setup_record_not_sent: the record of this setup could not be sent to the system log (/dev/log); the files were written
+.RE
+.PP
+With
+.BR \-\-auto\-policy ,
+the same warning when its record is not sent, and:
+.RS
+.PP
+pezate\-config\-apply: warning: old_policy_left: the new policy is in place, but the previous one is left in the directory /etc/pezate/.auto\-approval.new; remove that directory by hand: sudo rm \-r /etc/pezate/.auto\-approval.new
+.RE
+.SH HTTPS HEALTH CHECKS
+A profile with
+.B http
+may add a table
+.BR tls :
+the health-check launcher,
+.BR pezate\-healthcheck ,
+then makes the same GET to the same loopback address over TLS, version
+1.2 or later.
+The table has exactly one of two forms.
+There is no form that skips the verification of the server.
+.TP
+.BI "server_name = \(dq" name \(dq
+Verify the server's certificate chain, its validity period and the name
+.IR name .
+Host name verification cannot be turned off.
+The name is also sent as SNI and in the Host field.
+It is a DNS name in lower case, at most 253 bytes, and not an IP
+address; the connection still goes to
+.BR host .
+The CAs are those of the system's store, or, with
+.BR ca_file ,
+only those in that file.
+.TP
+.BI "ca_file = \(dq" path \(dq
+Only with
+.BR server_name .
+A PEM file of one or more CA certificates, at most 256 KiB, given as an
+absolute path below
+.I /etc/pezate/healthcheck.d/
+without
+.B .
+or
+.B ..
+components.
+That directory, every directory between it and the file, and the file
+are opened without following symbolic links; each must be owned by root
+and not writable by group or others.
+The file must be a regular file and readable by others, mode 0644,
+because the launcher runs as a dynamic user.
+.TP
+.BI "spki_sha256 = [\(dq" hex \(dq ", ...]"
+1 to 4 distinct pins; two cover a change of the server's key.
+Each is the SHA-256 of the SubjectPublicKeyInfo (DER) of the server's
+own certificate, the leaf, as 64 lowercase hexadecimal digits.
+The chain and the validity period are not checked and no SNI is sent:
+this form is for self-signed certificates.
+The pin is checked during the handshake and again before the request is
+sent.
+.PP
+For example, in
+.IR /etc/pezate/healthcheck.d/app.toml :
+.PP
+.RS
+.EX
+net = true
+http = { port = 8443, path = "/health", expect_status = 200, tls = { server_name = "app.internal.example", ca_file = "/etc/pezate/healthcheck.d/ca/internal.pem" } }
+.EE
+.RE
+.PP
+or, with a pin:
+.PP
+.RS
+.EX
+net = true
+http = { port = 8443, path = "/health", expect_status = 200, tls = { spki_sha256 = ["11be8399e9b317b863bbef5523b51fa593ae1c64916403eaa451d61247dfbb53"] } }
+.EE
+.RE
+.PP
+The pin of the certificate in
+.I cert.pem
+is printed by:
+.PP
+.RS
+.EX
+openssl x509 \-in cert.pem \-noout \-pubkey |
+  openssl pkey \-pubin \-outform DER |
+  openssl dgst \-sha256 \-r | cut \-d \(aq \(aq \-f 1
+.EE
+.RE
+.PP
+A profile whose
+.B tls
+table breaks these rules is refused as
+.B \%healthcheck_profile_invalid
+(exit status 4) with one of these details:
+.BR \%tls_without_verification ,
+.BR \%tls_name_and_pins ,
+.BR \%ca_file_with_pins ,
+.BR \%ca_file_without_server_name ,
+.BR \%bad_server_name ,
+.BR \%bad_ca_file_path ,
+.BR \%ca_file_outside_profile_dir ,
+.BR \%bad_pin_count ,
+.BR \%bad_spki_sha256 ,
+.BR \%duplicate_spki_sha256 ;
+an unknown key in it as
+.BR \%bad_profile_toml .
+A
+.B ca_file
+that fails the checks above is refused the same way with
+.BR \%ca_file_missing ,
+.BR \%ca_file_not_regular ,
+.BR \%ca_file_not_world_readable ,
+.BR \%ca_file_writable_by_others ,
+.BR \%ca_file_dir_writable_by_others ,
+.BR \%ca_file_dir_unreadable ,
+.BR \%ca_file_unreadable ,
+.B \%ca_file_too_large
+or
+.BR \%ca_file_not_pem .
+The last is for a file whose content, with trailing white space ignored,
+does not begin with a PEM
+.B "BEGIN CERTIFICATE"
+line and end with a PEM
+.B "END CERTIFICATE"
+line (RFC 7468); any text before the first
+.B BEGIN
+line, a comment included, is refused: the file must begin with the
+.B BEGIN
+line, so remove any comment lines before it.
+This tool looks only at those first and last lines; it does not decode
+or parse the certificates in the file.
+.PP
+When the check runs, one deadline of 10 seconds covers the connect, the
+handshake and every read and write, and at most 128 KiB are read from
+the server in all, the handshake with its certificate chain included.
+The launcher writes one line to standard error.
+A check that ran and failed is
+.BI "pezate\-healthcheck: " profile ": failed: " code
+with exit status 1, or, for the codes that have a detail,
+.BI "pezate\-healthcheck: " profile ": failed: " code " (" detail )
+with the same status.
+The
+.I code
+is always one of the codes below: one that this version does not give
+is printed as
+.BR \%check_failed ,
+and no text the server or the command sent is ever printed.
+When the reason is passed on to a notification or to the audit log,
+only the
+.I code
+is passed, never the detail.
+.PP
+The codes of the HTTP check, which an HTTPS check gives too:
+.TP
+.B \%not_loopback
+The address is not a loopback address (checked again before connecting).
+.TP
+.B \%connect_failed
+The connection could not be made.
+.TP
+.B \%send_failed
+The request could not be sent.
+.TP
+.B no_answer
+The deadline passed before the status line was read.
+.TP
+.B \%bad_status_line
+The status line was not a valid HTTP status line, or was longer than
+1024 bytes.
+.TP
+.B \%unexpected_status
+The server answered with another status code than
+.BR expect_status ;
+the detail is
+.BI "HTTP " got ", expected " want
+as numbers.
+.PP
+The TLS codes:
+.TP
+.B \%tls_pin_mismatch
+The key of the server's certificate is none of the pins.
+.TP
+.B \%tls_name_mismatch
+The certificate is not for
+.BR server_name .
+.TP
+.B \%tls_cert_expired
+The certificate has expired or is not yet valid.
+.TP
+.B \%tls_chain_untrusted
+Any other failure to verify the certificate against the CAs.
+.TP
+.B \%tls_handshake_failed
+Any other handshake failure, such as a server that does not speak TLS,
+or a handshake that needs more than the 128 KiB that are read.
+In the pin form, a failure other than the pin's is reported as this.
+.TP
+.B \%tls_setup_failed
+The TLS connection could not be set up on this host.
+.TP
+.B no_answer
+The deadline passed, during the handshake or after it, as in the HTTP
+check.
+.PP
+The code of a
+.B command
+profile:
+.TP
+.B \%command_failed
+The command ran and did not succeed; the detail is
+.BI "exit status " N
+or
+.BI "signal " N
+as numbers.
+.PP
+And for any other failure:
+.TP
+.B \%check_failed
+A failure that has no code of its own (this version gives none).
+.PP
+A check that could not be set up is
+.BI "pezate\-healthcheck: " profile ": \%refused: " code
+with exit status 2: one of the
+.B \%ca_file_
+codes above,
+.B \%bad_ca_file
+(no certificate in the file, or not PEM), or
+.BR \%tls_setup_failed .
+.SH FILES
+.TP
+.I /etc/pezate/pezate.toml
+The configuration, read; with
+.BR \-\-from\-setup ,
+also written.
+.TP
+.I /etc/snapper/configs/
+With
+.BR \-\-from\-setup ,
+the names listed and, of the configuration used, the
+.B SUBVOLUME
+and
+.B ALLOW_USERS
+lines read; changed only through snapper (step 18b of
+.BR "GUIDED SETUP" ).
+.TP
+.I /etc/pezate/pezate.toml.before\-setup
+With
+.BR \-\-from\-setup ,
+the copy of the configuration the setup replaced, written.
+When a later write fails, the configuration is put back from it (read
+without following a link and checked against
+.BR base_sha256 );
+it is kept either way.
+.TP
+.I /etc/pezate/ai.d/api\-key
+The AI key, root:root mode 0600, in
+.I /etc/pezate/ai.d
+(root:root, mode 0700); written with
+.B \-\-from\-setup
+when the bundle holds a key.
+The hand-written path only looks at its mode.
+.TP
+.I /etc/pezate/polkit\-applied
+The record of the last apply: template version, hash of the values
+filled into the rules (including the stop list), hash of the
+configuration input, hash of the rules, time and, from format 3, the
+shape of the rules directory
+.RB ( "rules\-dir\-owner: root"
+or
+.BR polkitd ).
+Written; read with
+.BR \-\-only\-if\-unchanged .
+With
+.BR \-\-from\-setup ,
+it is also the setup marker: when it exists, the setup is refused.
+.TP
+.I /etc/pezate/notify.d/
+The webhook's URL and key files, by default
+.I webhook.url
+and
+.IR webhook.key ,
+read when the webhook is enabled.
+.TP
+.I /etc/pezate/signers.d/
+The approvers' SSH public keys, used by the executor.
+Read, and one key added, only with
+.B \-\-from\-setup
+(see
+.BR "The approval key and the group" ).
+.TP
+.I /etc/pezate/auto\-approval/policy.json
+.TQ
+.I /etc/pezate/auto\-approval/policy.json.sig
+The signed automatic-approval policy the executor reads, root:root mode
+0644, in
+.I /etc/pezate/auto\-approval/
+(root:root, mode 0755); written only by
+.BR \-\-auto\-policy ,
+not by
+.B \-\-from\-setup
+or the hand-written path.
+.TP
+.I /etc/pezate/.auto\-approval.new
+The new directory
+.B \-\-auto\-policy
+fills before it swaps it in; removed after the swap.
+One that is there already is
+.BR policy_staging_left .
+.TP
+.I /proc/self/fd
+Listed by
+.B \-\-auto\-policy
+before it opens anything else.
+.TP
+.I /run/pezate\-exec/host_id
+The executor's host id, read to make the policy.
+.TP
+.I /usr/bin/ssh\-keygen
+Run as the person to sign the policy (see
+.BR "Automatic approval" ).
+.TP
+.I /etc/pezate/healthcheck.d/
+One
+.IB profile .toml
+per configured health-check profile, read, and the CA files that HTTPS
+profiles name with
+.BR ca_file ,
+checked.
+.TP
+.I /etc/group
+Where the group
+.B pezate\-notify
+is looked up for the webhook's files, and, with
+.BR \-\-from\-setup ,
+the members of
+.BR pezate\-admin .
+.TP
+.I /etc/passwd
+Read to find the uid of
+.B polkitd
+when
+.I /etc/polkit\-1/rules.d
+is not root's; with
+.B \-\-from\-setup
+to check the person of fd 3, and with
+.B \-\-auto\-policy
+to find the home of the person who signs the policy and the uid of
+.BR pezate\-exec .
+.TP
+.I /etc/login.defs
+Read for
+.B SYS_UID_MAX
+when
+.I /etc/passwd
+is.
+.TP
+.I /usr/sbin/usermod
+.TQ
+.I /usr/bin/gpasswd
+Run with
+.B \-\-from\-setup
+to add the person to
+.B pezate\-admin
+after its
+.BR y ,
+and to take them out again when a later write fails.
+.TP
+.I ~/.config/pezate/approval_ed25519
+.TQ
+.I ~/.config/pezate/approval_ed25519.pub
+The approval key the setup makes or checks with
+.BR ssh\-keygen (1)
+as the person, in the home directory of their
+.I /etc/passwd
+line; only the public key is read, by
+.BR pezate\-setup\-root ,
+and by this tool to find the person's key in
+.IR signers.d .
+Root does not open the private key: for the policy only its type,
+owner and mode are looked at, and
+.BR ssh\-keygen (1)
+reads it as the person.
+.TP
+.I /usr/share/pezate/polkit/pezate\-config.rules.in
+The template, read.
+.TP
+.I /etc/polkit\-1/rules.d/50\-pezate.rules
+The generated rules, written, in
+.I /etc/polkit\-1/rules.d
+(never created; see
+.BR "The polkit rules directory" ).
+With
+.BR \-\-from\-setup ,
+also read before the first question and again before anything is
+written, so that they can be put back.
+.TP
+.I /etc/needrestart/conf.d/pezate.conf
+Written with
+.BR \-\-needrestart\-list\-only .
+.TP
+.I /run/pezate\-setup.lock
+The setup lock, taken with
+.B \-\-from\-setup
+and
+.BR \-\-auto\-policy .
+.TP
+.I /usr/libexec/pezate/pezate\-setup\-root
+The setup's root launcher, which executes
+.BR "pezate\-config\-apply \-\-from\-setup" .
+It has no setuid bit, no unit and no polkit grant: the
+.B pezate
+command starts it through
+.BR "sudo \-k \-\-" ,
+or directly when it runs as root,
+so a person's own sudo rights decide who may run the setup.
+It takes
+.IR /run/pezate\-setup.lock ,
+runs the setup's parts through
+.I /usr/libexec/pezate/pezate\-setup\-lower
+as the user
+.BR pezate\-setup ,
+stops them all, and then executes this tool.
+Its refusals go to standard error as
+.BI "pezate\-setup\-root: refused: " code
+with exit statuses 20 to 31, 36 and 37, apart from this tool's; they are listed in
+.BR pezate (1),
+.BR "EXIT STATUS" .
+.TP
+.I /proc/locks
+Read with
+.B \-\-from\-setup
+to find the lock held by this process.
+.TP
+.I /dev/tty
+Where
+.B \-\-from\-setup
+and
+.B \-\-auto\-policy
+show the change and the policy and read the answers.
+.TP
+.I /dev/log
+Where
+.B \-\-from\-setup
+and
+.B \-\-auto\-policy
+send their record.
+.SH NOTES
+pezate is provided under the Apache License 2.0, "AS IS", without
+warranties of any kind; see sections 7 and 8 of the license for the
+disclaimer of warranty and the limitation of liability.
+.SH SEE ALSO
+.BR pezate (1),
+.BR ssh\-keygen (1),
+.BR sudo (8),
+.BR polkit (8),
+.BR needrestart (1),
+.BR systemctl (1)

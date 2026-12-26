@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/etc/app/b.conf'
+readonly v2='/dev/null'
+readonly v3='/etc/app/a.conf'
+readonly v4='/etc/app/c.conf'
+readonly v5='/etc/app/empty.conf'
+f1() {
+  tee -a -- "${v1}" > "${v2}" < "${PEZATE_DATA}/d1"
+}
+tee -- "${v3}" > "${v2}" < "${PEZATE_DATA}/d2"
+f1
+cat > "${v4}" < "${PEZATE_DATA}/d2"
+cat > "${v5}" < "${PEZATE_DATA}/d3"

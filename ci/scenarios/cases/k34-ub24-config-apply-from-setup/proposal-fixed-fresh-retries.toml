@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (k34, proposal for a host
+# with no pezate.toml: proposal-fresh.toml and ai.retries changed).
+[allow]
+packages = ["nginx", "nginx-common"]
+units = ["nginx.service"]
+
+[ai]
+retries = 5

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool chmod
+tool chown
+tool cp
+tool ln
+tool mkdir
+tool mv
+tool rm
+tool systemctl
+tool tee
+tool touch
+write exact touch "/opt/app/app.stamp"
+write exact ln "/opt/app/current"
+write exact mv "/opt/app/current.old"
+write exact mv "/opt/app/current.tmp"
+write tree rm "/opt/app/releases/2.3.9"
+write tree chmod "/opt/app/releases/2.4.1"
+write tree chown "/opt/app/releases/2.4.1"
+write exact mkdir "/opt/app/releases/2.4.1"
+write tree cp "/opt/app/releases/2.4.1/config"
+write exact tee "/var/log/app/switch.log"
+link "/opt/app/current" "/opt/app/releases/2.4.1"
+read < "/etc/app/app.conf"
+read mv "/opt/app/current.tmp"
+read cp "/opt/app/releases/2.4.0/config"
+unit restart "app.service"
+flag recursive_write

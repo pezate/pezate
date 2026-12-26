@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/opt/pezate-test/synthetic-value.txt'
+readonly v2='/opt/pezate-test/public-html/value.txt'
+cat -- "${v1}" > "${v2}"

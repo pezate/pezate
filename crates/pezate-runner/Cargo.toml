@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-runner"
+description = "The one-shot root helper that checks an approved script step before it may run"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-runner"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+pezate-approval = { path = "../pezate-approval" }
+pezate-config = { path = "../pezate-config" }
+pezate-exec-host = { path = "../pezate-exec-host" }
+pezate-ipc = { path = "../pezate-ipc" }
+pezate-path-policy = { path = "../pezate-path-policy" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+pezate-plan-model = { path = "../pezate-plan-model" }
+# The tombstone's directory and reader, shared with the rollback helper
+# that writes it.
+pezate-safe-open = { path = "../pezate-safe-open" }
+pezate-rollback = { path = "../pezate-rollback" }
+# The account reader (`/etc/passwd`, `/etc/group`, no NSS), shared with
+# the executor and the rollback helper.
+pezated-exec = { path = "../pezated-exec" }
+pezate-unit-policy = { path = "../pezate-unit-policy" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[dev-dependencies]
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
+
+[lints]
+workspace = true

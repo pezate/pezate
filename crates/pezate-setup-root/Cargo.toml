@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-setup-root"
+description = "Root launcher of the first-time setup: checks its argv and sudo's environment, starts the unprivileged setup parts as pezate-setup, carries their bytes through pipes, stops them all and hands the bundle to pezate-config-apply --from-setup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-setup-root"
+path = "src/main.rs"
+
+# Started by pezate-setup-root only (as root, with a cleared environment):
+# lowers itself to pezate-setup and executes one fixed setup part. It
+# exists because the workspace forbids unsafe code, so nothing can run
+# between fork and exec in pezate-setup-root itself.
+[[bin]]
+name = "pezate-setup-lower"
+path = "src/bin/pezate-setup-lower.rs"
+
+# Runs as root: rustix and the no-link open only. No AI client, no
+# pezate-setup-proposal, no configuration parser, no network crate: the
+# root parts of the setup never read what the AI wrote, and this one
+# carries bytes and checks only their size.
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "thread", "termios", "net", "pipe", "event"] }
+pezate-safe-open = { path = "../pezate-safe-open" }
+# The fixed lines in the language of the checked argv: the built-in
+# tables, standard library only (nothing is read at run time).
+pezate-i18n = { path = "../pezate-i18n" }
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+# Tests only, never linked into the binaries: the test
+# `pezate_toml_holds_no_secret_by_design` checks that the configuration
+# root passes to the front cannot carry a secret.
+pezate-config = { path = "../pezate-config" }
+# Tests only: the launcher's refusal of the service users covers the
+# package's list of them (`pezate_approval::SERVICE_USERS`).
+pezate-approval = { path = "../pezate-approval" }
+
+[lints]
+workspace = true

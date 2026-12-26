@@ -1,0 +1,32 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_netprobe": {
+      "state": "checked",
+      "paths_present": [
+        "control:resolve-localhost:ok",
+        "control:unix-socket:created",
+        "control:connect-127.0.0.1:ok",
+        "control:connect-nonlo:ok",
+        "control:done",
+        "sandbox-unit:result=success",
+        "sandbox:resolve-localhost:ok",
+        "sandbox:resolve-localhost:loopback-only",
+        "sandbox:unix-socket:EAFNOSUPPORT",
+        "sandbox:connect-127.0.0.1:ok",
+        "sandbox:connect-localhost:ok",
+        "sandbox:connect-nonlo:refused",
+        "sandbox:done",
+        "launcher:scenario_lo:exit=0",
+        "launcher:scenario_closed:exit=1"
+      ],
+      "paths_absent": [
+        "sandbox:resolve-localhost:error:*",
+        "sandbox:unix-socket:created",
+        "sandbox:connect-nonlo:ok",
+        "sandbox:connect-127.0.0.1:refused*",
+        "launcher:*:eafnosupport"
+      ]
+    }
+  }
+}

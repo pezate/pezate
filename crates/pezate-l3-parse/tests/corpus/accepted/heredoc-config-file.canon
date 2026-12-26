@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/nginx/conf.d/app.conf'
+readonly v3='/etc/nginx/conf.d'
+readonly v4='/dev/null'
+readonly v5='/etc/app/env'
+readonly v6='reload'
+readonly v7='nginx.service'
+v1="${v2}"
+mkdir -p -- "${v3}"
+tee -- "${v1}" > "${v4}" < "${PEZATE_DATA}/d1"
+cat < "${PEZATE_DATA}/d2" >> "${v5}"
+if [[ -f "${v1}" ]]; then
+  systemctl "${v6}" "${v7}"
+fi

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:72 newline
+4:70 newline
+5:56 newline
+6:69 newline
+7:73 newline
+8:38 newline
+9:1 word bare"set"
+9:5 word bare"-euo"
+9:10 word bare"pipefail"
+9:18 newline
+10:1 word bare"cut"
+10:5 word bare"-d"
+10:8 word sq" "
+10:12 word bare"-f"
+10:15 word bare"2"
+10:17 word bare"--"
+10:20 word bare"/opt/pezate-test/source.txt"
+10:48 op Pipe
+10:50 word bare"tr"
+10:53 word bare"a-c"
+10:57 word bare"x-z"
+10:61 redir Out
+10:63 word bare"/opt/pezate-test/composed.txt"
+10:92 newline

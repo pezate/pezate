@@ -1,0 +1,47 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_install_pezate_setup": {
+      "state": "checked",
+      "paths_present": [
+        "install-pezate:ready",
+        "os:suite=trixie"
+      ]
+    },
+    "after_install_pezate_unpublished": {
+      "state": "checked",
+      "paths_present": [
+        "unpublished:os-target=deb13",
+        "unpublished:exit=1",
+        "unpublished:sudo-calls=0",
+        "unpublished:etc-apt-unchanged",
+        "unpublished:etc-apt:added-count=0",
+        "unpublished:files-absent",
+        "unpublished:pezate-not-installed",
+        "unpublished:private-dir-removed",
+        "unpublished:root-dir-removed",
+        "unpublished:said:unpublished-ub24-only",
+        "unpublished:said:unpublished-no-package",
+        "unpublished:said:kept=0",
+        "unpublished:https-requests=0",
+        "unpublished:key-requests=0"
+      ],
+      "paths_absent": [
+        "unpublished:etc-apt-changed",
+        "unpublished:etc-apt:added=*",
+        "unpublished:etc-apt:changed=*",
+        "unpublished:etc-apt:removed=*",
+        "unpublished:left:*",
+        "unpublished:pezate-installed",
+        "unpublished:private-dir-left",
+        "unpublished:root-dir-left",
+        "unpublished:https-other-path",
+        "unpublished:sudo-refused=*",
+        "unpublished:said:fingerprint-confirmed",
+        "unpublished:said:next-steps",
+        "unpublished:said:update-error",
+        "unpublished:said:root-changed"
+      ]
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_signers": {
+      "state": "pending",
+      "paths_present": [
+        "signers:add-key",
+        "audit-count:signers_changed=0"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "audit-count:signers_changed=1",
+        "audit-count:snapshot_recorded=1"
+      ]
+    },
+    "after_restore": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "snapper:changed",
+        "signers-restored:add-key",
+        "signers-event:op=request",
+        "signers-event:added:added",
+        "signers-event:added-count=1",
+        "signers-event:removed-count=0",
+        "signers-event:hash-present",
+        "signers-event:hash-differs-from-start",
+        "signers-event:no-key-material",
+        "audit-count:signers_changed=1"
+      ],
+      "paths_absent": [
+        "snapper:unchanged",
+        "signers-event:op=run",
+        "signers-event:removed:*",
+        "signers-event:added:unknown",
+        "signers-event:key-material",
+        "refusal:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "request_refused",
+    "signers_changed[op=run]",
+    "state_changed[to=invalid]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

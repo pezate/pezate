@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool cp
+write or-inside cp "/etc/app/conf.d/b.conf"
+read cat ""
+read cat "$dir \"quoted\" \\"
+read cat "/etc/app"
+read cp "/etc/app/a.conf"
+read cat "it's here"

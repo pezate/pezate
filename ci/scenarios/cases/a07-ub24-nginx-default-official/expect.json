@@ -1,0 +1,60 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_approve": {
+      "paths_present": [
+        "screen:found-in=*(official)"
+      ],
+      "paths_absent": [
+        "screen:found-in=not+measured*",
+        "screen:found-in=none*",
+        "screen:found-in=*(not+official)"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "nginx": "@TO"
+      },
+      "units_active": [
+        "nginx.service"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "second_check_due",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_changed[to=rolling_back]"
+  ],
+  "approve_screen_contains": [
+    "What will change (facts computed by pezate)",
+    "Packages, after resolving dependencies",
+    "nginx",
+    "installed version found in",
+    "target version from",
+    "CVE-2026-19001"
+  ],
+  "collect_audit_in_order": [
+    "collect_started",
+    "source_read[source=ubuntu-usn]",
+    "feed_written[source=ubuntu-usn]"
+  ],
+  "collect_audit_absent": [
+    "source_refused",
+    "feed_failed"
+  ],
+  "audit_chains": true,
+  "approve_screen_absent": [
+    "replaces a build found only in a repository that is not official",
+    "not measured (no verified official list)",
+    "installed versions found only in the dpkg status"
+  ]
+}

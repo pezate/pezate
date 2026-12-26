@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The discovery scanner, one run per start, as pezate-scan: walks the
+# places of [scan] in pezate.toml, checks every executable against the
+# dpkg registry and the package files against their md5sums, and writes
+# three files below /var/lib/pezate-scan: admin/scan-facts.json (every
+# fact, group pezate-admin), plan/scan-summary.json (counts and marks
+# only, group pezate, for the planner) and status/scan-status.json
+# (world-readable). No network, no model, read-only everywhere else.
+# The ELF headers are parsed by a child of the same binary
+# (/proc/self/exe --elf-child) with its own rlimits; everything below
+# applies to that child too. Installed as
+# /usr/lib/systemd/system/pezate-scan.service. Static: started by
+# pezate-scan.timer.
+
+[Unit]
+Description=pezate discovery scanner (one run)
+Documentation=https://github.com/pezate/pezate
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+User=pezate-scan
+Group=pezate-scan
+ExecStart=/usr/libexec/pezate/pezated-scan
+# 2: the files were written but a cap left something out (truncated).
+SuccessExitStatus=2
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0027
+TimeoutStartSec=20min
+# A daily background job: it yields to everything else.
+Nice=10
+IOSchedulingClass=idle
+# The parent's walk and the child's parsing together (the child limits
+# its own address space to 256 MiB).
+MemoryMax=1G
+# No swap either (systemd.resource-control(5)): on a host with swap the
+# run would otherwise move its excess to swap and slow the host instead
+# of being stopped at the limit.
+MemorySwapMax=0
+TasksMax=16
+
+# Filesystem: read-only, so that it sees the places it checks as they
+# are, and writes only its state directory. /home is read-only, not
+# hidden (the default places include /home/*/bin). The other parts'
+# state, sockets and secrets are hidden; the ones that may not exist
+# yet carry "-".
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate-scan
+ProtectHome=read-only
+InaccessiblePaths=/var/lib/pezate /var/lib/pezate-exec /var/lib/pezate-audit
+InaccessiblePaths=-/var/lib/pezate-collect/feeds -/var/lib/pezate-collect/input -/var/lib/pezate-collect/fetch
+InaccessiblePaths=-/var/lib/pezate-notify -/var/lib/pezate-fixed
+InaccessiblePaths=/run/pezate-exec/plan /run/pezate-exec/admin /run/pezate-exec/audit /run/pezate-exec/notify
+InaccessiblePaths=/etc/pezate/notify.d -/etc/pezate/signers.d
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+# No PrivateUsers=: it would map every owner it checks to nobody.
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_UNIX
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

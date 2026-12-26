@@ -1,0 +1,111 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "ai-key:real-present"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "real-ai:planner-exit=0",
+        "real-ai:backend=chat_completions",
+        "real-ai:endpoint-host=api.anthropic.com",
+        "real-ai:model=claude-sonnet-5-5",
+        "real-ai:requests=*",
+        "real-ai:responses=*",
+        "real-ai:input-tokens=*",
+        "real-ai:output-tokens=*",
+        "real-ai:plan-made",
+        "real-ai:plan-submitted",
+        "ai-conn:net-watch=nft",
+        "ai-conn:endpoint-host=api.anthropic.com",
+        "ai-conn:hosts-line=yes",
+        "ai-conn:endpoint-addr=*",
+        "ai-conn:packets-ai=*",
+        "ai-conn:packets-other=0",
+        "ai-conn:dest-ai=yes",
+        "ai-conn:dest-other=0",
+        "ai-conn:dest6=0"
+      ],
+      "paths_absent": [
+        "submit-refused:*",
+        "real-ai:model-error=*",
+        "real-ai:model-setup-failed=*",
+        "real-ai:budget-exceeded=*",
+        "real-ai:plan-refused=*",
+        "real-ai:hand-off-stored",
+        "real-ai:usage-missing",
+        "real-ai:responses=0",
+        "real-ai:input-tokens=0",
+        "real-ai:output-tokens=0",
+        "ai-conn:packets-ai=0",
+        "ai-conn:listing-unread",
+        "ai-conn:counters-unread"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot"
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "nginx": "@FROM"
+      },
+      "units_active": [
+        "nginx.service"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "state_changed[to=awaiting_reboot]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "state_changed[to=done]"
+  ],
+  "plan_audit_in_order": [
+    "model_backend[backend=chat_completions,endpoint_host=api.anthropic.com,model=claude-sonnet-5-5]",
+    "model_request",
+    "model_response",
+    "plan_made",
+    "plan_submitted"
+  ],
+  "plan_audit_absent": [
+    "model_error",
+    "model_setup_failed",
+    "model_budget_exceeded",
+    "plan_refused",
+    "plan_stored_for_hand_off",
+    "submit_failed"
+  ],
+  "collect_audit_in_order": [
+    "collect_started",
+    "source_read[source=ubuntu-usn]",
+    "feed_written[source=ubuntu-usn]"
+  ],
+  "collect_audit_absent": [
+    "source_refused",
+    "feed_failed"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "What will change (facts computed by pezate)",
+    "Packages, after resolving dependencies",
+    "nginx",
+    "If any step fails, pezate starts a rollback to the snapshot taken first.",
+    "Cannot be rolled back",
+    "Default checks (always run)"
+  ],
+  "approve_screen_absent": [
+    "apt preferences pin packages by a pattern (pins may not be followed)",
+    "replaces a build found only in a repository that is not official"
+  ]
+}

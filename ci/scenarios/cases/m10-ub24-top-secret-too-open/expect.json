@@ -1,0 +1,27 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_config_tamper": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-tamper:secret-too-open",
+        "config-apply:exit=4",
+        "config-apply:refused:config_invalid",
+        "config-apply:refused:config_invalid:secret_file_too_open",
+        "config-apply:refused-field:notify.webhook_url_file",
+        "notify-event:config-invalid:secret_file_too_open",
+        "notify-event:config-invalid-field:notify.webhook_url_file",
+        "config-restored:secret-too-open"
+      ],
+      "paths_absent": [
+        "config-apply:exit=0"
+      ]
+    }
+  },
+  "audit_absent": [
+    "plan_accepted",
+    "snapshot_recorded"
+  ]
+}

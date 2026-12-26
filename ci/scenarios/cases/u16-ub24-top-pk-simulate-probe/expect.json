@@ -1,0 +1,36 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pk_simulate_probe": {
+      "state": "checked",
+      "paths_present": [
+        "probe:pksim:ran",
+        "pksim:user:admin-group=no",
+        "pksim:sim-install:flags=6",
+        "pksim:sim-install:finished-exit=1",
+        "pksim:sim-install:error-code=none",
+        "pksim:sim-install:target-reported=yes",
+        "pksim:sim-install:polkit-pk-checks=0",
+        "pksim:sim-install:dpkg-change-procs=0",
+        "pksim:sim-install:dpkg-list=unchanged",
+        "pksim:sim-install:dpkg-log=unchanged",
+        "pksim:sim-install:dpkg-status=unchanged",
+        "pksim:sim-install:target-before=not-installed",
+        "pksim:sim-install:target-after=not-installed",
+        "pksim:real-install:flags=2",
+        "pksim:real-install:polkit-action=org.freedesktop.packagekit.package-install:no",
+        "pksim:real-install:dpkg-change-procs=0",
+        "pksim:real-install:dpkg-list=unchanged",
+        "pksim:real-install:dpkg-log=unchanged",
+        "pksim:real-install:target-after=not-installed"
+      ],
+      "paths_absent": [
+        "pksim:user:named-in-rules=*",
+        "pksim:sim-install:polkit-action=org.freedesktop.packagekit.*",
+        "pksim:sim-install:call-error=*",
+        "pksim:real-install:finished-exit=1",
+        "pksim:real-install:polkit-action=*:yes"
+      ]
+    }
+  }
+}

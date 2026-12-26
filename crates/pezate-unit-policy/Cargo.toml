@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-unit-policy"
+description = "The systemd units that pezate may never stop, start or change, in one place"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies, on purpose: pezate-l3-parse links this crate and must
+# stay free of third-party code.
+
+[lints]
+workspace = true

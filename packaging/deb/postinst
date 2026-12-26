@@ -1,0 +1,542 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Used by the test and the preview packages. Follows packaging/README: "Install order" and
+# "pezate-config-apply in the package scripts".
+set -e
+
+UNITS_FIRST="pezated-exec.service pezate-fetch.timer pezate-notify.path pezate-notify.timer pezated-audit.path pezated-audit.timer pezate-scan.timer"
+# Units added after the first versions: started on the upgrade that
+# brings them, told apart by their state directory, which did not exist
+# before (an administrator who disabled them later keeps it disabled).
+AUDIT_UNITS="pezated-audit.path pezated-audit.timer"
+SCAN_UNITS="pezate-scan.timer"
+
+# The host id the root runner trusts (packaging/README: "Install order",
+# step 2). Root writes it once; it is never changed here afterwards.
+RUNNER_DIR=/var/lib/pezate-runner
+RUNNER_HOST_ID=/var/lib/pezate-runner/host_id
+# The executor's state file: absent means its next start is a first start
+# and adopts the id above (pezated-exec audit::STATE_NAME).
+EXEC_STATE=/var/lib/pezate-exec/state.json
+# Written by a running executor at every start, holding its own id.
+EXEC_HOST_ID=/run/pezate-exec/host_id
+EXEC_USER=pezate-exec
+
+# The users of /usr/lib/sysusers.d/pezate.conf (its "u" lines, each with
+# a primary group of the same name) and its one "g" line.
+PEZATE_USERS="pezate-exec pezate pezate-collect pezate-audit pezate-notify pezate-scan pezate-gpgv pezate-setup"
+ADMIN_GROUP=pezate-admin
+LOGIN_DEFS=/etc/login.defs
+# Debian Policy 9.2.2: ids 0-99 are allocated globally (base-passwd);
+# dynamically allocated system ids start at 100.
+SYSTEM_ID_MIN=100
+
+# Left by the postrm on "remove" (packaging/README: "Removal and
+# purge"): the package was removed, not upgraded, so its units were
+# disabled. It holds the removed version and is trusted only in a
+# directory directly below /var/lib that is not a symlink, owned by
+# PKG_STATE_OWNER (uid:gid) with mode 0700.
+PKG_STATE_DIR=/var/lib/pezate-package
+REMOVED_MARK=/var/lib/pezate-package/removed
+PKG_STATE_OWNER=0:0
+# The longest version the marker may hold.
+VERSION_MAX=64
+
+# Prints the 32 lowercase hex digits of the executor's id, or fails.
+exec_host_id() {
+    [ -f "$EXEC_HOST_ID" ] && [ ! -L "$EXEC_HOST_ID" ] || return 1
+    [ "$(stat -c %U -- "$EXEC_HOST_ID")" = "$EXEC_USER" ] || return 1
+    [ "$(stat -c %s -- "$EXEC_HOST_ID")" = 33 ] || return 1
+    # The directory belongs to the executor: read without following a link
+    # and without waiting on a FIFO put there after the checks above.
+    raw=$(dd if="$EXEC_HOST_ID" iflag=nofollow,nonblock bs=34 count=1 2>/dev/null && echo x) || return 1
+    raw=${raw%x}
+    id=${raw%"
+"}
+    [ "$id
+" = "$raw" ] || return 1
+    hex_id "$id" || return 1
+    printf '%s\n' "$id"
+}
+
+# Succeeds when $1 is exactly 32 lowercase hex digits.
+hex_id() {
+    case $1 in
+        *[!0-9a-f]*) return 1 ;;
+    esac
+    [ "${#1}" -eq 32 ]
+}
+
+# Writes $1 as root:root 0644 through a rename in the same directory.
+put_runner_host_id() {
+    [ -d "$RUNNER_DIR" ] && [ ! -L "$RUNNER_DIR" ] || return 1
+    tmp="$RUNNER_DIR/.host_id.tmp"
+    rm -f -- "$tmp" || return 1
+    if (umask 022 && set -C && printf '%s\n' "$1" > "$tmp") &&
+        chown root:root -- "$tmp" &&
+        chmod 0644 -- "$tmp" &&
+        sync -- "$tmp" &&
+        mv -f -T -- "$tmp" "$RUNNER_HOST_ID" &&
+        sync -- "$RUNNER_DIR"; then
+        return 0
+    fi
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+}
+
+# Never touches an existing file. With no executor state a new id is made
+# (the executor adopts it at its first start); with state only the
+# executor's own id is copied, since another one stops the executor.
+runner_host_id() {
+    if [ -e "$RUNNER_HOST_ID" ] || [ -L "$RUNNER_HOST_ID" ]; then
+        return 0
+    fi
+    if [ ! -e "$EXEC_STATE" ] && [ ! -L "$EXEC_STATE" ]; then
+        new=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || new=
+        if ! hex_id "$new"; then
+            echo "pezate: could not make a host id for $RUNNER_HOST_ID" >&2
+            return 0
+        fi
+    elif ! new=$(exec_host_id); then
+        echo "pezate: $RUNNER_HOST_ID not written: no usable $EXEC_HOST_ID; start pezated-exec.service, then run: sudo dpkg-reconfigure pezate" >&2
+        return 0
+    fi
+    put_runner_host_id "$new" || echo "pezate: could not write $RUNNER_HOST_ID" >&2
+}
+
+# Lists the user $2 in the cron deny file $1 (packaging/README: "The
+# setup launcher"). crontab(1): with no cron.allow only the users in
+# cron.deny are refused, and a cron.allow, if any, already lists who may;
+# so one more line here never widens access. cron.allow is not touched.
+# The at deny and allow files are not touched either: at is not
+# installed by default and they are configuration files of the at
+# package, which another package must not modify (Debian Policy
+# 10.7.4). Adds the line once; a missing file is made root:root 0644
+# with only that line.
+cron_deny_add() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        # Only a plain file is written to, never through a symlink.
+        [ -f "$1" ] && [ ! -L "$1" ] || return 1
+        rc=0
+        grep -qx -- "$2" "$1" || rc=$?
+        case $rc in
+            0) return 0 ;;
+            1) ;;
+            *) return 1 ;;
+        esac
+        # A last line without its newline gets one first.
+        if [ -s "$1" ] && [ -n "$(tail -c 1 -- "$1")" ]; then
+            printf '\n%s\n' "$2" >> "$1"
+        else
+            printf '%s\n' "$2" >> "$1"
+        fi
+        return
+    fi
+    (umask 022 && set -C && printf '%s\n' "$2" > "$1") &&
+        chown root:root -- "$1" &&
+        chmod 0644 -- "$1"
+}
+
+# Succeeds when $1 is a plain decimal number: digits only, no leading
+# zero, at most 10 digits (every uid and gid fits).
+plain_decimal() {
+    case $1 in
+        0) return 0 ;;
+        '' | 0* | *[!0-9]*) return 1 ;;
+    esac
+    [ "${#1}" -le 10 ]
+}
+
+# Prints the value of the login.defs(5) setting $1 when it is a plain
+# decimal number, and nothing otherwise. A setting written more than once
+# gives its smallest value, the strictest reading.
+login_defs_value() {
+    [ -f "$LOGIN_DEFS" ] || return 0
+    awk -v k="$1" '
+        $1 == k && length($2) <= 10 && $2 ~ /^(0|[1-9][0-9]*)$/ {
+            if (v == "" || $2 + 0 < v + 0) v = $2
+        }
+        END { if (v != "") print v }' "$LOGIN_DEFS"
+}
+
+# Prints the largest system id of the kind $1 (UID or GID). login.defs(5):
+# SYS_UID_MAX, which defaults to UID_MIN - 1 (likewise for GID). Below
+# 1000 an id is a system id in any case (Debian Policy 9.2.2), and
+# systemd-sysusers allocates from a range of its own (sysusers.d(5):
+# compiled in unless an "r" line says otherwise), so the bound is never
+# below 999.
+sys_id_max() {
+    v=$(login_defs_value "SYS_$1_MAX")
+    if [ -z "$v" ]; then
+        v=$(login_defs_value "$1_MIN")
+        if [ -n "$v" ] && [ "$v" -gt 0 ]; then
+            v=$((v - 1))
+        else
+            v=
+        fi
+    fi
+    if [ -z "$v" ] || [ "$v" -lt 999 ]; then
+        v=999
+    fi
+    printf '%s\n' "$v"
+}
+
+# Succeeds when $1 is a system id no larger than $2.
+system_id() {
+    plain_decimal "$1" && [ "$1" -ge "$SYSTEM_ID_MIN" ] && [ "$1" -le "$2" ]
+}
+
+# Says what is wrong with one account.
+account_bad() {
+    echo "pezate: $1" >&2
+    accounts_ok=no
+}
+
+# Prints the numbers of $1 (separated by blanks) sorted, each once, on
+# one line: id(1) -G and an expected set then compare as sets.
+id_set() {
+    # shellcheck disable=SC2086
+    printf '%s\n' $1 | sort -n -u | tr '\n' ' '
+}
+
+# systemd-sysusers leaves a user or group that already exists as it is
+# (sysusers.d(5), "Idempotence"), so a user or group of these names made
+# earlier by someone else would get pezate's directories and sockets.
+# Checks, with getent(1) (passwd(5) and group(5) fields) and id(1), that
+# each pezate user has a system uid and gid, a primary group of its own
+# name with that gid, a system gid, and a nologin shell (pezate-setup:
+# home / and /usr/sbin/nologin, as its sysusers line writes); that
+# pezate-admin has a system gid; that looking each uid and gid up by
+# number gives the pezate name back (a second account listed first with
+# the same id fails); that the users' own groups have no member but the
+# planner (pezate) in pezate-collect, as a supplementary or a primary
+# group; that no other account or group shares a pezate uid or gid; and
+# that no pezate user is a member of any other group, both in the group
+# database's listing and in id -G, which also asks name services that
+# do not list their groups (pezate-admin is for people). Fails after
+# printing every problem.
+check_accounts() {
+    accounts_ok=yes
+    uid_max=$(sys_id_max UID)
+    gid_max=$(sys_id_max GID)
+    # "name:uid:gid" of each pezate user and "name:gid" of each of its
+    # groups whose ids are plain numbers, for the listings below.
+    our_users=
+    our_groups=
+    for u in $PEZATE_USERS; do
+        if ! pw=$(getent passwd "$u"); then
+            account_bad "the user $u does not exist"
+            continue
+        fi
+        IFS=: read -r name _pw uid gid _gecos home shell <<EOF
+$pw
+EOF
+        if [ "$name" != "$u" ]; then
+            account_bad "getent passwd $u returned another name"
+            continue
+        fi
+        system_id "$uid" "$uid_max" ||
+            account_bad "the user $u does not have a system uid ($SYSTEM_ID_MIN-$uid_max, login.defs SYS_UID_MAX)"
+        system_id "$gid" "$gid_max" ||
+            account_bad "the primary group of the user $u is not a system gid ($SYSTEM_ID_MIN-$gid_max, login.defs SYS_GID_MAX)"
+        if plain_decimal "$uid" && plain_decimal "$gid"; then
+            our_users="$our_users $u:$uid:$gid"
+            # The first account with this uid must be this user.
+            if ! r=$(getent passwd "$uid") || [ "${r%%:*}" != "$u" ]; then
+                account_bad "getent passwd $uid does not return the user $u (another account has its uid)"
+            fi
+        fi
+        if [ "$u" = pezate-setup ]; then
+            [ "$home" = / ] && [ "$shell" = /usr/sbin/nologin ] ||
+                account_bad "the user $u does not have the home / and the shell /usr/sbin/nologin"
+        else
+            case $shell in
+                /usr/sbin/nologin | /sbin/nologin) ;;
+                *) account_bad "the user $u does not have the shell /usr/sbin/nologin" ;;
+            esac
+        fi
+        if ! gr=$(getent group "$u"); then
+            account_bad "the group $u does not exist"
+            continue
+        fi
+        IFS=: read -r gname _gpw ggid members <<EOF
+$gr
+EOF
+        if [ "$gname" != "$u" ] || [ "$ggid" != "$gid" ]; then
+            account_bad "the primary group of the user $u is not the group $u"
+        fi
+        if [ "$gname" = "$u" ] && plain_decimal "$ggid"; then
+            our_groups="$our_groups $u:$ggid"
+            if ! r=$(getent group "$ggid") || [ "${r%%:*}" != "$u" ]; then
+                account_bad "getent group $ggid does not return the group $u (another group has its gid)"
+            fi
+        fi
+        want=
+        [ "$u" != pezate-collect ] || want=pezate
+        [ "$members" = "$want" ] ||
+            account_bad "the group $u has other members than pezate adds (${want:-none})"
+    done
+    admin_gid=
+    if ! gr=$(getent group "$ADMIN_GROUP"); then
+        account_bad "the group $ADMIN_GROUP does not exist"
+    else
+        IFS=: read -r gname _gpw ggid members <<EOF
+$gr
+EOF
+        [ "$gname" = "$ADMIN_GROUP" ] && system_id "$ggid" "$gid_max" ||
+            account_bad "the group $ADMIN_GROUP does not have a system gid ($SYSTEM_ID_MIN-$gid_max, login.defs SYS_GID_MAX)"
+        if [ "$gname" = "$ADMIN_GROUP" ] && plain_decimal "$ggid"; then
+            admin_gid=$ggid
+            if ! r=$(getent group "$ggid") || [ "${r%%:*}" != "$ADMIN_GROUP" ]; then
+                account_bad "getent group $ggid does not return the group $ADMIN_GROUP (another group has its gid)"
+            fi
+        fi
+    fi
+    # Every account the passwd database lists (getent(1) enumerates it
+    # when given no key): none but a pezate user may have its uid, and
+    # none may have one of the users' own groups as its primary group
+    # but that user (the planner is in pezate-collect only as a
+    # supplementary member). pezate-admin, for people, may be anyone's.
+    if ! all=$(getent passwd); then
+        account_bad "could not list the users (getent passwd)"
+    else
+        found=$(printf '%s\n' "$all" | awk -F: -v users="$our_users" -v groups="$our_groups" '
+            function shown(s) {
+                if (s ~ /^[A-Za-z0-9._-]+$/ && length(s) <= 32) return s
+                return "(an account with an unusual name)"
+            }
+            BEGIN {
+                n = split(users, a, " ")
+                for (i = 1; i <= n; i++) { split(a[i], f, ":"); uid_of[f[2] + 0] = f[1] }
+                n = split(groups, a, " ")
+                for (i = 1; i <= n; i++) { split(a[i], f, ":"); gid_of[f[2] + 0] = f[1] }
+            }
+            $3 ~ /^[0-9]+$/ && (($3 + 0) in uid_of) && $1 != uid_of[$3 + 0] {
+                print "the account " shown($1) " has the uid " ($3 + 0) " of the user " uid_of[$3 + 0]
+            }
+            $4 ~ /^[0-9]+$/ && (($4 + 0) in gid_of) && $1 != gid_of[$4 + 0] {
+                print "the account " shown($1) " has the group " gid_of[$4 + 0] " as its primary group"
+            }')
+        if [ -n "$found" ]; then
+            printf '%s\n' "$found" | while IFS= read -r line; do
+                echo "pezate: $line" >&2
+            done
+            accounts_ok=no
+        fi
+    fi
+    # Every group the group database lists: no other group may have the
+    # gid of a pezate group, and the pezate users are members of no group
+    # but the planner of pezate-collect.
+    if ! all=$(getent group); then
+        account_bad "could not list the groups (getent group)"
+    else
+        found=$(printf '%s\n' "$all" | awk -F: -v users="$PEZATE_USERS" -v groups="$our_groups${admin_gid:+ $ADMIN_GROUP:$admin_gid}" '
+            function shown(s) {
+                if (s ~ /^[A-Za-z0-9._-]+$/ && length(s) <= 32) return s
+                return "(a group with an unusual name)"
+            }
+            BEGIN {
+                n = split(users, a, " "); for (i = 1; i <= n; i++) ours[a[i]] = 1
+                n = split(groups, a, " ")
+                for (i = 1; i <= n; i++) { split(a[i], f, ":"); gid_of[f[2] + 0] = f[1] }
+            }
+            {
+                if ($3 ~ /^[0-9]+$/ && (($3 + 0) in gid_of) && $1 != gid_of[$3 + 0])
+                    print "the group " shown($1) " has the gid " ($3 + 0) " of the group " gid_of[$3 + 0]
+                m = split($4, mem, ",")
+                for (i = 1; i <= m; i++)
+                    if ((mem[i] in ours) && !($1 == "pezate-collect" && mem[i] == "pezate"))
+                        print "the user " mem[i] " is a member of the group " shown($1)
+            }')
+        if [ -n "$found" ]; then
+            printf '%s\n' "$found" | while IFS= read -r line; do
+                echo "pezate: $line" >&2
+            done
+            accounts_ok=no
+        fi
+    fi
+    # The groups of each pezate user as the system resolves them at login
+    # (id -G: the primary group and every supplementary group, also from
+    # a name service that does not list its groups): exactly its own
+    # group, and pezate-collect for the planner.
+    collect_gid=
+    for g in $our_groups; do
+        [ "${g%%:*}" != pezate-collect ] || collect_gid=${g#*:}
+    done
+    for e in $our_users; do
+        u=${e%%:*}
+        gid=${e##*:}
+        want=$gid
+        [ "$u" != pezate ] || want="$gid $collect_gid"
+        if ! got=$(id -G "$u"); then
+            account_bad "could not list the groups of the user $u (id -G $u)"
+            continue
+        fi
+        [ "$(id_set "$got")" = "$(id_set "$want")" ] ||
+            account_bad "the user $u is in other groups than pezate gives it (id -G $u)"
+    done
+    if [ "$accounts_ok" != yes ]; then
+        echo "pezate: not configuring: users or groups with pezate's names already exist and are not as /usr/lib/sysusers.d/pezate.conf makes them (existing ones are kept as they are). Correct or remove them, then run: sudo dpkg --configure pezate" >&2
+        return 1
+    fi
+}
+
+# Succeeds when $1 is a Debian version (Debian Policy 5.6.12) of plain
+# characters: it starts with a digit, holds only letters, digits and
+# . + ~ - :, and has at most VERSION_MAX characters.
+valid_version() {
+    case $1 in
+        [0-9]*) ;;
+        *) return 1 ;;
+    esac
+    case $1 in
+        *[!0-9A-Za-z.+~:-]*) return 1 ;;
+    esac
+    [ "${#1}" -le "$VERSION_MAX" ]
+}
+
+# Succeeds when the marker's directory may be trusted: a directory, not a
+# symlink, owned by PKG_STATE_OWNER with mode 0700 (nobody else can put
+# a marker there).
+pkg_state_trusted() {
+    [ -d "$PKG_STATE_DIR" ] && [ ! -L "$PKG_STATE_DIR" ] || return 1
+    [ "$(stat -c '%u:%g:%a' -- "$PKG_STATE_DIR")" = "$PKG_STATE_OWNER:700" ]
+}
+
+# Prints the version in the postrm's marker of a "remove", and fails
+# when there is none to trust: the directory is not trusted, or the
+# marker is not a plain file of exactly one line holding a valid version
+# and a newline.
+removed_version() {
+    pkg_state_trusted || return 1
+    [ -f "$REMOVED_MARK" ] && [ ! -L "$REMOVED_MARK" ] || return 1
+    size=$(stat -c %s -- "$REMOVED_MARK") || return 1
+    case $size in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    [ "${#size}" -le 4 ] && [ "$size" -ge 2 ] && [ "$size" -le "$((VERSION_MAX + 1))" ] || return 1
+    IFS= read -r v < "$REMOVED_MARK" || return 1
+    valid_version "$v" && [ "$((${#v} + 1))" -eq "$size" ] || return 1
+    printf '%s\n' "$v"
+}
+
+if [ "$1" != configure ]; then
+    exit 0
+fi
+
+audit_new=no
+[ -d /var/lib/pezate-audit ] || audit_new=yes
+scan_new=no
+[ -d /var/lib/pezate-scan ] || scan_new=yes
+
+# 1. users and groups, checked before anything is given to them,
+# 2. directories under /run and /var
+systemd-sysusers /usr/lib/sysusers.d/pezate.conf
+check_accounts || exit 1
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/pezate.conf
+
+# The setup's unprivileged user may not use crontab, a second guard
+# beside the limits the setup itself sets on its children.
+cron_deny_add /etc/cron.deny pezate-setup ||
+    echo "pezate: could not list pezate-setup in /etc/cron.deny" >&2
+
+# /etc/pezate/notify.d is shipped root:root; its group exists only now.
+chown root:pezate-notify /etc/pezate/notify.d
+chmod 0750 /etc/pezate/notify.d
+
+# 2, continued: the runner's host id, before anything is started.
+runner_host_id
+
+# The executor's busy marker is written again at its next commit or
+# start; until then the prerm reads "no marker" as unknown, so a marker
+# left by a newer executor before a downgrade is never trusted. Only the
+# name is removed; a link is not followed.
+rm -f -- /var/lib/pezate-exec/busy || true
+
+# 3.
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi
+
+# A reinstall after "remove" (not purge) gets the version that was
+# removed in $2, as an upgrade does (Debian Policy 6.5: the package is in
+# the config-files state, and its most recently configured version is
+# passed). The prerm disabled the units on that remove, so this is set up
+# like a first install; the postrm's marker tells it from an upgrade,
+# where the administrator's choice to enable or disable a unit is kept.
+# The marker counts only when it names that version, the one being
+# reconfigured: one left by an older remove, or not written by the
+# postrm, is not used and is named.
+reinstall=no
+if [ -n "$2" ]; then
+    if v=$(removed_version) && [ "$v" = "$2" ]; then
+        reinstall=yes
+    elif [ -e "$REMOVED_MARK" ] || [ -L "$REMOVED_MARK" ] || [ -L "$PKG_STATE_DIR" ] ||
+        { [ -e "$PKG_STATE_DIR" ] && ! pkg_state_trusted; }; then
+        echo "pezate: not using $REMOVED_MARK (it must name the version $2 and be in a directory owned by root:root with mode 0700, not a symlink); if pezate was removed before this install, enable its units with: sudo systemctl enable --now $UNITS_FIRST" >&2
+    fi
+fi
+
+if [ -z "$2" ] || [ "$reinstall" = yes ]; then
+    # First install, or a reinstall after a remove.
+    # 4. copy the example configuration if there is none
+    if [ ! -e /etc/pezate/pezate.toml ] && [ -f /usr/share/pezate/pezate.toml.example ]; then
+        install -m 0644 -o root -g root /usr/share/pezate/pezate.toml.example /etc/pezate/pezate.toml
+    fi
+    # pezate-config-apply is never run on a first install.
+    # 6. enable and start
+    if [ -d /run/systemd/system ]; then
+        # shellcheck disable=SC2086
+        systemctl enable --now $UNITS_FIRST || echo "pezate: could not start $UNITS_FIRST" >&2
+    fi
+    echo "pezate: review /etc/pezate/pezate.toml, then run: sudo pezate-config-apply" >&2
+else
+    # Upgrade. 5. only when the administrator has applied before; the
+    # comparison is done by pezate-config-apply itself. Never stop,
+    # restart or re-enable the executor.
+    if [ -e /etc/pezate/polkit-applied ]; then
+        rc=0
+        err=$(/usr/sbin/pezate-config-apply --only-if-unchanged 2>&1 >/dev/null) || rc=$?
+        case $rc in
+            0) ;;
+            8) echo "pezate: the polkit rules were not rewritten ($(printf '%s\n' "$err" | sed -n 's/.*refused: \([a-z0-9_]*\).*/\1/p' | head -n1)); review /etc/pezate/pezate.toml, then run: sudo pezate-config-apply" >&2 ;;
+            *) echo "pezate: pezate-config-apply failed with code $rc: $(printf '%s\n' "$err" | sed -n 's/.*refused: \([a-z0-9_]*\).*/\1/p' | head -n1)" >&2 ;;
+        esac
+    fi
+    # The auditor, new in this upgrade: enable and start its triggers.
+    if [ "$audit_new" = yes ] && [ -d /run/systemd/system ]; then
+        # shellcheck disable=SC2086
+        systemctl enable --now $AUDIT_UNITS || echo "pezate: could not start $AUDIT_UNITS" >&2
+    fi
+    # The discovery scanner, likewise.
+    if [ "$scan_new" = yes ] && [ -d /run/systemd/system ]; then
+        # shellcheck disable=SC2086
+        systemctl enable --now $SCAN_UNITS || echo "pezate: could not start $SCAN_UNITS" >&2
+    fi
+    # The administrator's choice is kept, but a disabled or masked
+    # executor is named once, so that a stopped pezate is never silent
+    # (systemctl(1) is-enabled: non-zero for "disabled", "masked" and
+    # "masked-runtime", among others).
+    if [ -d /run/systemd/system ] &&
+        ! exec_enabled=$(systemctl is-enabled pezated-exec.service 2>/dev/null); then
+        case $exec_enabled in
+            masked | masked-runtime)
+                echo "pezate: pezated-exec.service is masked, so no plan is applied; to start it: sudo systemctl unmask pezated-exec.service, then sudo systemctl enable --now pezated-exec.service" >&2
+                ;;
+            *)
+                echo "pezate: pezated-exec.service is not enabled, so no plan is applied; to enable it: sudo systemctl enable --now pezated-exec.service (if it is masked, first: sudo systemctl unmask pezated-exec.service)" >&2
+                ;;
+        esac
+    fi
+fi
+
+# The marker has been read: only the next remove leaves it again. Only
+# in a trusted directory, and only the names are removed.
+if pkg_state_trusted; then
+    rm -f -- "$REMOVED_MARK" || true
+    rmdir -- "$PKG_STATE_DIR" 2>/dev/null || true
+fi
+
+exit 0

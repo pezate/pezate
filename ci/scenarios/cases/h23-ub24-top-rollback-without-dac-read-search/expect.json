@@ -1,0 +1,51 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "rollback_result_missing",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "default:same-as-step0",
+        "helper:result_dir_invalid",
+        "helper:exit-status=8"
+      ],
+      "paths_absent": [
+        "helper:new-default-id-is-default",
+        "helper:rolled_back"
+      ]
+    },
+    "after_rollback_caps_check": {
+      "state": "needs_attention",
+      "reason": "rollback_result_missing",
+      "paths_present": [
+        "caps:unit-bounding=chown,sys_admin",
+        "caps:tombstone=absent",
+        "caps:snapper-rollback-backup=0",
+        "caps:snapper-writable-copy=0",
+        "caps:result-file=absent",
+        "caps:result-tmp-left=no"
+      ],
+      "paths_absent": []
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rollback_result_missing,job=job_failed]",
+    "state_changed[to=needs_attention,reason=rollback_result_missing]"
+  ],
+  "audit_absent": [
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]",
+    "rollback_result[code=rolled_back]"
+  ],
+  "audit_chains": true
+}

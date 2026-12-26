@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit, placed by lib/guest.sh (SCENARIO_UNITS) in a
+# disposable test VM. No package ships it. As scenario-failstop.service
+# of u04: on a stop, systemd sends SIGTERM to every process of the unit
+# (KillMode=control-group, systemd.kill(5)); the shell catches it and
+# exits with status 3, which is not a clean exit (SuccessExitStatus= in
+# systemd.service(5)), so the unit ends failed. With
+# CollectMode=inactive-or-failed (systemd.unit(5)) systemd may release
+# the unit from memory once it is failed too, not only once it is
+# inactive, so a failed unit need not stay loaded.
+[Unit]
+Description=synthetic service for pezate scenario tests (its stop ends failed, then it is released)
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'trap "exit 3" TERM; while :; do sleep 1; done'

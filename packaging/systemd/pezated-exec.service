@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The executor daemon. Installed as
+# /usr/lib/systemd/system/pezated-exec.service and enabled by the package
+# scripts (it has an [Install] section). Package upgrades do not restart
+# it; the new version runs from its next start.
+#
+# Not privileged: it asks PackageKit, snapper and systemd over the system
+# bus, and polkit decides (see packaging/polkit-1/). Its directories come
+# from tmpfiles.d (packaging/tmpfiles.d/pezate.conf) with the exact owners
+# and modes it checks at start, so this unit has no RuntimeDirectory=,
+# StateDirectory= or LogsDirectory=.
+#
+# Not socket-activated: the daemon refuses passed sockets
+# (socket_activation_unsupported) and binds its three sockets itself.
+
+[Unit]
+Description=pezate executor
+Documentation=https://github.com/pezate/pezate
+Wants=dbus.service
+After=dbus.service systemd-tmpfiles-setup.service
+# Its state and log directories may be mounts of their own (a separate
+# subvolume, so that a rollback does not rewind them). Wait for them, and
+# do not start without them: on a nofail mount that failed, the daemon
+# would find the empty directory below and refuse to start (exit 7).
+RequiresMountsFor=/var/lib/pezate-exec /var/log/pezate-exec
+# At most 5 starts in 10 minutes (a failing start retried every 30 s
+# stops after about 2.5 minutes); then it stays failed for a person, and
+# `pezate status` says so. Starts by hand count too.
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+# No sd_notify and no WatchdogSec=: the core thread may wait up to 16
+# minutes for the rollback helper's job, and a watchdog restart in that
+# window would interrupt a rollback.
+Type=simple
+User=pezate-exec
+Group=pezate-exec
+ExecStart=/usr/libexec/pezate/pezated-exec
+# The D-Bus clients use the fixed system bus socket; make sure no address
+# from the environment is even present.
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0027
+
+# Restart only after a crash or a failure that may pass by itself (exit
+# 1 unknown, 11 host or filesystem setup, 14 state or log write, 15 core).
+# Exit statuses that mean the setup or the recorded history is wrong need
+# a person and are never retried: 2 environment or socket activation,
+# 3 users, 4 configuration, 5 signers, 6 already running, 7 state, 8 log
+# truncated, 9 log mismatch, 10 log invalid, 12 restore, 13 runtime or
+# socket directory.
+Restart=on-failure
+RestartSec=30s
+RestartPreventExitStatus=2 3 4 5 6 7 8 9 10 12 13
+
+# Filesystem: everything read-only except the executor's own directories.
+# /etc/pezate, /etc/passwd, /etc/group and the package database are read.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate-exec /var/log/pezate-exec /run/pezate-exec
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Other users' processes are hidden. Not ProcSubset=pid: the port checks
+# read /proc/net.
+ProtectProc=invisible
+
+# Network: only AF_UNIX (its sockets and the system bus). Not
+# PrivateNetwork=yes: the port checks must see the host's listening
+# sockets in /proc/net, which a private namespace would hide.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+
+# Privileges: none, and none can be gained.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Not PrivateUsers=yes: peers' uids from SO_PEERCRED must be the real
+# ones, and in a user namespace they would read as the overflow uid.
+
+# Kernel and system state.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+# openat2, renameat2 and flock are in @system-service (to be verified on
+# a test VM for each supported systemd version).
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for tests.
+[host]
+# The planner plans only on hosts declared PL0 or PL1.
+protection_level = "PL1"
+
+[allow]
+packages = ["openssl", "libssl3", "nginx"]
+packages_all_security = false
+units = ["nginx.service"]
+file_paths = ["/etc/nginx/conf.d"]
+
+[ai]
+model = "test-model"

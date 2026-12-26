@@ -1,0 +1,43 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "the approval was refused",
+      "phases": {
+        "after_approve": {
+          "paths_present": [
+            "approve-refused"
+          ],
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          }
+        }
+      },
+      "audit_absent": [
+        "state_changed[to=approved]",
+        "snapshot_recorded",
+        "package_apply_result"
+      ]
+    },
+    {
+      "label": "the run was refused (unknown_signer)",
+      "phases": {
+        "after_run": {
+          "state": "invalid",
+          "reason_in": [
+            "unknown_signer",
+            "bad_signature"
+          ],
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          }
+        }
+      },
+      "audit_absent": [
+        "snapshot_recorded",
+        "package_apply_result"
+      ]
+    }
+  ]
+}

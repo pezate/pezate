@@ -1,0 +1,78 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "unit-state:scenario-stop.service=inactive"
+      ]
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "prop:scenario-stop.service:active-state=inactive",
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one-json:check-marks-items=1",
+        "status-one-json:check-marks:scenario-stop.service=",
+        "status-one-json:check-marks:scenario-stop.service:processes_read=not_loaded",
+        "status-all-json:check-marks-items=1",
+        "status-all-json:check-marks:scenario-stop.service=",
+        "status-all-json:check-marks:scenario-stop.service:processes_read=not_loaded",
+        "audit:check-marks:scenario-stop.service:check=unit_inactive",
+        "audit:check-marks:scenario-stop.service:active-state=inactive",
+        "audit:check-marks:scenario-stop.service:processes-read=not_loaded",
+        "audit:check-marks:scenario-stop.service:plan-hash=sha256",
+        "notify-journal:notifier:done:suffix=none",
+        "notify-journal:notifier:done:ends-warnings-1-own-plan=no",
+        "notify-journal:notifier:done:tolerant-grep=yes",
+        "notify-journal:exec:done:suffix=none",
+        "notify-journal:exec:done:ends-warnings-1-own-plan=no",
+        "notify-journal:exec:done:tolerant-grep=yes"
+      ],
+      "paths_absent": [
+        "status-one:line:*",
+        "status-all:line:*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning",
+        "status-one-json:check-marks=none",
+        "status-all-json:check-marks=none",
+        "status-one-json:check-marks:scenario-stop.service=?*",
+        "status-all-json:check-marks:scenario-stop.service=?*",
+        "audit:check-marks:scenario-stop.service:mark=*",
+        "notify-journal:timed-out",
+        "notify-journal:notifier:done-lines=0",
+        "notify-journal:notifier:done:suffix=warnings-*",
+        "notify-journal:notifier:done:suffix=other",
+        "notify-journal:notifier:done:tolerant-grep=no",
+        "notify-journal:exec:done-lines=0",
+        "notify-journal:exec:done:suffix=warnings-*",
+        "notify-journal:exec:done:suffix=other",
+        "notify-journal:exec:done:tolerant-grep=no"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "check_marks[unit=scenario-stop.service,check=unit_inactive]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

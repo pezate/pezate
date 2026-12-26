@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool grep
+tool head
+tool sha256sum
+tool systemctl
+tool true
+tool wc
+write exact 2> "/tmp/err"
+write exact > "/tmp/os-id"
+write exact >> "/tmp/sums"
+read < "/etc/app/app.conf"
+read grep "/etc/app/app.conf"
+read grep "/etc/hosts"
+read cat "/etc/os-release"
+unit is-active "app"
+unit reload "app"

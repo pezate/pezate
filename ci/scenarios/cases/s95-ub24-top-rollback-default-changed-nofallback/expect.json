@@ -1,0 +1,90 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "esp-setup:drop-fallback-grub",
+        "esp-setup:entry-created",
+        "esp-setup:entry-first",
+        "esp-setup:fallback-grub-removed"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:kind=plain",
+        "step0:matches-root-mount",
+        "default:differs-from-step0",
+        "default:is-rollback-new-default",
+        "helper:rolled_back",
+        "helper:default-before-subvolume",
+        "helper:default-before-id-matches-step0",
+        "helper:new-default-id-is-default",
+        "landing:rollback-result=rolled_back",
+        "landing:new-default-id-recorded",
+        "landing:state-target-matches-log",
+        "landing:state-target-id-matches-log",
+        "landing:root-subvolid-top-level",
+        "landing:subvolid-differs-from-new-default-id",
+        "log-chain:ok"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "before-reboot:set-default-top-snapshot",
+        "before-reboot:other-default-set"
+      ]
+    },
+    "after_reboot": {
+      "state": "needs_attention",
+      "reason_in": [
+        "rollback_not_booted"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "landing:root-is-other-default",
+        "landing:rollback-result=rolled_back",
+        "landing:new-default-id-recorded",
+        "landing:subvolid-differs-from-new-default-id",
+        "log-chain:ok",
+        "boot:via-entry-ubuntu"
+      ],
+      "paths_absent": [
+        "landing:subvolid-matches-new-default-id"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "snapshot_position",
+    "state_changed[to=needs_attention,reason=rollback_not_booted]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolled_back]",
+    "plan_refused",
+    "rollback_result[code=default_unknown]",
+    "rollback_result[code=default_changed]",
+    "rollback_result[code=default_not_recorded]"
+  ],
+  "audit_chains": true
+}

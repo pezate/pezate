@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-notify"
+description = "The notifier: reads the executor's notification spool and the collector's status, checks them strictly and delivers pezate-notify/1 payloads to the journal and, when configured, a signed HTTPS webhook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-notify"
+path = "src/main.rs"
+
+[dependencies]
+pezate-auditlog = { path = "../pezate-auditlog" }
+pezate-config = { path = "../pezate-config", features = ["secret-files"] }
+# Only for fallback_used: the secret files are opened through it by
+# pezate-config, and the notifier logs when the component walk was used.
+pezate-safe-open = { path = "../pezate-safe-open" }
+pezate-plan-model = { path = "../pezate-plan-model", features = ["notify", "collect-status", "plan-status"] }
+# The fixed sentences of a diff backup only (default features: no I/O).
+pezate-plan-input = { path = "../pezate-plan-input" }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+openssl = "0.10.72"
+
+[lints]
+workspace = true

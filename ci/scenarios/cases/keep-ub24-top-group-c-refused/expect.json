@@ -1,0 +1,111 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "btrfs_not_found",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "attention-lines=1",
+        "attention-line:plan:rollback_failed:fixed",
+        "attention-one:rollback_failed:fixed",
+        "attention-journal:rollback_failed:fixed",
+        "attention-audit:rollback_failed:fixed"
+      ],
+      "paths_absent": [
+        "attention-line:other:*",
+        "attention-line:unparsed",
+        "attention-line:*:other-text",
+        "attention-one:*:other-text",
+        "attention-journal:*:other-text",
+        "attention-journal:no-class",
+        "attention-audit:no-class",
+        "attention-audit:*:other-text",
+        "attention-line:plan:recovery_required:*",
+        "attention-line:plan:state_unknown:*"
+      ]
+    },
+    "after_keep": {
+      "state": "needs_attention",
+      "reason": "btrfs_not_found",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "keep-before-resume:exit=1",
+        "keep-before-resume:refused:host_blocked",
+        "keep:exit=1",
+        "keep:refused:keep_state_not_allowed",
+        "keep-bad-reason:exit=2",
+        "keep-bad-reason:usage-reason",
+        "keep-unknown-plan:exit=1",
+        "keep-unknown-plan:refused:unknown_plan",
+        "keep-facts:packages:unchanged",
+        "keep-facts:default:unchanged",
+        "keep-facts:snapper:unchanged",
+        "keep-facts:unit:unchanged",
+        "keep-facts:rollback-events:unchanged",
+        "kept-json:null",
+        "show-after-keep:exit=1",
+        "show-after-keep:refused:not_pending",
+        "keep-after-resume:exit=1",
+        "keep-after-resume:refused:host_blocked",
+        "attention-lines=1",
+        "attention-line:plan:rollback_failed:fixed",
+        "attention-one:rollback_failed:fixed",
+        "attention-journal:rollback_failed:fixed",
+        "attention-audit:rollback_failed:fixed"
+      ],
+      "paths_absent": [
+        "keep:kept",
+        "keep:second-needed",
+        "keep-screen:*",
+        "keep-unknown-plan-screen:*",
+        "keep-bad-reason-screen:*",
+        "keep-bad-reason:refused:*",
+        "keep-facts:*:changed",
+        "kept-json:person-reason=*",
+        "kept-text:*",
+        "show-after-keep:kept-line",
+        "keep-before-resume:ok",
+        "keep-after-resume:ok",
+        "attention-line:other:*",
+        "attention-line:unparsed",
+        "attention-line:*:other-text",
+        "attention-one:*:other-text",
+        "attention-journal:*:other-text",
+        "attention-journal:no-class",
+        "attention-audit:no-class",
+        "attention-audit:*:other-text",
+        "attention-line:plan:recovery_required:*",
+        "attention-line:plan:state_unknown:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=btrfs_not_found]",
+    "state_changed[to=needs_attention,reason=btrfs_not_found,restore_class=rollback_failed]",
+    "request_refused[code=host_blocked]",
+    "keep_refused[op=show_keep,code=keep_state_not_allowed]",
+    "keep_refused[op=show_keep,code=unknown_plan]"
+  ],
+  "audit_absent": [
+    "keep_issued",
+    "keep_as_is",
+    "keep_first_signed",
+    "keep_refused[op=keep]",
+    "keep_refused[code=bad_person_reason]",
+    "state_changed[to=done]",
+    "state_changed[reason=kept_as_is]",
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]"
+  ],
+  "audit_chains": true
+}

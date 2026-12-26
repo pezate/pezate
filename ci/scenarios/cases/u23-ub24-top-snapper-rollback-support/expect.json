@@ -1,0 +1,25 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_snapper_support_probe": {
+      "state": "checked",
+      "paths_present": [
+        "probe:snp:ran",
+        "snp:os=ubuntu-24.04",
+        "snp:package=*",
+        "snp:version-rc=0",
+        "snp:flags-line=present",
+        "snp:flag=rollback",
+        "snp:helper-reads=rollback",
+        "snp:help-lists-rollback=yes",
+        "snp:rollback-cmd=unknown-config"
+      ],
+      "paths_absent": [
+        "snp:package=not-installed",
+        "snp:flag=no-rollback",
+        "snp:rollback-cmd=unknown-command",
+        "snp:rollback-cmd-no-dbus=unknown-command"
+      ]
+    }
+  }
+}

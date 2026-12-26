@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:75 newline
+4:75 newline
+5:61 newline
+6:1 word bare"unit=app.service"
+6:17 newline
+7:1 word bare"systemctl"
+7:11 word bare"restart"
+7:19 word dq(param($unit))
+7:26 newline
+8:1 word bare"for"
+8:5 word bare"u"
+8:7 word bare"in"
+8:10 word bare"app.service"
+8:22 word bare"worker.service"
+8:36 op Semi
+8:38 word bare"do"
+8:40 newline
+9:3 word bare"systemctl"
+9:13 word bare"is-active"
+9:23 word dq(param($u))
+9:28 op OrOr
+9:31 word bare"systemctl"
+9:41 word bare"start"
+9:47 word dq(param($u))
+9:51 newline
+10:1 word bare"done"
+10:5 newline
+11:1 word bare"pkg=app"
+11:8 newline
+12:1 word bare"apt-get"
+12:9 word bare"install"
+12:17 word bare"-y"
+12:20 word dq(param($pkg))
+12:26 newline
+13:1 word bare"target=/srv/app"
+13:16 newline
+14:1 word bare"rm"
+14:4 word bare"-rf"
+14:8 word bare"--"
+14:11 word dq(param($target))
+14:20 newline
+15:1 word bare"cp"
+15:4 word bare"--"
+15:7 word dq(param($target) lit"/a")
+15:19 word dq(param($target) lit"/b")
+15:30 newline
+16:1 word bare"cat"
+16:5 word dq(lit"/etc/" param($pkg) lit".conf")
+16:21 newline
+17:1 word bare"backup"
+17:7 op LParen
+17:8 op RParen
+17:10 op LBrace
+17:11 newline
+18:3 word bare"cp"
+18:6 word bare"-p"
+18:9 word bare"--"
+18:12 word dq(param($1))
+18:17 word bare"/var/backups/app"
+18:33 newline
+19:1 op RBrace
+19:2 newline
+20:1 word bare"backup"
+20:8 word dq(param($target) lit"/x")
+20:19 newline
+21:1 word bare"exit"
+21:6 word dq(param($?))
+21:10 newline

@@ -1,0 +1,48 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submit-refused:none",
+        "unit-state:pezate-notify.path=active",
+        "unit-state:pezate-notify.timer=active"
+      ],
+      "paths_absent": [
+        "submitted"
+      ],
+      "units_active": [
+        "pezate-notify.path",
+        "pezate-notify.timer"
+      ]
+    },
+    "after_config_tamper": {
+      "state": "none",
+      "paths_present": [
+        "config-tamper:allow-units",
+        "config-apply:exit=4",
+        "config-apply:refused:config_invalid",
+        "config-apply:refused:config_invalid:unit_refused",
+        "config-apply:refused-field:allow.units"
+      ],
+      "paths_absent": [
+        "config-apply:exit=0"
+      ]
+    }
+  },
+  "plan_audit_in_order": [
+    "plan_refused[code=stop_of_protected_unit,step=2]"
+  ],
+  "plan_audit_absent": [
+    "plan_made",
+    "plan_submitted",
+    "submit_failed"
+  ],
+  "audit_absent": [
+    "plan_accepted",
+    "plan_refused",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result"
+  ],
+  "audit_chains": true
+}

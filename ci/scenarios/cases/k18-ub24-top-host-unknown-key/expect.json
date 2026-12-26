@@ -1,0 +1,107 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "status-json:protection_level=PL1",
+        "status-text:protection-level=PL1"
+      ]
+    },
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_config_tamper": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-tamper:host-unknown-key",
+        "config-apply:exit=4",
+        "config-apply:refused:config_invalid",
+        "config-apply:refused:config_invalid:bad_toml",
+        "notify-event:config-dropped-key:host:bad_toml",
+        "planner:status=1",
+        "planner:refused:bad_toml",
+        "scan:status=1",
+        "scan:refused:config_invalid",
+        "scan:refused:config_invalid:bad_toml",
+        "audit-count:snapshot_recorded=0"
+      ],
+      "paths_absent": [
+        "config-apply:exit=0",
+        "notify-event:config-invalid:*",
+        "notify-event:config-replaced-key:*",
+        "notify-event:config-dropped-key:host.protection_level:*",
+        "planner:request-written",
+        "scan:timeout"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "config_unreadable_at_run"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_config_restart": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-state:active=failed",
+        "exec-state:status=4",
+        "exec-refused:config_invalid",
+        "exec-refused:config_invalid:bad_toml",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged"
+      ],
+      "paths_absent": [
+        "exec-state:active=active",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "after_config_restore": {
+      "state": "invalid",
+      "reason_in": [
+        "config_unreadable_at_run"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-restored:host-unknown-key",
+        "exec-state:active=active",
+        "audit-count:snapshot_recorded=0",
+        "status-json:protection_level=PL1",
+        "status-text:protection-level=PL1"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[protection_level=PL1]",
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=config_unreadable_at_run]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

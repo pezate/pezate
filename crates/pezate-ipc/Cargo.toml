@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-ipc"
+description = "The pezate-ipc/1 socket protocol between the planner, the CLI and the executor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-render = { path = "../pezate-render" }
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_derive = "1.0.195"
+serde_json = "1.0.111"
+
+[lints]
+workspace = true

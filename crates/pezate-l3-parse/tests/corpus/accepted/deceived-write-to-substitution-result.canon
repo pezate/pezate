@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/opt/pezate-test/marker-name'
+v1="$(cat -- "${v2}")"
+touch -- "${v1}"

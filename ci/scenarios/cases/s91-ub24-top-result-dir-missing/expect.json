@@ -1,0 +1,119 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_rdir_remove": {
+      "state": "verifying",
+      "paths_present": [
+        "rdir:before-mode=750",
+        "rdir:before-owner=root:pezate-exec",
+        "rdir:removed"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "rollback_result_missing",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:state-id=5",
+        "step0:state-path=/",
+        "step0:state-matches-audit",
+        "default:same-as-step0",
+        "helper:result_dir_invalid",
+        "helper:detail=missing",
+        "helper:exit-status=8"
+      ],
+      "paths_absent": [
+        "helper:new-default-id-is-default"
+      ]
+    },
+    "after_rdir_check": {
+      "state": "needs_attention",
+      "reason": "rollback_result_missing",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "rdir:still-missing",
+        "rdir:snapper-unchanged",
+        "rdir:default-unchanged",
+        "rdir:packages-unchanged",
+        "rdir:no-tombstone",
+        "rdir:helper-starts=1",
+        "rdir:rollback-results=1",
+        "rdir:rolling-back=1",
+        "status-text:executor-paused",
+        "status-text:plan-line",
+        "status-json:paused=true",
+        "status-json:state=needs_attention",
+        "status-json:reason=rollback_result_missing",
+        "notice:kind=needs_attention",
+        "notice:needs_attention:code=rollback_result_missing",
+        "notice:journal-line",
+        "resume:refused:host_blocked",
+        "rdir:after-wait:state=needs_attention",
+        "rdir:after-wait:helper-starts=1",
+        "rdir:after-wait:rollback-results=1",
+        "rdir:after-wait:rolling-back=1"
+      ],
+      "paths_absent": [
+        "rdir:snapper-changed",
+        "rdir:default-changed",
+        "rdir:packages-changed",
+        "rdir:tombstone",
+        "resume:ok"
+      ]
+    },
+    "after_rdir_recover": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "rdir:recreated",
+        "rdir:recreated-mode=750",
+        "rdir:recreated-owner=root:pezate-exec",
+        "manual-rollback:exit=0",
+        "helper:rolled_back",
+        "default:is-rollback-new-default"
+      ],
+      "paths_absent": [
+        "manual-rollback:refused:*"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "landing:rollback-result=rolled_back",
+        "landing:subvolid-matches-new-default-id"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rollback_result_missing,job=job_failed]",
+    "state_changed[to=needs_attention,reason=rollback_result_missing]",
+    "notify_queued[kind=needs_attention]",
+    "rollback_accepted",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "rollback_result[code=rollback_outcome_unknown]",
+    "rollback_result[code=rollback_result_invalid]"
+  ],
+  "audit_chains": true
+}

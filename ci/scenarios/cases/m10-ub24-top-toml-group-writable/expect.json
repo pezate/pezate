@@ -1,0 +1,77 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_config_tamper": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-tamper:toml-group-writable",
+        "config-apply:exit=6",
+        "config-apply:refused:writable_by_others",
+        "notify-event:config-invalid:config_unreadable",
+        "notify-event:config-invalid-reason:writable_by_others"
+      ],
+      "paths_absent": [
+        "config-apply:exit=0"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason": "config_unreadable_at_run",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_config_restart": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-state:active=failed",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged",
+        "exec-state:status=4",
+        "exec-refused:config_invalid",
+        "exec-refused:config_invalid:writable_by_others"
+      ],
+      "paths_absent": [
+        "exec-state:active=active",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "after_config_restore": {
+      "state": "invalid",
+      "reason": "config_unreadable_at_run",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-restored:toml-group-writable",
+        "exec-state:active=active",
+        "audit-count:snapshot_recorded=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=config_unreadable_at_run]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,56 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "before_upgrade": {
+      "state": "verifying"
+    },
+    "after_restart": {
+      "state": "verifying",
+      "paths_present": [
+        "event:state_upgraded",
+        "step0:none"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "default_not_recorded"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:none",
+        "root:is-default",
+        "helper:default_not_recorded",
+        "helper:default-before-subvolume"
+      ],
+      "paths_absent": [
+        "step0:recorded",
+        "default:is-rollback-new-default"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "daemon_start",
+    "state_upgraded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=default_not_recorded]",
+    "state_changed[to=needs_attention,reason=default_not_recorded]"
+  ],
+  "audit_absent": [
+    "state_changed[to=awaiting_reboot]",
+    "rollback_result[code=rolled_back]",
+    "rollback_result[code=default_unknown]",
+    "rollback_result[code=rollback_outcome_unknown]"
+  ],
+  "audit_chains": true
+}

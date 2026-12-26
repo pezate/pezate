@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-setup-front"
+description = "The terminal part of the first-time setup: reads the API key without echo, asks for consent before anything is sent, hands the agreed facts to the AI part, reads its proposal again strictly, lets the person choose the changes and hands the bundle to pezate-setup-root"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-setup-front"
+path = "src/main.rs"
+
+# Unprivileged (started by pezate-setup-root lowered to pezate-setup).
+# No AI client, no network crate, no executor, IPC or root crate: it
+# talks to the person on the terminal it was given, to the AI part over
+# its socket and to the launcher over its control socket, nothing else.
+[dependencies]
+# The configuration, its parse and the [ai] rules of a hand-written file.
+pezate-config = { path = "../pezate-config" }
+# The structural diff shown before the hand-off (the root screen builds
+# its own with the same code).
+pezate-config-diff = { path = "../pezate-config-diff" }
+# The built-in translation tables of the fixed texts (standard library
+# only; nothing is read at run time).
+pezate-i18n = { path = "../pezate-i18n" }
+# The package name format that the configuration's parse takes.
+pezate-pkgver = { path = "../pezate-pkgver" }
+# Escaping of every value shown on the terminal (ident for values and
+# codes, line for text written by the AI model).
+pezate-render = { path = "../pezate-render" }
+# The inspector's own character rules and limits, for the second check
+# of every value of the facts (its library only; collect() is never
+# called here, and it links no network or AI code).
+pezate-setup-inspect = { path = "../pezate-setup-inspect" }
+# The strict reader of pezate-setup-proposal/1, table A and the merge.
+pezate-setup-proposal = { path = "../pezate-setup-proposal" }
+# PR_SET_DUMPABLE, RLIMIT_CORE, fstat of fd 0 and 1, recvmsg with
+# SCM_RIGHTS, shutdown(SHUT_WR), termios for the key without echo and
+# ISIG off, poll(2) for the deadlines.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "net", "event"] }
+# The strict reading of the facts (unknown and repeated keys refused).
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+# base_sha256 of the bundle: the hash of the current file, as
+# pezate-config-apply computes it.
+sha2 = "0.10.8"
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+# Tests only, never linked into the binary: the other ends of the
+# contracts are called as they are.
+pezate-setup-root = { path = "../pezate-setup-root" }
+pezate-setup-ai = { path = "../pezate-setup-ai" }
+pezate-ai-client = { path = "../pezate-ai-client" }
+pezate-config-apply = { path = "../pezate-config-apply" }
+pezate-plan-model = { path = "../pezate-plan-model" }
+
+[lints]
+workspace = true

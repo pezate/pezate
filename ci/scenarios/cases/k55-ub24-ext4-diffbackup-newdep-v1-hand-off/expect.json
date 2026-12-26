@@ -1,0 +1,73 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "V1 on a diff-backup host: a hand-off, outside_restore_scope / diff_added_removed (the no-places line, no empty heading) and new_package_unverified / new_package_on_diff_backup_host (also in the planner's note), the new package named first; the planner's outside-scope note names diff_added_removed",
+      "phases": {
+        "after_plan": {
+          "paths_present": [
+            "hand-off:stored",
+            "hand-off:reason=outside_restore_scope",
+            "hand-off:cause=diff_added_removed",
+            "hand-off:reason=new_package_unverified",
+            "hand-off:cause=new_package_on_diff_backup_host",
+            "hand-off:exec-event=1",
+            "planner-said:hand-off-stored",
+            "planner-said:new-package-handed-off",
+            "planner-said:new-package-handed-off-cause=new_package_on_diff_backup_host",
+            "show-refused:hand_off_not_approvable",
+            "show-hand-off:rc=3",
+            "show-hand-off:reason=outside_restore_scope",
+            "status-hand-off:listed=yes",
+            "status-hand-off:id-state=stored",
+            "status-hand-off:id-reason=outside_restore_scope",
+            "hand-off-write:rc=0",
+            "hand-off-write:new-packages-first",
+            "hand-off-write:new-package-first=scenario-synth-b=1.0",
+            "hand-off-write:new-package-first-count=1",
+            "hand-off-write:outside-scope-changes=diff_added_removed",
+            "planner-said:outside-scope-handed-off",
+            "planner-said:outside-scope-handed-off-cause=diff_added_removed",
+            "hand-off-write:run-ascii=yes"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "show-refused:shown",
+            "hand-off-write:step-names-new=*",
+            "planner-said:new-package-handed-off-cause=new_package_on_boot_eligible_host",
+            "hand-off-write:outside-scope-places-empty",
+            "planner-said:restore-point-handed-off",
+            "planner-said:outside-scope-handed-off-cause=none",
+            "show-hand-off:cause-line=*",
+            "hand-off-write:run-cause=*"
+          ]
+        },
+        "after_settle": {
+          "packages": {
+            "scenario-synth-a": "@FROM",
+            "scenario-synth-b": ""
+          }
+        }
+      },
+      "audit_in_order": [
+        "hand_off_stored"
+      ],
+      "audit_absent": [
+        "plan_refused",
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "package_apply_result"
+      ],
+      "plan_audit_in_order": [
+        "plan_stored_for_hand_off[plan_id=pp-20261122-0001]"
+      ],
+      "plan_audit_absent": [
+        "plan_submitted",
+        "submit_failed"
+      ]
+    }
+  ]
+}

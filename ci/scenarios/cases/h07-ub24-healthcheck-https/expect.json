@@ -1,0 +1,33 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_tlsprobe": {
+      "state": "checked",
+      "paths_present": [
+        "launcher:scenario_tls_ca:exit=0",
+        "launcher:scenario_tls_ca:passed",
+        "launcher:scenario_tls_pin:exit=0",
+        "launcher:scenario_tls_pin:passed",
+        "launcher:scenario_tls_badpin:exit=1",
+        "launcher:scenario_tls_badpin:failed:tls_pin_mismatch",
+        "launcher:scenario_tls_badname:exit=1",
+        "launcher:scenario_tls_badname:failed:tls_name_mismatch",
+        "launcher:scenario_tls_ca0600:exit=2",
+        "launcher:scenario_tls_caout:exit=2",
+        "launcher:scenario_tls_caout:refused:ca_file_outside_profile_dir",
+        "config-apply:ok:exit=0",
+        "config-apply:ca0600:exit=4",
+        "config-apply:ca0600:refused:healthcheck_profile_invalid:ca_file_not_world_readable",
+        "config-apply:caout:exit=4",
+        "config-apply:caout:refused:healthcheck_profile_invalid:ca_file_outside_profile_dir"
+      ],
+      "paths_absent": [
+        "launcher:scenario_tls_ca:failed:*",
+        "launcher:scenario_tls_pin:failed:*",
+        "launcher:scenario_tls_ca0600:passed",
+        "launcher:scenario_tls_caout:passed",
+        "config-apply:ok:refused:*"
+      ]
+    }
+  }
+}

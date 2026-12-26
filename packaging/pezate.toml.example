@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# pezate.toml.example - example configuration for pezate.
+#
+# The real configuration is /etc/pezate/pezate.toml, owned root:root with
+# mode 0644. On first install the package copies this file there when no
+# configuration exists yet; upgrades never change it.
+#
+# The executor, the planner and the notifier each read it, so it must hold
+# no secret. Secrets live in files of their own, which this file names by
+# path (see [notify]).
+#
+# After every change, run as root:
+#
+#     pezate-config-apply --dry-run    # check only
+#     pezate-config-apply              # check, then write the polkit rules
+#
+# pezate-config-apply and the daemons check the whole file strictly: an
+# unknown table or key, a wrong type or a value out of range refuses the
+# whole file. Keys left out take the defaults shown here. Every line of
+# the form "# key = value" shows the default; uncommenting it changes
+# nothing. Lines starting "# Example:" show a value you may set; they are
+# not defaults.
+
+[approval]
+# How procedures are approved. "manual" (the default: every procedure
+# needs a signed approval) or "auto-low-risk", which takes effect only on
+# a Protect-0 host ("PL0") with a signed policy in
+# /etc/pezate/auto-approval/. Even then only a small upgrade of installed
+# packages that all come from the Ubuntu 24.04 noble-security archive,
+# checked against its signed index, within limits fixed in the code, is
+# approved without a person; every other procedure waits for one.
+# "auto-kev" is refused.
+# See AUTOMATIC APPROVAL in pezate(1).
+# mode = "manual"
+
+# Directory of the approvers' public keys, strictly below /etc/pezate/.
+# signers = "/etc/pezate/signers.d/"
+
+# Who may sign the second stage of a two-stage approval: "same" (the same
+# key may sign both stages) or "other" (a different key is needed).
+# second_signer = "same"
+
+[allow]
+# What procedures may touch. Everything is empty or off by default, so
+# nothing can be changed until you list it here. Each list holds at most
+# 1000 entries, each only once. Changing this table changes the polkit
+# rules: run pezate-config-apply again.
+
+# Packages that may be upgraded, held or unheld (exact names).
+# packages = []
+# Example: packages = ["openssl", "nginx"]
+
+# Whether any package with a security update may be upgraded, listed above
+# or not.
+# packages_all_security = false
+
+# systemd units that unit steps may act on (exact names). Units that keep
+# logging, polkit or rollback working, never-start units and targets are
+# refused.
+# units = []
+# Example: units = ["nginx.service"]
+
+# Directories under which file steps may write (whole path components).
+# Absolute and normalised, no trailing "/". "/" and refused places (such as
+# /etc/pezate) are refused; refused places below an allowed directory stay
+# refused.
+# file_paths = []
+# Example: file_paths = ["/etc/nginx"]
+
+# The fixed operations that procedures may use: sshd options, kernel
+# parameters and kernel modules to block. Each name must be in pezate's
+# fixed table, which also fixes the values; these lists can only narrow
+# it. Empty by default: no such step is accepted.
+# sshd_options = []
+# Example: sshd_options = ["LoginGraceTime"]
+# sysctl_keys = []
+# Example: sysctl_keys = ["kernel.unprivileged_bpf_disabled"]
+# modules_block = []
+# Example: modules_block = ["dccp"]
+
+[level_b]
+# Level-B (script steps run by the runner). The default is true. This
+# version does not run Level-B steps, whatever this setting says: the
+# planner does not send them and the executor refuses a plan that has
+# one (level_b_unsupported). The setting is kept for later versions.
+# enabled = true
+
+# Directory describing trusted sources, strictly below /etc/pezate/.
+# sources = "/etc/pezate/sources.d/"
+
+[snapshot]
+# Restore method. "snapper" (btrfs with snapper) is the default.
+# "diff-backup" is experimental and takes no snapshot. Before a procedure
+# runs, a root helper copies the earlier versions of the packages it
+# upgrades and their configuration files (conffiles); a rollback installs
+# those again. Nothing else is saved: not files outside those packages
+# (such as files that package scripts write), not data, and not changes
+# made by hand. A procedure the copy cannot cover (for example one that
+# adds or removes a package, changes a kernel or boot package, or has a
+# file step) is kept for you to run instead. It is for hosts declared
+# Protect-0 only (protection_level = "PL0" in [host]); on any other host
+# every procedure is kept for you to run. pezate never chooses it by
+# itself: on a host declared Protect-0 whose / is not btrfs, the
+# first-time setup proposes it, marked [LOWER], and writes it only when
+# you answer y. With automatic approval the configuration loads, but nothing
+# is approved automatically and `pezate status` warns
+# auto_restore_partial. If / is btrfs, `pezate status` warns
+# diff_backup_chosen_over_snapshot, and every approval says that a
+# snapshot method is available on this host.
+# "none" takes no restore point, so pezate cannot roll the change back.
+# It is not recommended. Set it only if you accept that, for example on a
+# newly installed system. It cannot be used together with automatic
+# approval. This version does not accept "none" yet: the configuration
+# loads, but the executor refuses every procedure before its first step
+# (backend_none_not_ready), and `pezate status` warns. It is planned.
+# backend = "snapper"
+
+# Name of the snapper configuration: 1 to 64 of A-Z a-z 0-9 _ - . , not
+# starting with "." or "-".
+# config = "root"
+
+# Days, 1 to 7: a rollback goes back only to a snapshot at most 7 days
+# old (an older one is refused: snapshot_too_old), whatever this says.
+# A value from 8 to 365, which earlier versions accepted, is read as 7
+# and `pezate status` warns retain_days_rounded; the executor still
+# starts. pezate does not delete snapshots by itself yet: snapper's own
+# cleanup settings decide how long they stay.
+# retain_days = 7
+
+[rollback]
+# What happens after a failed step: "auto" (the executor starts the
+# rollback itself) or "manual" (the procedure waits for a person). Either
+# way the switch takes effect at the next boot; pezate never reboots.
+# mode = "auto"
+
+[healthcheck]
+# Seconds between the first health check (right after apply) and the
+# second one, 30 to 86400. An integer of seconds, or a string of digits
+# with one unit s, m or h ("90s", "5m", "1h"). It cannot be turned off.
+# second_check_after = 300
+
+# Health-check profiles a procedure may name in a config_test check. Each
+# is defined in /etc/pezate/healthcheck.d/<name>.toml. Names use a-z 0-9
+# _ - and do not start with "-"; at most 64, each only once. Changing
+# this list changes the polkit rules: run pezate-config-apply again.
+# profiles = []
+# Example: profiles = ["nginx-conf", "web-local"]
+
+# Profiles of the list above that may reach loopback. Each must also be
+# in profiles. Same limits; changing it needs pezate-config-apply too.
+# net_profiles = []
+# Example: net_profiles = ["web-local"]
+
+# Seconds the default health checks wait for a unit still activating or a
+# port not listening yet, 0 to 300. Written like second_check_after.
+# settle = 60
+
+# Ports the default health checks leave out, 1 to 65535, at most 256, each
+# only once.
+# ignore_ports = []
+# Example: ignore_ports = [8080]
+
+# Units the default health checks never watch, at most 256, each only
+# once.
+# ignore_units = []
+# Example: ignore_units = ["apt-daily.service"]
+
+[ai]
+# The planner's model. The executor does not read this table. Keys for an
+# AI service do not belong in this file.
+
+# The protocol used to reach the model. This version speaks one
+# protocol, the OpenAI-compatible chat completions API over https, so
+# the key may be left out; if it is written, it must be "openai".
+# Example: provider = "openai"
+
+# The https:// endpoint of the model, without user information. No
+# default. The planner calls a model only once endpoint and model are
+# set and the key file is in place (see /etc/pezate/ai.d/ in the
+# packaging README); until then it stops before any request
+# (ai_endpoint_missing, ai_model_missing, ai_key_missing).
+# Example: endpoint = "https://ai.example.invalid/v1"
+
+# Model name: printable ASCII, no spaces, at most 128 bytes. Empty, the
+# default, means none is set, and the planner calls no model.
+# model = ""
+
+# Model name of the auditor; empty means the same model as above.
+# auditor_model = ""
+
+# CA bundle for the endpoint, strictly below /etc/pezate/. Not supported
+# in this version; the endpoint must be trusted by the system CA store.
+# Example: ca_file = "/etc/pezate/ai-ca.pem"
+
+# How long sending one request and reading its answer may take, in
+# seconds, 10 to 300. A model writing a whole plan can take minutes.
+# timeout_sec = 180
+
+# Retries of a failed request, 0 to 3.
+# retries = 2
+
+# The language the model writes its explanation in, for the human
+# reviewer: one of "en", "zh" (Simplified Chinese), "fr", "de", "es",
+# "ja", "ko" or "other", in lower case. Codes, names and the procedure
+# itself stay as they are. "other" needs language_name below.
+# language = "en"
+# Example: language = "other"
+
+# The name of the language, only with language = "other": 1 to 32
+# letters, spaces or "-". Used by pezate setup only; the planner writes
+# its explanation in English for "other".
+# Example: language_name = "Portuguese"
+
+[scan]
+# Directories scanned for programs, absolute and normalised. "*" may stand
+# for one whole path component. At most 1000 entries, each only once.
+# paths = [
+#     "/bin",
+#     "/sbin",
+#     "/usr/bin",
+#     "/usr/sbin",
+#     "/usr/local/bin",
+#     "/usr/local/sbin",
+#     "/home/*/bin",
+#     "/opt",
+# ]
+
+[notify]
+# Notifications. Nothing leaves the host unless the webhook is turned on.
+
+# Deprecated; leave empty. A Slack webhook URL is a secret and does not
+# belong in this file, and nothing sends to it. For Slack, set webhook
+# to true and format to "slack" instead.
+# slack_webhook = ""
+
+# Address to notify; empty means none. Printable ASCII, at most 254 bytes.
+# email = ""
+
+# Write one fixed-form line to the journal for each notification.
+# journal = true
+
+# Write each notification to the spool directory for the local notifier.
+# spool = true
+
+# Also send each notification to the webhook. When true, allowed_hosts
+# must not be empty; the notifier reads the URL and the key from the
+# files below.
+# webhook = false
+
+# File holding the webhook URL, strictly below /etc/pezate/. Make it
+# root:pezate-notify with mode 0640.
+# webhook_url_file = "/etc/pezate/notify.d/webhook.url"
+
+# File holding the webhook signing key (hex), strictly below /etc/pezate/,
+# not the same file as above. Make it root:pezate-notify with mode 0640.
+# webhook_key_file = "/etc/pezate/notify.d/webhook.key"
+
+# Hosts the webhook URL may name, compared exactly (case does not matter,
+# no wildcards), at most 64, each only once. An IP address is accepted
+# only with allow_private and only when it is a private address.
+# allowed_hosts = []
+# Example: allowed_hosts = ["hooks.example.invalid"]
+
+# Whether the webhook may reach private addresses (10/8, 172.16/12,
+# 192.168/16, 100.64/10, fc00::/7). Loopback, link-local and metadata
+# addresses are refused even then.
+# allow_private = false
+
+# Timeout of one delivery, in seconds, 1 to 60.
+# timeout_sec = 10
+
+# Retries of a failed delivery, 0 to 5.
+# retries = 3
+
+# Deliveries per hour at most, on every channel (the journal too), 1 to
+# 600.
+# max_per_hour = 30
+
+# Webhook body: "pezate" (the signed pezate-notify/1 payload) or "slack"
+# (a Slack incoming-webhook message made from the same fields).
+# format = "pezate"
+
+# Identifiers added to webhook payloads about a plan: "packages" and/or
+# "cves", each only once. None by default; journal lines never carry them.
+# include = []
+# Example: include = ["packages", "cves"]
+
+[repositories]
+# Which apt repositories are official. A version found only elsewhere is
+# marked as locally rebuilt, and an apt pin on packages by a pattern is
+# counted when it matches a repository that is not official.
+#
+# official: apt list file name prefixes, as in /var/lib/apt/lists (the URI
+# without its scheme, then dists/<suite>, "/" turned into "_"). A prefix
+# matches the start of a list file name: one that ends with the suite
+# (..._dists_noble) also covers the suites of that URI whose names
+# start the same (noble-updates, noble-backports); one that ends with
+# "_" (..._dists_noble_) covers that suite only. The security suite is
+# usually on another URI (security.ubuntu.com, security.debian.org)
+# and needs its own prefix. Left out (the default), the sources the
+# OS installed are official: /etc/apt/sources.list and ubuntu.sources
+# or debian.sources in /etc/apt/sources.list.d/. An empty list means
+# none is official, so every upgrade is marked. At most 1000 entries,
+# each only once.
+# Example: official = ["archive.ubuntu.com_ubuntu_dists_noble"]
+#
+# On a machine attached to Ubuntu Pro, the ESM lists come from sources
+# that Pro adds, which are not among the default ones above, so a
+# pattern pin that Pro installs for them is counted. To treat them as
+# official, list their prefixes here (see `ls /var/lib/apt/lists`);
+# setting official replaces the default, so list the Ubuntu archive
+# prefixes too.
+#
+# custom_packages: what the executor does with an upgrade of a package
+# marked custom_package (its installed version is found only in a
+# configured source that is not official) or package_files_changed (its
+# installed files differ from what it shipped), including when either
+# could not be measured. "mark" (the default): the step needs the second
+# stage (pezate approve --dangerous). "refuse": the procedure is refused
+# (custom_package_refused) when it arrives, at show and approval, and
+# just before it runs. A pattern pin (pinned_by_pattern) is not counted.
+#
+# "refuse" refuses:
+#   - a version found only in a configured source that is not official;
+#   - a version whose origin cannot be measured (no verified official
+#     list for its architecture, or it is in no list while a Packages
+#     file of a source that is not official could not be read);
+#   - files changed after the package was installed (or that could not
+#     be compared).
+# It does not refuse an installed version found only in the dpkg status
+# (in no list at all): a version that left the lists cannot be told
+# apart between an old official build and a local rebuild. Such a
+# version is shown as a fact, is not marked, and is never approved
+# automatically. To keep a package you built yourself, hold it
+# (apt-mark hold <name>); a procedure that changes a held package is
+# refused.
+# custom_packages = "mark"
+
+[host]
+# How much this host matters, declared by its administrator. Only root
+# can change this file, so this is a statement by the person who runs
+# the host; pezate does not check it.
+#
+# protection_level: "PL0" (disposable: a fresh system, a test VM),
+# "PL1" (personal or development: your own machine, a home server, a
+# hobby VPS), "PL2" (business: production that others depend on) or
+# "PL3" (critical or regulated). Exactly one of these four strings, in
+# capitals. This preview applies plans only on hosts declared Protect-0
+# or Protect-1 ("PL0" or "PL1"). Left out, or set to anything else, it is
+# treated as Protect-2: pezate
+# still collects, but the planner makes no plan (skip_not_preview), the
+# executor refuses every procedure (protection_level_not_preview: submit
+# refuses it, and one approved earlier is refused before its first
+# step) and `pezate status` says why.
+# There is no default value here on purpose, so that a copied example
+# never makes a host eligible by itself.
+# Example: protection_level = "PL1"

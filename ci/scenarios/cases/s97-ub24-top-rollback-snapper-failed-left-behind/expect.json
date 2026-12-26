@@ -1,0 +1,85 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_lbx_arm": {
+      "state": "pending",
+      "paths_present": [
+        "lbx:standin=pair",
+        "lbx:standin:installed"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "rollback_outcome_unknown",
+      "packages": {
+        "scenario-synth-a": "1.1"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "default:same-as-step0",
+        "root:is-default",
+        "helper:snapper_failed",
+        "helper:exit-status=35"
+      ],
+      "paths_absent": [
+        "default:differs-from-step0"
+      ]
+    },
+    "after_lbx_after": {
+      "state": "needs_attention",
+      "reason": "rollback_outcome_unknown",
+      "paths_present": [
+        "lbx:result=present",
+        "lbx:result:v=2",
+        "lbx:result:code=snapper_failed",
+        "lbx:result:exit_status=1",
+        "lbx:result:left_behind-count=2",
+        "lbx:result:left_behind-ascending=yes",
+        "lbx:result:left_behind_unread=absent",
+        "lbx:journal:left_behind=2",
+        "lbx:journal:left_behind_unread=absent",
+        "lbx:journal:numbers-named=no",
+        "lbx:new:pezate=1",
+        "lbx:new:pre-post=2",
+        "lbx:new:rollback-backup=1",
+        "lbx:new:writable-copy=1",
+        "lbx:backup:ro=true",
+        "lbx:backup:cleanup=number",
+        "lbx:backup:userdata=important=yes",
+        "lbx:copy:ro=false",
+        "lbx:copy:of-target=yes",
+        "lbx:left_behind:equals-standin-pair=yes",
+        "lbx:left_behind:lists-pre-post=no",
+        "lbx:left_behind:lists-pezate=no",
+        "lbx:plan-json:reason=rollback_outcome_unknown",
+        "lbx:plan-json:left_behind=match",
+        "lbx:plan-json:left_behind_unread=null",
+        "lbx:all-json:left_behind=match",
+        "lbx:plan-text:line=match",
+        "lbx:plan-text:hint=yes",
+        "lbx:plan-text:unread-hint=no",
+        "lbx:all-text:line=match",
+        "lbx:all-text:hint=yes",
+        "lbx:all-text:unread-hint=no",
+        "lbx:text:delete-line-with-number=no",
+        "lbx:audit:left_behind=match",
+        "lbx:audit:left_behind_unread=absent",
+        "lbx:pair-kept=yes",
+        "lbx:default-same-as-before=yes",
+        "lbx:snapper-log:delete-lines=0",
+        "lbx:snapper-log:modify-lines=0",
+        "lbx:list-same-after-status=yes",
+        "lbx:list-same-after-exec-restart=yes"
+      ],
+      "paths_absent": [
+        "lbx:result:left_behind=*",
+        "lbx:plan-text:line=unknown-*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "snapshot_recorded",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

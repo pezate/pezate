@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic [ai] table for tests: an older version accepted every line,
+# and the analyzer's rules of this version refuse every line.
+[ai]
+provider = "local"
+endpoint = "https://ai.odd.invalid:8443/v1/chat/completions"
+ca_file = "/etc/pezate/ai-ca.pem"
+timeout_sec = 600
+retries = 10

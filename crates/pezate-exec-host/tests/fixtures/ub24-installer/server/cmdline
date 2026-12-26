@@ -1,0 +1,1 @@
+BOOT_IMAGE=/boot/vmlinuz-6.8.0-151-generic root=UUID=5e7e0000-0000-4000-8000-000000000001 ro console=tty0 console=ttyS0,115200

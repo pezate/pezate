@@ -1,0 +1,11 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_rollback_sandbox_probe": {
+      "state": "checked",
+      "paths_present": [
+        "probe:rbsandbox:ran"
+      ]
+    }
+  }
+}

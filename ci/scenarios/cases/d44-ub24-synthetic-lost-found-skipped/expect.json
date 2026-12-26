@@ -1,0 +1,111 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "lost-found:start=700:root:root",
+        "lost-found:start-entries=0",
+        "boot-lost-found:700:root:root",
+        "boot-unreadable:lost+found"
+      ],
+      "paths_absent": [
+        "lost-found:set=755",
+        "boot-unreadable:not-measured",
+        "boot-unstatable:*"
+      ]
+    },
+    "after_tamper": {
+      "paths_present": [
+        "tamper:status-while-verifying",
+        "tamper-state-after-status:verifying"
+      ],
+      "paths_absent": [
+        "status-warning:boot_watch_partial",
+        "status-warning:boot_inventory_changed",
+        "status-warning:boot_watch_unavailable",
+        "status-warning:boot_changed_while_awaiting_reboot"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "helper:rolled_back",
+        "boot:tree-same-as-prepare",
+        "audit-count:boot_watch_unavailable=0",
+        "audit-count:boot_changed_while_awaiting_reboot=0"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "before-reboot:lost-found-check",
+        "lost-found:now=700:root:root",
+        "boot-lost-found:700:root:root",
+        "boot-unreadable:lost+found",
+        "lost-found:file-absent",
+        "lost-found:entries=0",
+        "boot:tree-same-as-prepare",
+        "boot-inventory:after-vs-step0=same",
+        "boot-inventory:at-switch-vs-after=same",
+        "boot-inventory:after-partial=false",
+        "boot-inventory:at-switch-partial=false",
+        "boot-inventory:after-unavailable=none",
+        "boot-inventory:at-switch-unavailable=none",
+        "audit-count:boot_watch_unavailable=0",
+        "audit-count:boot_changed_while_awaiting_reboot=0",
+        "lost-found:restored=700:root:root",
+        "lost-found:restored-entries=0"
+      ],
+      "paths_absent": [
+        "lost-found:file-removed",
+        "boot-unreadable:not-measured",
+        "boot-unstatable:*",
+        "status-warning:boot_watch_partial",
+        "status-warning:boot_watch_unavailable",
+        "status-warning:boot_inventory_changed",
+        "status-warning:boot_changed_while_awaiting_reboot",
+        "lost-found:mode-put-back"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:boot_watch_unavailable=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[from=running,boot_inventory_changed=False,boot_inventory_after_partial=None,boot_inventory_after_unavailable=None]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot,boot_inventory_at_switch_partial=None]"
+  ],
+  "audit_chains": true,
+  "audit_absent": [
+    "snapshot_recorded[boot_inventory=None]",
+    "state_changed[from=running,boot_inventory_after=None]",
+    "state_changed[boot_inventory_changed=True]",
+    "state_changed[boot_inventory_after_partial=True]",
+    "state_changed[boot_inventory_at_switch_partial=True]",
+    "state_changed[to=awaiting_reboot,boot_inventory_at_switch=None]",
+    "boot_watch_unavailable",
+    "boot_changed_while_awaiting_reboot",
+    "rollback_result[code=boot_changed_since_snapshot]",
+    "rollback_result[code=boot_compare_failed]",
+    "rollback_result[code=rollback_kernel_mismatch]",
+    "state_changed[reason=rollback_kernel_mismatch]"
+  ]
+}

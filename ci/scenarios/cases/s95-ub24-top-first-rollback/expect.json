@@ -1,0 +1,134 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:kind=plain",
+        "step0:matches-root-mount",
+        "default:differs-from-step0",
+        "default:is-rollback-new-default",
+        "helper:rolled_back",
+        "helper:default-before-subvolume",
+        "helper:default-before-id-matches-step0",
+        "helper:new-default-id-is-default",
+        "landing:rollback-result=rolled_back",
+        "landing:new-default-id-recorded",
+        "landing:state-target-matches-log",
+        "landing:state-target-id-matches-log",
+        "landing:root-subvolid-top-level",
+        "landing:subvolid-differs-from-new-default-id",
+        "log-chain:ok"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "landing:rollback-result=rolled_back",
+        "landing:new-default-id-recorded",
+        "landing:subvolid-matches-new-default-id",
+        "log-chain:ok",
+        "restore:measured"
+      ],
+      "paths_absent": [
+        "landing:subvolid-differs-from-new-default-id",
+        "landing:root-subvolid-top-level",
+        "landing:position-code=*"
+      ]
+    },
+    "after_strict_facts_1": {
+      "state": "checked",
+      "paths_present": [
+        "probe:strict:ran",
+        "strict:unit:prop=ProtectSystem=strict",
+        "strict:host:root-line=*",
+        "strict:host:snapshots-lines=*",
+        "strict:sandbox:systemd-run-rc=0",
+        "strict:sandbox:mountinfo-read=yes",
+        "strict:sandbox:root-line=*",
+        "strict:sandbox:snapshots-line=*",
+        "strict:sandbox:statx-mnt-id-fd=*",
+        "strict:sandbox:fdinfo-mnt-id=*",
+        "strict:sandbox:fdinfo-matches-statx=*",
+        "strict:sandbox:snapshots-mnt-id-match=*",
+        "strict:sandbox:sysfs-btrfs-fsid-readable=*",
+        "strict:sandbox:proc-self-mountinfo-readable=*",
+        "strict:test-subvolumes=*",
+        "strict:sandbox:access:test-ro-snapshot=*",
+        "strict:host:access:test-ro-snapshot=*",
+        "strict:boot:root-subvolid=*",
+        "strict:boot:default-id=*",
+        "strict:boot:root-is-default=*",
+        "strict:cleanup=ok"
+      ]
+    },
+    "after_strict_facts_2": {
+      "state": "checked",
+      "paths_present": [
+        "probe:strict:ran",
+        "strict:unit:prop=ProtectSystem=strict",
+        "strict:host:root-line=*",
+        "strict:host:snapshots-lines=*",
+        "strict:sandbox:systemd-run-rc=0",
+        "strict:sandbox:mountinfo-read=yes",
+        "strict:sandbox:root-line=*",
+        "strict:sandbox:snapshots-line=*",
+        "strict:sandbox:statx-mnt-id-fd=*",
+        "strict:sandbox:fdinfo-mnt-id=*",
+        "strict:sandbox:fdinfo-matches-statx=*",
+        "strict:sandbox:snapshots-mnt-id-match=*",
+        "strict:sandbox:sysfs-btrfs-fsid-readable=*",
+        "strict:sandbox:proc-self-mountinfo-readable=*",
+        "strict:test-subvolumes=*",
+        "strict:boot:root-subvolid=*",
+        "strict:boot:default-id=*",
+        "strict:boot:root-is-default=*",
+        "strict:cleanup=ok",
+        "strict:boot:root-is-default=yes",
+        "probe:strict:when=after-reboot",
+        "strict:after-reboot:snapper-list-rc=*",
+        "strict:after-reboot:ls-snapshots-rc=*",
+        "strict:after-reboot:subvolume-list-rc=*",
+        "strict:after-reboot:subvolume-list-snapshots-lines=*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "snapshot_position",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "plan_refused",
+    "rollback_result[code=default_unknown]",
+    "rollback_result[code=default_changed]",
+    "rollback_result[code=default_not_recorded]"
+  ],
+  "audit_chains": true
+}

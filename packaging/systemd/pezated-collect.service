@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# The collector, a batch job: one run reads the vulnerability sources,
+# checks them, writes the normalised feeds to /var/lib/pezate-collect/feeds
+# and exits. Installed as /usr/lib/systemd/system/pezated-collect.service.
+# Static (no [Install]): pezate-fetch.service starts it after every run,
+# whether the fetch succeeded or not.
+#
+# The collector is offline: it reads the source files that pezate-fetch
+# (or an administrator) put in /var/lib/pezate-collect/input. The first run
+# creates its audit log and /var/lib/pezate-collect/audit.genesis; a run
+# that finds only one of the two exits 1.
+#
+# After a successful run (exit 0, or exit 4 while a first fill is still
+# going) it starts the planner (OnSuccess=). The planner calls no model
+# when there is nothing to plan, and stops before any request while [ai]
+# or the key is not set up.
+# Exit 3 means another run held the state lock, so this run wrote
+# nothing; it is not in SuccessExitStatus=, so it does not start the
+# planner.
+
+[Unit]
+Description=pezate collector (one run)
+Documentation=https://github.com/pezate/pezate
+StartLimitIntervalSec=1h
+# pezate-fetch.service starts it after every run: up to twelve first
+# fill runs and the hourly timer within one hour, with room to spare
+# (the same limit as pezate-fetch.service).
+StartLimitBurst=15
+OnSuccess=pezated-plan.service
+
+[Service]
+Type=oneshot
+# Exit 4: the first fill of a source is not finished yet (the fetcher
+# still has records to fetch); the feeds are not written from a part of
+# it. That is waiting, not a failure.
+SuccessExitStatus=4
+User=pezate-collect
+Group=pezate-collect
+ExecStart=/usr/libexec/pezate/pezated-collect --input-dir /var/lib/pezate-collect/input
+UnsetEnvironment=DBUS_SYSTEM_BUS_ADDRESS
+UMask=0027
+TimeoutStartSec=15min
+
+# Filesystem: read-only except its own state directory, which comes from
+# tmpfiles.d (no StateDirectory=, so systemd never changes its owner or
+# mode). The planner (a member of the group pezate-collect) reads the
+# feeds; feed files are written with mode 0640.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pezate-collect
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+# Network: none, and it stays so: fetching is pezate-fetch.service's job,
+# so that the parser never runs with a network. The kernel enforces it
+# here, since a dependency check cannot see the standard library's
+# sockets.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateNetwork=yes
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Reads at most 512 MiB of a feed and keeps the notices until it encodes
+# them; the limit keeps a feed that is larger than expected from taking
+# the memory of the whole host.
+MemoryMax=1G
+# No swap either (systemd.resource-control(5)): on a host with swap the
+# run would otherwise move its excess to swap and slow the host instead
+# of being stopped at the limit.
+MemorySwapMax=0
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

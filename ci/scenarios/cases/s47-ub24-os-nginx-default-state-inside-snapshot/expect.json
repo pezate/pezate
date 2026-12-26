@@ -1,0 +1,35 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "packages": {
+        "nginx": "@FROM"
+      },
+      "paths_present": [
+        "exec-start-refused",
+        "exec-unit:failed",
+        "exec-result:exit-code",
+        "exec-status:7",
+        "exec-start-detail:state_inside_snapshot:*",
+        "state:file-missing",
+        "audit:log-missing"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "exec-new-chain",
+        "audit:has-plan-accepted"
+      ]
+    },
+    "after_settle": {
+      "packages": {
+        "nginx": "@FROM"
+      },
+      "paths_present": [
+        "exec-start-detail:state_inside_snapshot:*",
+        "state:file-missing",
+        "audit:log-missing"
+      ]
+    }
+  }
+}

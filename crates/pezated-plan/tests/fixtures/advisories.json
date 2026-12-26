@@ -1,0 +1,12 @@
+{
+  "schema": "pezate-advisories/1",
+  "advisories": [
+    {"cve": "CVE-2026-10001", "package": "openssl", "fixed": "3.0.15-1~deb12u2", "kev": true,
+     "description": "Synthetic advisory text for tests. A heap issue in a test library."},
+    {"cve": "CVE-2026-10001", "package": "libssl3", "fixed": "3.0.15-1~deb12u2", "kev": true},
+    {"cve": "CVE-2026-10002", "package": "nginx", "fixed": "1.22.1-9+deb12u1"},
+    {"cve": "CVE-2026-10003", "package": "curl", "fixed": "7.88.1-10+deb12u1",
+     "description": "Already fixed on the test host."},
+    {"cve": "CVE-2026-10004", "package": "not-installed", "fixed": "1.0-1"}
+  ]
+}

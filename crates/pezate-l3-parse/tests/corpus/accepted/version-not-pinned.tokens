@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:83 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"apt-get"
+5:9 word bare"install"
+5:17 word bare"-y"
+5:20 word bare"openssl"
+5:28 word bare"libssl3"
+5:35 newline
+6:1 word bare"dnf"
+6:5 word bare"upgrade"
+6:13 word bare"-y"
+6:16 word bare"python3-libs"
+6:29 word bare"kernel-core.x86_64"
+6:47 newline
+7:1 word bare"dpkg"
+7:6 word bare"-s"
+7:9 word bare"openssl"
+7:16 newline

@@ -1,0 +1,72 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_config_tamper": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-tamper:signers-symlink",
+        "signers-dir:is-link"
+      ],
+      "paths_absent": []
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason": "signers_unreadable",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_config_restart": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-state:active=failed",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged",
+        "exec-state:status=5",
+        "exec-refused:signers_invalid",
+        "exec-refused:signers_invalid:link_in_path"
+      ],
+      "paths_absent": [
+        "exec-state:active=active",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "after_config_restore": {
+      "state": "invalid",
+      "reason": "signers_unreadable",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-restored:signers-symlink",
+        "exec-state:active=active",
+        "audit-count:snapshot_recorded=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=signers_unreadable]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

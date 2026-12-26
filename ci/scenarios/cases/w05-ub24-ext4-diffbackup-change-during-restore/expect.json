@@ -1,0 +1,173 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "keyring:test-key-appended",
+        "lists:dist-aside"
+      ]
+    },
+    "after_dfb_base": {
+      "paths_present": [
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "unit:a=active"
+      ]
+    },
+    "after_dfb_arm_1": {
+      "paths_present": [
+        "watch:armed"
+      ]
+    },
+    "after_dfb_mid_1": {
+      "paths_present": [
+        "watch:stopped=yes",
+        "restore:state-before=activating",
+        "helper:save:code=saved",
+        "pkg:a=2.0",
+        "exec:before=active",
+        "remove-plain:rc=100",
+        "remove-plain:refused=yes",
+        "remove-plain:pkg=ii",
+        "remove-plain:helper=present",
+        "remove-plain:restore=activating",
+        "remove-force:rc=100",
+        "remove-force:force-text=yes",
+        "remove-force:restore-refused=yes",
+        "remove-force:pkg=ii",
+        "remove-force:helper=present",
+        "remove-force:restore=activating",
+        "pkg:a-held=2.0",
+        "helper:restore:none",
+        "restore:released",
+        "restore:state-end=inactive",
+        "restore:result-end=success"
+      ],
+      "paths_absent": [
+        "remove-plain:stopped-text=yes",
+        "remove-force:stopped-text=yes"
+      ]
+    },
+    "after_run": {
+      "state": "rolled_back",
+      "reason": "second_check_failed",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_1": {
+      "paths_present": [
+        "kind=remove-during-restore",
+        "round:state=rolled_back",
+        "round:reason=second_check_failed",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "unit:a=active",
+        "helper:save:code=saved",
+        "helper:restore:code=restored",
+        "publish:same-files=yes",
+        "publish:newer=yes",
+        "status-json:diff-backup=yes",
+        "status-json:safety-lost=none",
+        "status-json:restore-class=null",
+        "status-list-json:restore-class=null"
+      ]
+    },
+    "after_dfb_arm_2": {
+      "paths_present": [
+        "watch:armed"
+      ]
+    },
+    "after_dfb_mid_2": {
+      "paths_present": [
+        "watch:stopped=yes",
+        "restore:state-before=activating",
+        "helper:save:code=saved",
+        "pkg:a=2.0",
+        "exec:before=active",
+        "upgrade:rc=0",
+        "upgrade:installed=new",
+        "upgrade:text=no",
+        "upgrade:refused-text=no",
+        "upgrade:restore-refused-text=no",
+        "exec:after=active",
+        "restore:state-after-upgrade=activating",
+        "restore:released"
+      ]
+    },
+    "after_dfb_round_2": {
+      "paths_present": [
+        "kind=upgrade-during-restore",
+        "round:state=needs_attention",
+        "round:reason=diff_state_moved",
+        "pkg:a=2.0",
+        "helper:restore:code=diff_state_moved",
+        "status-json:diff-backup=yes",
+        "status-json:safety-lost=none",
+        "status-json:restore-class=rollback_failed",
+        "status:class-line=rollback_failed",
+        "status-list-json:diff-backup=yes",
+        "status-list-json:safety-lost=none",
+        "status-list-json:restore-class=rollback_failed"
+      ],
+      "paths_absent": [
+        "status-json:safety-lost=diff_*",
+        "status-list-json:safety-lost=diff_*"
+      ]
+    },
+    "after_keep": {
+      "state": "done",
+      "reason": "kept_as_is",
+      "packages": {
+        "scenario-diff-a": "@TO"
+      },
+      "paths_present": [
+        "keep-before-resume:exit=1",
+        "keep-before-resume:refused:host_blocked",
+        "keep:exit=0",
+        "keep:kept",
+        "keep-screen:lead",
+        "keep-screen:title",
+        "keep-screen:procedure=match",
+        "keep-screen:state=needs_attention",
+        "keep-screen:stopped-for=diff_state_moved",
+        "keep-screen:your-reason=accepted_as_is",
+        "keep-screen:sign-before",
+        "keep-screen:plan-hash",
+        "keep-facts:packages:unchanged",
+        "keep-facts:unit:unchanged",
+        "keep-facts:rollback-events:unchanged",
+        "kept-json:person-reason=accepted_as_is",
+        "kept-json:stopped-for=diff_state_moved",
+        "kept-json:signer=sha256",
+        "kept-json:second-signer=null",
+        "kept-json:approval-id=hex32",
+        "kept-text:line",
+        "kept-text:last",
+        "keep-after-resume:exit=0",
+        "keep-after-resume:ok"
+      ],
+      "paths_absent": [
+        "keep:refused:*",
+        "keep:second-needed",
+        "keep-screen:no-restore-point-lead",
+        "keep-screen:procedure=other",
+        "keep-facts:*:changed",
+        "kept-json:null",
+        "keep-before-resume:ok",
+        "keep-after-resume:refused:*"
+      ]
+    }
+  },
+  "audit_absent": [
+    "auto_approved"
+  ],
+  "audit_in_order": [
+    "state_changed[to=needs_attention,reason=diff_state_moved]",
+    "request_refused[code=host_blocked]",
+    "keep_issued[op=show_keep,state=needs_attention,reason=diff_state_moved,person_reason=accepted_as_is]",
+    "keep_as_is[op=keep,from=needs_attention,person_reason=accepted_as_is,reason=diff_state_moved]",
+    "state_changed[from=needs_attention,to=done,reason=kept_as_is]",
+    "resumed"
+  ]
+}

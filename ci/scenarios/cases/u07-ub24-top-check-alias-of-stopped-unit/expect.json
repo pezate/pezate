@@ -1,0 +1,56 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_unit_mark_setup": {
+      "state": "checked",
+      "paths_present": [
+        "setup:alias:id=scenario-failstop.service",
+        "failed-units=0"
+      ]
+    },
+    "after_run": {
+      "state_in": [
+        "awaiting_reboot",
+        "rolled_back"
+      ],
+      "reason": "failed_units_increased"
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "failed-units=1",
+        "prop:scenario-alias.service:active-state=failed",
+        "prop:scenario-failstop.service:active-state=failed",
+        "audit:check-marks-events=0",
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one-json:check-marks=none",
+        "status-all-json:check-marks=none"
+      ],
+      "paths_absent": [
+        "status-one:line:*",
+        "status-all:line:*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=rolling_back,failure=failed_units_increased]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=verifying]",
+    "state_changed[to=done]",
+    "check_marks"
+  ],
+  "audit_chains": true
+}

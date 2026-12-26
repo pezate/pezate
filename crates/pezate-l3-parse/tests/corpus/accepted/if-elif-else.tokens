@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:70 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"conf=/etc/app/app.conf"
+5:23 newline
+6:1 word bare"if"
+6:4 word bare"grep"
+6:9 word bare"-q"
+6:12 word bare"-e"
+6:15 word sq"listen 80"
+6:27 word bare"--"
+6:30 word dq(param($conf))
+6:37 op Semi
+6:39 word bare"then"
+6:43 newline
+7:3 word bare"systemctl"
+7:13 word bare"reload"
+7:20 word bare"app"
+7:23 newline
+8:1 word bare"elif"
+8:6 op Bang
+8:8 word bare"systemctl"
+8:18 word bare"is-active"
+8:28 word bare"app"
+8:32 op AndAnd
+8:35 word bare"true"
+8:39 op Semi
+8:41 word bare"false"
+8:46 newline
+9:1 word bare"then"
+9:5 newline
+10:3 word bare"systemctl"
+10:13 word bare"start"
+10:19 word bare"app"
+10:22 newline
+11:1 word bare"else"
+11:6 word bare"systemctl"
+11:16 word bare"restart"
+11:24 word bare"app"
+11:27 op Semi
+11:29 word bare"fi"
+11:31 newline
+12:1 word bare"if"
+12:4 word bare"test_status=0"
+12:17 op Semi
+12:19 word bare"then"
+12:24 word bare"mode=reload"
+12:35 op Semi
+12:37 word bare"else"
+12:42 word bare"mode=restart"
+12:54 op Semi
+12:56 word bare"fi"
+12:58 newline
+13:1 word bare"touch"
+13:7 word bare"--"
+13:10 word dq(lit"/run/app." param($mode))
+13:26 newline
+14:1 word bare"if"
+14:4 word bare"true"
+14:8 op Semi
+14:10 word bare"then"
+14:15 word bare"exit"
+14:20 word bare"0"
+14:21 op Semi
+14:23 word bare"fi"
+14:25 newline

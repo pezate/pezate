@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool cmp
+tool cp
+tool grep
+tool head
+tool ln
+tool ls
+tool mv
+tool readlink
+tool realpath
+tool sha256sum
+tool stat
+tool tail
+tool wc
+write exact mv "/etc/app/old.conf"
+write or-inside mv "/etc/app/old.conf.bak"
+write exact ln "/opt/app/current"
+write or-inside ln "/opt/app/current.conf"
+write or-inside ln "/tmp/app-link"
+write tree cp "/var/backups/app"
+link "/opt/app/current" "/opt/app/releases/2.1"
+link "/opt/app/current.conf" "/opt/app/shared/app.conf"
+link "/tmp/app-link" "/etc/app/app.conf"
+read realpath "./relative"
+read < "/dev/null"
+read cp "/etc/app"
+read ls "/etc/app"
+read cmp "/etc/app/a"
+read cat "/etc/app/app.conf"
+read grep "/etc/app/app.conf"
+read cmp "/etc/app/b"
+read < "/etc/app/hosts"
+read mv "/etc/app/old.conf"
+read readlink "/opt/app/current"
+read sha256sum "/usr/bin/app"
+read stat "/usr/bin/app"
+read grep "/var/log/app.log"
+read head "/var/log/app.log"
+read tail "/var/log/app.log"
+read grep "/var/log/app.old"
+read cat dynamic
+flag substitution
+flag recursive_write
+flag dynamic_read

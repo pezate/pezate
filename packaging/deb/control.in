@@ -1,0 +1,15 @@
+Package: pezate
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: The pezate Authors <359349708+hi-i-am-qurie@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: @DEPENDS@
+Recommends: @RECOMMENDS@
+Section: admin
+Priority: optional
+Homepage: https://github.com/pezate/pezate
+Description: patch agent with rollback plans and human approval (@SUMMARY@)
+ pezate watches vulnerability notices, prepares update plans that can be
+ rolled back, and applies them only after a person approves.
+ .
+ @NOTE@

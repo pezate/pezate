@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool tee
+write exact tee "/etc/systemd/journald.conf.d/pezate-test-marker.conf"
+data d1
+data_write d1 tee "/etc/systemd/journald.conf.d/pezate-test-marker.conf"
+flag data_to_file
+flag data_to_code_path

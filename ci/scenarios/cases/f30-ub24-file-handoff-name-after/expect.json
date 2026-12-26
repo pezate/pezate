@@ -1,0 +1,140 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "a creating file step the executor cannot write is stored as a hand-off (executor_cannot_write); run by hand as root: a file that appears under the target's name at the question stops the step file at the link (no && list lets it go on): the file that appeared is unchanged, the copy is gone, nothing says written; then yes writes the planned content root:root 0644 and undo removes it; step-2.sh has the AI-content notice as its comment line 2 and prints it once, before it shows the content and asks; no other written file has it (HAND_OFF_FILE_NOTICE)",
+      "phases": {
+        "after_plan": {
+          "paths_present": [
+            "hand-off:stored",
+            "hand-off:reason=executor_cannot_write",
+            "hand-off:cause=file_step_needs_helper",
+            "hand-off:exec-event=1",
+            "show-refused:hand_off_not_approvable",
+            "show-hand-off:rc=3",
+            "show-hand-off:stage",
+            "show-hand-off:title",
+            "show-hand-off:id=match",
+            "show-hand-off:why",
+            "show-hand-off:reason=executor_cannot_write",
+            "show-hand-off:view-command",
+            "show-hand-off:fetch-command",
+            "show-hand-off:last=fetch-command",
+            "hand-off-write:rc=0",
+            "hand-off-write:folder=present",
+            "hand-off-write:sha-check=ok",
+            "hand-off-write:data-dir=present",
+            "hand-off-write:file=run.sh",
+            "hand-off-write:file=step-1.sh",
+            "hand-off-write:file=step-2.sh",
+            "hand-off-write:file=undo-2.sh",
+            "hand-off-write:file=data/2/content",
+            "hand-off-write:exec-fetched=1"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "hand-off:reason=restore_point_unavailable",
+            "hand-off:reason=outside_restore_scope",
+            "hand-off-write:folder=absent",
+            "hand-off-write:sha-check=failed",
+            "show-hand-off:rc=1",
+            "show-hand-off:rc=0",
+            "show-hand-off:last=empty",
+            "show-hand-off:last=other",
+            "show-hand-off:id=other",
+            "show-hand-off:reasons-unknown",
+            "show-hand-off:reason-bare=*",
+            "show-hand-off:raw-control"
+          ]
+        },
+        "after_hand_off_file": {
+          "state": "checked",
+          "paths_present": [
+            "hand-off-file:step=2",
+            "hand-off-file:start:target=absent",
+            "hand-off-file:start:tmp=absent",
+            "hand-off-file:start:keep=absent",
+            "hand-off-file:start:leftover=0",
+            "hand-off-file:name-appears:rc=1",
+            "hand-off-file:name-appears:asked=yes",
+            "hand-off-file:name-appears:shown-planned=yes",
+            "hand-off-file:name-appears:stop=appeared",
+            "hand-off-file:name-appears:written=no",
+            "hand-off-file:name-appears:target=injected",
+            "hand-off-file:name-appears:tmp=absent",
+            "hand-off-file:name-appears:keep=absent",
+            "hand-off-file:name-appears:leftover=0",
+            "hand-off-file:write:rc=0",
+            "hand-off-file:write:asked=yes",
+            "hand-off-file:write:shown-planned=yes",
+            "hand-off-file:write:stop=none",
+            "hand-off-file:write:written=yes",
+            "hand-off-file:write:target=planned",
+            "hand-off-file:write:target-mode=0:0:644",
+            "hand-off-file:write:tmp=absent",
+            "hand-off-file:write:keep=absent",
+            "hand-off-file:write:leftover=0",
+            "hand-off-file:undo:rc=0",
+            "hand-off-file:undo:said=removed",
+            "hand-off-file:undo:stop=none",
+            "hand-off-file:undo:target=absent",
+            "hand-off-file:undo:tmp=absent",
+            "hand-off-file:undo:keep=absent",
+            "hand-off-file:undo:leftover=0",
+            "hand-off-file:notice:file-steps=1",
+            "hand-off-file:notice:non-file-steps=1",
+            "hand-off-file:notice:step-2.sh:line2=yes",
+            "hand-off-file:notice:step-2.sh:printf=1",
+            "hand-off-file:notice:step-2.sh:count=2",
+            "hand-off-file:name-appears:notice=before-ask",
+            "hand-off-file:write:notice=before-ask",
+            "hand-off-file:undo:notice=absent"
+          ],
+          "paths_absent": [
+            "hand-off-file:no-folder",
+            "hand-off-file:no-file-step",
+            "hand-off-file:*:rc=timeout",
+            "hand-off-file:*:stop=other",
+            "hand-off-file:*:tmp=present",
+            "hand-off-file:*:target=swapped",
+            "hand-off-file:*:target=link",
+            "hand-off-file:*:target=other",
+            "hand-off-file:*:shown-swapped=yes",
+            "hand-off-file:name-appears:written=yes",
+            "hand-off-file:name-appears:target=planned",
+            "hand-off-file:*:keep=injected",
+            "hand-off-file:*:keep=before",
+            "hand-off-file:notice:in=*",
+            "hand-off-file:notice:*:missing",
+            "hand-off-file:notice:*:line2=no",
+            "hand-off-file:*:notice=late",
+            "hand-off-file:*:notice=many",
+            "hand-off-file:*:notice=partial",
+            "hand-off-file:*:notice=no-ask"
+          ]
+        }
+      },
+      "audit_in_order": [
+        "hand_off_stored",
+        "hand_off_fetched[op=hand_off,uid=0]"
+      ],
+      "audit_absent": [
+        "plan_refused",
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "snapshot_recorded",
+        "package_apply_result"
+      ],
+      "plan_audit_in_order": [
+        "plan_stored_for_hand_off[plan_id=pp-20261122-0001]"
+      ],
+      "plan_audit_absent": [
+        "plan_submitted",
+        "submit_failed"
+      ]
+    }
+  ]
+}

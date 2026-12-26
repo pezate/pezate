@@ -1,0 +1,68 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "status-json:protection_level=not_declared",
+        "status-text:protection-level=not_declared",
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint"
+      ],
+      "paths_absent": [
+        "status-planner-warning:ai_sending"
+      ]
+    },
+    "after_plan": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "plan-skipped",
+        "planner-said:protection-level-skip",
+        "plan-status:last_result=protection_level_not_preview",
+        "status-json:protection_level=not_declared",
+        "status-text:protection-level=not_declared",
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint",
+        "audit-count:snapshot_recorded=0",
+        "audit-count:package_apply_result=0"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "status-text:protection-level=PL[01]",
+        "planner-said:refusal-read",
+        "status-planner-warning:ai_sending"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[protection_level=not_declared]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]"
+  ],
+  "plan_audit_in_order": [
+    "request_written",
+    "planning_skipped[reason=protection_level_not_preview,protection_level=not_declared,effective_protection_level=PL2,protection_level_declared=False]",
+    "plan_status_written[result=protection_level_not_preview]"
+  ],
+  "plan_audit_absent": [
+    "model_backend",
+    "model_setup_failed",
+    "model_request",
+    "model_response",
+    "model_error",
+    "plan_made",
+    "plan_submitted",
+    "submit_failed",
+    "submit_withheld"
+  ],
+  "audit_chains": true
+}

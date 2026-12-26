@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:71 newline
+4:76 newline
+5:74 newline
+6:40 newline
+7:1 word bare"true"
+7:5 op Semi
+7:8 newline
+8:1 word bare"true"
+8:16 newline
+9:1 word bare"true"
+9:5 op Semi
+9:17 newline
+10:1 word bare"x=" subst[
+  10:11 newline
+  11:1 word bare"true"
+  11:5 newline
+]
+12:2 newline
+13:1 word bare"y=" dq(subst[
+  13:18 newline
+  14:1 word bare"true"
+])
+14:8 newline
+15:1 word bare"cat"
+15:5 word bare"--"
+15:8 word dq(param($x))
+15:13 word dq(param($y))
+15:18 word sq"a#b"
+15:24 word dq(lit"#")
+15:28 word dq(lit"a #b")
+15:35 word sq"x;#y"
+15:41 newline

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='0'
+readonly v5='5'
+readonly v6='1'
+f1() {
+  local v1="${v2}"
+  v1="$(( v1 + 1 ))"
+  (( v1 == 1 ))
+}
+v3="${v2}"
+v4="${v5}"
+while (( v3 < v4 )); do
+  v3="$(( v3 + 1 ))"
+  sleep "${v6}"
+done
+v7="$(( (v3 + 2) * 3 % 7 - -1 ))"
+(( v7 != 4 )) || true
+v8="$(( v7 / 2 ))"
+v9="${?}"
+v10="$(( v9 + 1 ))"
+v11="${v3}"
+[[ "${v11}" -le "${v4}" ]]
+f1
+if (( v10 >= 1 )); then
+  sleep -- "${v8}"
+fi

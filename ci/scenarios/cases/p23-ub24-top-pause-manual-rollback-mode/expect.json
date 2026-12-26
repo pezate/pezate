@@ -1,0 +1,117 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pz_pause": {
+      "state": "verifying",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "pz:state-at-pause=verifying",
+        "pause:exit=0",
+        "pause:ok",
+        "status-json:paused=true",
+        "status-json:paused-by-uid=0",
+        "status-json:paused-at=set",
+        "status-warning:second_check_paused",
+        "status-text:second-check-paused-hint",
+        "status-text:paused-since-by=root",
+        "status-text:paused-since-top",
+        "status-text:paused-since-time=json",
+        "audit:paused=1",
+        "audit:paused-already=0",
+        "audit:notify-paused=1",
+        "attention-lines=0"
+      ],
+      "paths_absent": [
+        "pause:refused:*"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "rollback_manual_required",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "attention-lines=1",
+        "attention-line:plan:recovery_required:fixed",
+        "attention-one:recovery_required:fixed",
+        "attention-journal:recovery_required:fixed",
+        "attention-audit:recovery_required:fixed"
+      ],
+      "paths_absent": [
+        "attention-line:other:*",
+        "attention-line:unparsed",
+        "attention-line:*:other-text",
+        "attention-one:*:other-text",
+        "attention-journal:*:other-text",
+        "attention-journal:no-class",
+        "attention-audit:no-class",
+        "attention-audit:*:other-text",
+        "attention-line:plan:rollback_failed:*",
+        "attention-line:plan:state_unknown:*"
+      ]
+    },
+    "after_pz_held": {
+      "state": "needs_attention",
+      "reason": "rollback_manual_required",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "status-json:paused=true",
+        "status-json:paused-by-uid=0",
+        "status-text:paused-since-by=root",
+        "status-text:paused-since-top",
+        "status-text:paused-since-time=json",
+        "audit:paused-before-second-check",
+        "resume:exit=1",
+        "resume:refused:host_blocked",
+        "held-status-json:paused=true",
+        "held-status-json:paused-by-uid=0",
+        "held-status-text:paused-since-by=root",
+        "held-audit:resumed=0",
+        "attention-lines=1",
+        "attention-line:plan:recovery_required:fixed",
+        "attention-one:recovery_required:fixed",
+        "attention-journal:recovery_required:fixed",
+        "attention-audit:recovery_required:fixed"
+      ],
+      "paths_absent": [
+        "resume:ok",
+        "status-warning:second_check_paused",
+        "held-status-warning:second_check_paused",
+        "attention-line:other:*",
+        "attention-line:unparsed",
+        "attention-line:*:other-text",
+        "attention-one:*:other-text",
+        "attention-journal:*:other-text",
+        "attention-journal:no-class",
+        "attention-audit:no-class",
+        "attention-audit:*:other-text",
+        "attention-line:plan:rollback_failed:*",
+        "attention-line:plan:state_unknown:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=verifying]",
+    "paused[op=pause,uid=0,paused_by_uid=0,already_paused=None]",
+    "second_check_due",
+    "state_changed[from=verifying,to=needs_attention,reason=rollback_manual_required,restore_class=recovery_required]",
+    "request_refused[code=host_blocked]"
+  ],
+  "audit_absent": [
+    "paused[already_paused=True]",
+    "state_changed[to=invalid]",
+    "rollback_result",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=awaiting_reboot]",
+    "resumed"
+  ],
+  "audit_chains": true
+}

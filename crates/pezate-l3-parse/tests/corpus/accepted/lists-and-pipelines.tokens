@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:69 newline
+4:26 newline
+5:1 word bare"systemctl"
+5:11 word bare"is-active"
+5:21 word bare"app"
+5:25 op AndAnd
+5:28 word bare"systemctl"
+5:38 word bare"reload"
+5:45 word bare"app"
+5:49 op OrOr
+5:52 word bare"true"
+5:56 newline
+6:1 op Bang
+6:3 word bare"grep"
+6:8 word bare"-q"
+6:11 word bare"-e"
+6:14 word sq"listen 80"
+6:26 word bare"/etc/app/app.conf"
+6:43 newline
+7:1 word bare"cat"
+7:5 word bare"/etc/os-release"
+7:21 op Pipe
+7:23 word bare"grep"
+7:28 word bare"-e"
+7:31 word sq"^ID="
+7:38 op Pipe
+7:40 word bare"head"
+7:45 word bare"-n"
+7:48 word bare"1"
+7:50 redir Out
+7:52 word bare"/tmp/os-id"
+7:63 redir ErrToOut
+7:67 newline
+8:1 word bare"grep"
+8:6 word bare"-c"
+8:9 word bare"x"
+8:11 word bare"/etc/hosts"
+8:22 op AndAnd
+8:24 newline
+9:44 newline
+10:3 word bare"true"
+10:8 op Pipe
+10:9 newline
+11:3 word bare"wc"
+11:6 word bare"-l"
+11:9 redir OutToErr
+11:12 newline
+12:1 word bare"true"
+12:5 op Semi
+12:7 word bare"true"
+12:12 op Semi
+12:13 word bare"true"
+12:17 newline
+13:1 word bare"sha256sum"
+13:11 redir In
+13:13 word bare"/etc/app/app.conf"
+13:31 redir ErrOut
+13:34 word bare"/tmp/err"
+13:43 redir Append
+13:46 word bare"/tmp/sums"
+13:55 newline

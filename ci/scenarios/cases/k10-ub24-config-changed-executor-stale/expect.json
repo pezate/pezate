@@ -1,0 +1,35 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_config_change": {
+      "paths_present": [
+        "executor-not-restarted",
+        "config-apply-hint:restart",
+        "status-warning:executor_config_stale"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submit-refused:config_stale"
+      ]
+    },
+    "after_exec_restart": {
+      "paths_absent": [
+        "status-warning:executor_config_stale"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    }
+  },
+  "audit_absent": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started"
+  ],
+  "plan_audit_in_order": [
+    "audit_genesis_created",
+    "submit_failed[executor_code=config_stale]"
+  ],
+  "audit_chains": true
+}

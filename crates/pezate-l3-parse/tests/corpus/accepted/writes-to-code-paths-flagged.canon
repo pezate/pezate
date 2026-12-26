@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/srv/app/status'
+readonly v3='/etc/systemd/system/app.service.d'
+readonly v4='/srv/app/app-cleanup'
+readonly v5='/etc/cron.d/app-cleanup'
+readonly v6='/report.log'
+readonly v7='/srv/app/profile.sh'
+readonly v8='/etc/profile.d/app.sh'
+readonly v9='/dev/null'
+readonly v10='0755'
+readonly v11='/usr/local/bin/app'
+readonly v12='root:root'
+readonly v13='/etc/apt/sources.list.d/app-old.list'
+readonly v14='u=rwX,go=rX'
+readonly v15='/usr/local'
+readonly v16='/srv/app/done'
+readonly v17='/var/log/app/status.log'
+f1() {
+  cat -- "${v1}"
+}
+v2="${v3}"
+cat -- "${v4}" > "${v5}"
+f1 2>> "${v2}${v6}"
+cat -- "${v7}" | tee -- "${v8}" > "${v9}"
+chmod "${v10}" -- "${v11}"
+chown "${v12}" -- "${v11}"
+mkdir -p -- "${v2}"
+rm -f -- "${v13}"
+chmod -R "${v14}" -- "${v15}"
+touch -- "${v16}"
+cat -- "${v1}" >> "${v17}"

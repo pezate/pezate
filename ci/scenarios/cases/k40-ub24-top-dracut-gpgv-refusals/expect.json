@@ -1,0 +1,231 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_dracut_baseline": {
+      "paths_present": [
+        "baseline:recorded"
+      ],
+      "paths_absent": [
+        "bad"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ],
+      "paths_absent": [
+        "hand-off:stored",
+        "hand-off:cause=*",
+        "show-hand-off:found=*"
+      ]
+    },
+    "after_dracut_round_1": {
+      "paths_present": [
+        "round:submitted=yes",
+        "round:hand-off=no",
+        "round:dracut-found=no",
+        "round:state=pending",
+        "baseline:dracut-refused=no",
+        "snapper:unchanged=yes",
+        "clean:no-trace",
+        "pkg-list:restored",
+        "libconf:restored",
+        "conf:written",
+        "conf:removed",
+        "show:conf-d:rc=1",
+        "show:conf-d:refused=rollback_boot_config_unknown",
+        "show:conf-d:state-after=invalid",
+        "show:conf-d:boot-refusal=rollback_boot_config_unknown:dracut",
+        "prog:written=/usr/local/sbin/dracut",
+        "show:none:rc=0",
+        "show:none:refused=none",
+        "show:none:state-after=pending",
+        "show:install-list:rc=0",
+        "show:install-list:refused=none",
+        "show:install-list:state-after=pending",
+        "show:libconf:rc=0",
+        "show:libconf:refused=none",
+        "show:libconf:state-after=pending",
+        "show:conf-dir-empty:rc=0",
+        "show:conf-dir-empty:refused=none",
+        "show:conf-dir-empty:state-after=pending"
+      ],
+      "paths_absent": [
+        "snapper:unchanged=no",
+        "hand-off-detail=*",
+        "show:conf-d:not-pending=*",
+        "baseline:dracut-refused=yes",
+        "libconf:simulated",
+        "show:none:not-pending=*",
+        "show:none:boot-refusal=*",
+        "show:install-list:not-pending=*",
+        "show:install-list:boot-refusal=*",
+        "show:libconf:not-pending=*",
+        "show:libconf:boot-refusal=*",
+        "show:conf-dir-empty:not-pending=*",
+        "show:conf-dir-empty:boot-refusal=*",
+        "reject:rc=*"
+      ]
+    },
+    "after_plan_2": {
+      "paths_present": [
+        "hand-off:stored",
+        "hand-off:reason=restore_point_unavailable",
+        "hand-off:cause=rollback_boot_config_unknown",
+        "hand-off:exec-event=1",
+        "show-refused:hand_off_not_approvable",
+        "show-hand-off:rc=3",
+        "show-hand-off:id=match",
+        "show-hand-off:found=dracut:rollback_boot_config_unknown",
+        "approve-hand-off:rc=3",
+        "approve-hand-off:refused:hand_off_not_approvable"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "approve-hand-off:asked"
+      ]
+    },
+    "after_plan_3": {
+      "paths_present": [
+        "hand-off:stored",
+        "hand-off:reason=restore_point_unavailable",
+        "hand-off:cause=rollback_boot_config_unknown",
+        "hand-off:exec-event=1",
+        "show-refused:hand_off_not_approvable",
+        "show-hand-off:rc=3",
+        "show-hand-off:id=match",
+        "show-hand-off:found=dracut:rollback_boot_config_unknown",
+        "approve-hand-off:rc=3",
+        "approve-hand-off:refused:hand_off_not_approvable"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "approve-hand-off:asked"
+      ]
+    },
+    "after_plan_4": {
+      "paths_present": [
+        "hand-off:stored",
+        "hand-off:reason=restore_point_unavailable",
+        "hand-off:cause=rollback_boot_config_unknown",
+        "hand-off:exec-event=1",
+        "show-refused:hand_off_not_approvable",
+        "show-hand-off:rc=3",
+        "show-hand-off:id=match",
+        "show-hand-off:found=dracut:rollback_boot_config_unknown",
+        "approve-hand-off:rc=3",
+        "approve-hand-off:refused:hand_off_not_approvable"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "approve-hand-off:asked"
+      ]
+    },
+    "after_plan_5": {
+      "paths_present": [
+        "hand-off:stored",
+        "hand-off:reason=restore_point_unavailable",
+        "hand-off:cause=rollback_boot_config_unknown",
+        "hand-off:exec-event=1",
+        "show-refused:hand_off_not_approvable",
+        "show-hand-off:rc=3",
+        "show-hand-off:id=match",
+        "show-hand-off:found=dracut:rollback_boot_config_unknown",
+        "approve-hand-off:rc=3",
+        "approve-hand-off:refused:hand_off_not_approvable"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "approve-hand-off:asked"
+      ]
+    },
+    "after_dracut_round_2": {
+      "paths_present": [
+        "round:submitted=no",
+        "round:hand-off=yes",
+        "round:dracut-found=yes",
+        "hand-off-detail=rollback_boot_config_unknown:dracut",
+        "snapper:unchanged=yes",
+        "prog:removed=/usr/local/sbin/dracut",
+        "prog:written=/usr/local/bin/dracut"
+      ],
+      "paths_absent": [
+        "snapper:unchanged=no",
+        "reject:rc=*"
+      ]
+    },
+    "after_dracut_round_3": {
+      "paths_present": [
+        "round:submitted=no",
+        "round:hand-off=yes",
+        "round:dracut-found=yes",
+        "hand-off-detail=rollback_boot_config_unknown:dracut",
+        "snapper:unchanged=yes",
+        "prog:removed=/usr/local/bin/dracut",
+        "dracut-pkg:simulated-list"
+      ],
+      "paths_absent": [
+        "snapper:unchanged=no",
+        "reject:rc=*"
+      ]
+    },
+    "after_dracut_round_4": {
+      "paths_present": [
+        "round:submitted=no",
+        "round:hand-off=yes",
+        "round:dracut-found=yes",
+        "hand-off-detail=rollback_boot_config_unknown:dracut",
+        "snapper:unchanged=yes",
+        "dracut-pkg:simulated-list-removed",
+        "conf-file:written"
+      ],
+      "paths_absent": [
+        "snapper:unchanged=no",
+        "reject:rc=*"
+      ]
+    },
+    "after_dracut_round_5": {
+      "paths_present": [
+        "round:submitted=no",
+        "round:hand-off=yes",
+        "round:dracut-found=yes",
+        "hand-off-detail=rollback_boot_config_unknown:dracut",
+        "snapper:unchanged=yes",
+        "conf-file:removed",
+        "restore:traces-same=yes"
+      ],
+      "paths_absent": [
+        "snapper:unchanged=no",
+        "reject:rc=*",
+        "restore:traces-same=no"
+      ]
+    },
+    "after_gpgv_facts": {
+      "paths_present": [
+        "gpgv-facts:ran",
+        "gpgv:sha256:rc=0",
+        "gpgv:sha256:validsig-hash=8",
+        "gpgv:sha1:validsig-hash=2",
+        "divert:add-rc=0",
+        "divert:threes=yes",
+        "divert:triple=/usr/bin/gpgv|/usr/bin/gpgv.k40-diverted|:",
+        "divert:gpgv-kept=yes",
+        "divert:remove-rc=0",
+        "divert:restored=yes",
+        "gpgv-mode:gw=775",
+        "gpgv-mode:restored=yes"
+      ]
+    }
+  },
+  "audit_absent": [
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result"
+  ],
+  "audit_chains": true
+}

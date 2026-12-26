@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Starts the notifier every minute, so that a notification that could not
+# be sent (the receiver down, say) is retried later; the notifier keeps
+# its own record of what is still due. Installed as
+# /usr/lib/systemd/system/pezate-notify.timer; the package enables and
+# starts it on the first install only.
+
+[Unit]
+Description=pezate notifier, retries
+Documentation=https://github.com/pezate/pezate
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+Unit=pezate-notify.service
+
+[Install]
+WantedBy=timers.target

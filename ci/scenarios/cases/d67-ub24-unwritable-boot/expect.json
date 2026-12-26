@@ -1,0 +1,42 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_unwritable": {
+      "paths_present": [
+        "exec:active=failed",
+        "exec:start-limit-reached",
+        "exec:last-exit=14",
+        "exec:exit-14-repeated",
+        "exec:said:state_write_failed",
+        "rollback-helper:not-started",
+        "state-file:unchanged",
+        "event:restore_started"
+      ],
+      "paths_absent": [
+        "event:rollback_result"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "paths_present": [
+        "audit-count:rollback_result=1"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "restore_started",
+    "state_changed[from=running,to=rolling_back,failure=interrupted]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]"
+  ],
+  "audit_absent": [
+    "state_changed[to=verifying]",
+    "state_changed[to=needs_attention]"
+  ],
+  "audit_chains": true
+}

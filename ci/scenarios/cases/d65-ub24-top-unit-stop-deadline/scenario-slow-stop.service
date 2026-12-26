@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit, placed by lib/guest.sh (SCENARIO_UNITS) in a
+# disposable test VM. No package ships it.
+[Unit]
+Description=synthetic service for pezate scenario tests (slow to stop)
+
+[Service]
+Type=simple
+ExecStart=/bin/sleep infinity
+# Keeps its stop job running for ten minutes.
+ExecStop=/bin/sleep 600
+TimeoutStopSec=900

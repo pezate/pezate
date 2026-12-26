@@ -1,0 +1,82 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "now: approved with nested subvolumes and no fstab lines; after the rollback reboot the executor's state and audit log are gone (the top level still holds them)",
+      "phases": {
+        "after_prepare": {
+          "paths_present": [
+            "swap-move:verified",
+            "swap-move:fstab-updated",
+            "state-subvol:/var/lib/pezate-exec",
+            "state-subvol:/var/log/pezate-exec"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "submitted"
+          ]
+        },
+        "after_run": {
+          "state": "awaiting_reboot",
+          "packages": {
+            "scenario-synth-a": "@TO"
+          },
+          "paths_present": [
+            "step0:recorded",
+            "helper:rolled_back",
+            "layout:nested-no-fstab",
+            "state-dir:/var/lib/pezate-exec:subvolume",
+            "state-dir:/var/log/pezate-exec:subvolume",
+            "state-dir:/var/lib/pezate-exec:no-fstab-line",
+            "state-dir:/var/log/pezate-exec:no-fstab-line",
+            "gate:approved-with-nested-no-fstab",
+            "state:file-present",
+            "audit:has-rollback-result"
+          ]
+        },
+        "after_reboot": {
+          "packages": {
+            "scenario-synth-a": "@FROM"
+          },
+          "paths_present": [
+            "outcome:state-lost-after-rollback",
+            "top:state-file-present",
+            "top:audit-has-rollback-result",
+            "top:audit-genesis-same"
+          ],
+          "paths_absent": [
+            "outcome:state-kept-after-rollback",
+            "audit:genesis-same"
+          ]
+        }
+      }
+    },
+    {
+      "label": "after the placement check: the executor refuses to start (state_inside_snapshot, not_in_fstab), nothing submitted",
+      "phases": {
+        "after_prepare": {
+          "paths_present": [
+            "state-subvol:/var/lib/pezate-exec",
+            "state-subvol:/var/log/pezate-exec"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "exec-start-refused",
+            "exec-unit:failed",
+            "exec-status:7",
+            "exec-start-detail:state_inside_snapshot:not_in_fstab",
+            "status-text:executor_stopped"
+          ],
+          "paths_absent": [
+            "submitted",
+            "exec-new-chain",
+            "audit:has-plan-accepted"
+          ]
+        }
+      }
+    }
+  ]
+}

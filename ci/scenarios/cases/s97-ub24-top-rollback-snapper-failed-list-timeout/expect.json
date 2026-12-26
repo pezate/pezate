@@ -1,0 +1,75 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_lbx_arm": {
+      "state": "pending",
+      "paths_present": [
+        "lbx:standin=stall",
+        "lbx:standin:installed",
+        "lbx:watch:started"
+      ]
+    },
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "rollback_outcome_unknown",
+      "packages": {
+        "scenario-synth-a": "1.1"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "default:same-as-step0",
+        "root:is-default",
+        "helper:snapper_failed",
+        "helper:exit-status=35"
+      ],
+      "paths_absent": [
+        "default:differs-from-step0"
+      ]
+    },
+    "after_lbx_after": {
+      "state": "needs_attention",
+      "reason": "rollback_outcome_unknown",
+      "paths_present": [
+        "lbx:watch:stopped=yes",
+        "lbx:result=present",
+        "lbx:result:v=2",
+        "lbx:result:code=snapper_failed",
+        "lbx:result:exit_status=1",
+        "lbx:result:left_behind=absent",
+        "lbx:result:left_behind_unread=timeout",
+        "lbx:journal:left_behind=absent",
+        "lbx:journal:left_behind_unread=timeout",
+        "lbx:new:rollback-backup=1",
+        "lbx:new:writable-copy=1",
+        "lbx:plan-json:reason=rollback_outcome_unknown",
+        "lbx:plan-json:left_behind=null",
+        "lbx:plan-json:left_behind_unread=timeout",
+        "lbx:plan-text:line=unknown-timeout",
+        "lbx:plan-text:unread-hint=yes",
+        "lbx:plan-text:hint=no",
+        "lbx:all-text:line=unknown-timeout",
+        "lbx:all-text:unread-hint=yes",
+        "lbx:audit:left_behind=absent",
+        "lbx:audit:left_behind_unread=timeout",
+        "lbx:pair-kept=yes",
+        "lbx:default-same-as-before=yes",
+        "lbx:snapper-log:delete-lines=0",
+        "lbx:snapper-log:modify-lines=0",
+        "lbx:list-same-after-status=yes",
+        "lbx:list-same-after-exec-restart=yes"
+      ],
+      "paths_absent": [
+        "lbx:result:left_behind_unread=absent",
+        "lbx:result:left_behind_unread=too_many",
+        "lbx:result:left_behind-count=*",
+        "lbx:plan-json:left_behind_unread=null",
+        "lbx:audit:left_behind_unread=absent"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "snapshot_recorded",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

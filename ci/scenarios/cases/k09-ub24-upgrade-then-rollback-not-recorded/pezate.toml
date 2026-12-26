@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests.
+[allow]
+packages = ["scenario-synth-a"]
+packages_all_security = false
+units = ["scenario-synth-a.service"]
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Long enough for the upgrade of pezate and the executor's restart while
+# the plan is verifying; the synthetic 1.1 service fails after 20
+# seconds, so this second check fails and the newer pezate rolls back.
+second_check_after = "180s"
+
+[repositories]
+# The synthetic repository is served from /srv/pezate-test/synthetic.
+official = ["_srv_pezate-test_"]

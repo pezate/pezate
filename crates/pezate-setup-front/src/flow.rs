@@ -1,0 +1,1286 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+
+//! The dialogue, over a [`Term`] and an [`AiLink`] that the binary
+//! implements with the descriptors the launcher gave and the tests with
+//! fakes. See the crate documentation for the order.
+
+use std::time::Duration;
+
+use pezate_config::ai::{language_name_ok, model_name_ok, parse_endpoint};
+use pezate_config::level_offer::{level_offer, LevelFacts, Withheld};
+use pezate_config::{Config, Declaration, Language, ProtectionLevel};
+use pezate_config_diff::{Diff, MAX_MARKED_LINES};
+use pezate_setup_proposal::{Applied, Change, Field, Inventory, Op, Proposal, Value, MAX_CHANGES};
+
+use crate::bundle;
+use crate::facts::{self, Facts};
+use crate::frame::{self, FrameError};
+use crate::secret::Secret;
+use crate::term::Term;
+use crate::texts::{self as t, fill, stop, tr};
+use crate::{
+    AFTER_ANSWER_MARGIN, ANSWER_TIMEOUT, ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_ENDPOINT, FORMAT,
+    KEY_MAX, OPENAI_ENDPOINT, TRIES,
+};
+use pezate_i18n::Lang;
+
+/// What the launcher sent before the dialogue.
+#[derive(Debug)]
+pub struct Start {
+    /// The language chosen at the entry (`HELO`).
+    pub language: Language,
+    /// The inspector's output, unchanged (`FACT`).
+    pub facts: Vec<u8>,
+    /// The current `pezate.toml` (`CONF`), or `None` (`NOCF`).
+    pub config: Option<Vec<u8>>,
+}
+
+/// The AI part's socket.
+pub trait AiLink {
+    /// Write one frame.
+    fn send(&mut self, tag: [u8; 4], payload: &[u8]) -> Result<(), ()>;
+    /// `shutdown(SHUT_WR)`: the AI part reads end of file.
+    fn finish_sending(&mut self) -> Result<(), ()>;
+    /// Read the next frame of the AI part: `ARTY` (at most once, before
+    /// the answer), then the one answer frame, `PROP` or `RFSD`. Every
+    /// call waits until the same end, set by the first one.
+    fn receive(&mut self) -> Result<([u8; 4], Secret), FrameError>;
+    /// The time left until the front's own end ([`crate::FRONT_DEADLINE`]
+    /// from its start), which also bounds the wait for the answer.
+    fn time_left(&self) -> std::time::Duration;
+}
+
+/// How the dialogue ended.
+#[derive(Debug)]
+pub enum Outcome {
+    /// The bundle for the launcher (`BNDL`).
+    Bundle(Secret),
+    /// The reason code for the launcher (`STOP`).
+    Stop(&'static str),
+    /// The reason code and its detail ([`crate::frame::stop_detail`]) for
+    /// the launcher (`STOP` with `<code> <detail>`).
+    StopDetail(&'static str, String),
+}
+
+/// The terminal failed or reached its end: the dialogue ends.
+struct Cancelled;
+
+type Step<T> = Result<T, Outcome>;
+
+fn cancelled(_: Cancelled) -> Outcome {
+    Outcome::Stop(stop::CANCELLED)
+}
+
+/// The width pezate's own lines are wrapped to on `term`
+/// ([`pezate_i18n::wrap_width`]: 72 columns, or the terminal's width
+/// when it is narrower, but at least 40).
+pub fn wrap_width(term: &mut dyn Term) -> usize {
+    pezate_i18n::wrap_width(term.width())
+}
+
+/// `s`, one of pezate's own lines, as shown on `term`: wrapped
+/// ([`pezate_i18n::wrap`], which breaks no command, path, code or URL),
+/// the lines joined by line ends, with no line end after the last.
+fn wrapped(term: &mut dyn Term, s: &str) -> String {
+    let width = wrap_width(term);
+    pezate_i18n::wrap(s, width, t::KEEP_WHOLE).join("\n")
+}
+
+/// Write one of pezate's own lines, wrapped ([`wrapped`]), and a line
+/// end. Every line of pezate's own text goes through here; the AI's
+/// lines and the exact bytes of the facts go through [`say_raw`].
+fn say(term: &mut dyn Term, s: &str) -> Result<(), Cancelled> {
+    let text = wrapped(term, s);
+    say_raw(term, &text)
+}
+
+/// Write `s` as it is and a line end: text that is not pezate's own
+/// sentence and must not be broken again (the AI's lines, wrapped by
+/// their own rule, and the exact bytes of the facts).
+fn say_raw(term: &mut dyn Term, s: &str) -> Result<(), Cancelled> {
+    term.write(s).map_err(|()| Cancelled)?;
+    term.write("\n").map_err(|()| Cancelled)
+}
+
+/// Start a paragraph: one empty line. Every block of the screen starts
+/// with one and none ends with one, so two never follow each other.
+fn blank(term: &mut dyn Term) -> Result<(), Cancelled> {
+    say_raw(term, "")
+}
+
+/// Start a step: an empty line, then its heading (`== <name> ==`, the
+/// name in `lang`). The step's first block brings the empty line under
+/// it.
+fn heading(term: &mut dyn Term, lang: Lang, name: &'static str) -> Result<(), Cancelled> {
+    blank(term)?;
+    say(term, &t::step_heading(tr(lang, name)))
+}
+
+/// An answer to a yes/no question of the setup: `Some(true)` for Enter
+/// alone or `y`, `Some(false)` for `n`, `N` or `no`, `None` for anything
+/// else (`Y`, `yes` and yes in another language included), which asks
+/// again.
+pub fn yes_no(answer: &str) -> Option<bool> {
+    match answer {
+        "" | "y" => Some(true),
+        "n" | "N" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// How long a question that sends or writes waits once it is on the
+/// screen before it reads ([`read_answer`]): what is typed in that time
+/// is dropped, so the second Enter of a double Enter at the question
+/// before cannot answer it.
+pub const QUIET_BEFORE_READ: Duration = Duration::from_millis(300);
+
+/// Ask a yes/no question until [`yes_no`] takes the answer; any other
+/// answer in `others` (`v` at the consent question) is returned as it
+/// is. Typed-ahead input is dropped before each time it is asked
+/// ([`read_answer`]), so a stray Enter typed while waiting cannot answer
+/// it; with `quiet`, also what is typed in the first
+/// [`QUIET_BEFORE_READ`] after it is shown. The end of input, an error,
+/// the deadline and a terminal that is not one stop (`Cancelled`): they
+/// never count as yes.
+fn ask_yes_no(
+    term: &mut dyn Term,
+    prompt: &str,
+    others: &[&str],
+    quiet: bool,
+) -> Result<Result<bool, String>, Cancelled> {
+    loop {
+        if !term.is_terminal() {
+            return Err(Cancelled);
+        }
+        let a = read_answer(term, prompt, quiet)?;
+        if let Some(yes) = yes_no(&a) {
+            return Ok(Ok(yes));
+        }
+        if others.contains(&a.as_str()) {
+            return Ok(Err(a));
+        }
+    }
+}
+
+fn ask(term: &mut dyn Term, prompt: &str) -> Result<String, Cancelled> {
+    read_answer(term, prompt, false)
+}
+
+/// Drop typed-ahead input, write `prompt`, wait until it is on the
+/// screen, then read one line. With `quiet`, wait [`QUIET_BEFORE_READ`]
+/// once it is on the screen and drop again what was typed in that time.
+fn read_answer(term: &mut dyn Term, prompt: &str, quiet: bool) -> Result<String, Cancelled> {
+    term.flush_input().map_err(|()| Cancelled)?;
+    let prompt = wrapped(term, prompt);
+    term.write(&prompt).map_err(|()| Cancelled)?;
+    term.flush_output().map_err(|()| Cancelled)?;
+    if quiet {
+        term.wait(QUIET_BEFORE_READ);
+        term.flush_input().map_err(|()| Cancelled)?;
+    }
+    match term.read_line() {
+        Ok(Some(l)) => Ok(l),
+        Ok(None) | Err(()) => Err(Cancelled),
+    }
+}
+
+/// Print `lines`, after an empty line, and end with `code`.
+fn end(term: &mut dyn Term, lines: &[&str], code: &'static str) -> Outcome {
+    if blank(term).is_err() {
+        return Outcome::Stop(code);
+    }
+    for l in lines {
+        if say(term, l).is_err() {
+            break;
+        }
+    }
+    Outcome::Stop(code)
+}
+
+/// Ask until `accept` takes an answer, at most [`TRIES`] times.
+fn ask_checked<T>(
+    term: &mut dyn Term,
+    lang: Lang,
+    prompt: &str,
+    mut accept: impl FnMut(&str) -> Result<T, String>,
+) -> Step<T> {
+    for _ in 0..TRIES {
+        let line = ask(term, prompt).map_err(cancelled)?;
+        match accept(&line) {
+            Ok(v) => return Ok(v),
+            Err(why) => say(term, &why).map_err(cancelled)?,
+        }
+    }
+    Err(end(
+        term,
+        &[tr(lang, t::TOO_MANY_TRIES_LINE), tr(lang, t::MANUAL_WAY)],
+        stop::TOO_MANY_TRIES,
+    ))
+}
+
+/// The AI service chosen from the menu. It decides only the prompts, the
+/// endpoint set for 1 and 2 and the default model for 2: nothing of it
+/// is written to the configuration or sent, which hold the endpoint and
+/// the model as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    /// 1: OpenAI, at [`OPENAI_ENDPOINT`].
+    OpenAi,
+    /// 2: Anthropic, at [`ANTHROPIC_ENDPOINT`].
+    Anthropic,
+    /// 3: another service with an OpenAI-compatible Chat Completions
+    /// API; the endpoint is typed.
+    Other,
+}
+
+impl Service {
+    /// The service for an answer to [`t::SERVICE_PROMPT`]: exactly `1`,
+    /// `2` or `3`.
+    pub fn from_answer(answer: &str) -> Option<Service> {
+        match answer {
+            "1" => Some(Service::OpenAi),
+            "2" => Some(Service::Anthropic),
+            "3" => Some(Service::Other),
+            _ => None,
+        }
+    }
+
+    /// The question for the key.
+    pub fn key_prompt(self) -> &'static str {
+        match self {
+            Service::OpenAi => t::KEY_PROMPT_OPENAI,
+            Service::Anthropic => t::KEY_PROMPT_ANTHROPIC,
+            Service::Other => t::KEY_PROMPT,
+        }
+    }
+
+    /// The line that says the endpoint set for 1 and 2, in English.
+    fn endpoint_set_line(self) -> Option<&'static str> {
+        match self {
+            Service::OpenAi => Some(t::ENDPOINT_SET_OPENAI_LINE),
+            Service::Anthropic => Some(t::ENDPOINT_SET_ANTHROPIC_LINE),
+            Service::Other => None,
+        }
+    }
+
+    /// The endpoint set without asking, and the end of the line that
+    /// says so; `None` when the endpoint is typed.
+    pub fn fixed_endpoint(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Service::OpenAi => Some((OPENAI_ENDPOINT, t::ENDPOINT_SET_OPENAI)),
+            Service::Anthropic => Some((ANTHROPIC_ENDPOINT, t::ENDPOINT_SET_ANTHROPIC)),
+            Service::Other => None,
+        }
+    }
+
+    /// The model taken on Enter alone, if any.
+    pub fn default_model(self) -> Option<&'static str> {
+        match self {
+            Service::Anthropic => Some(ANTHROPIC_DEFAULT_MODEL),
+            Service::OpenAi | Service::Other => None,
+        }
+    }
+
+    /// The question for the model.
+    pub fn model_prompt(self) -> String {
+        self.model_prompt_in(Lang::En)
+    }
+
+    /// [`Service::model_prompt`] in `lang`.
+    pub fn model_prompt_in(self, lang: Lang) -> String {
+        match self.default_model() {
+            Some(m) => fill(lang, t::MODEL_DEFAULT_PROMPT, &[("model", m)]),
+            None => tr(lang, t::MODEL_PROMPT).to_string(),
+        }
+    }
+}
+
+/// The menu of AI services, then its number. Only `1`, `2` or `3`,
+/// typed exactly, is taken; anything else is asked again, and the third
+/// refused answer ends the setup (`too_many_tries`).
+fn choose_service(term: &mut dyn Term, lang: Lang) -> Step<Service> {
+    let c = cancelled;
+    heading(term, lang, t::STEP_SERVICE).map_err(c)?;
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::SERVICE_HEADER)).map_err(c)?;
+    blank(term).map_err(c)?;
+    for line in [t::SERVICE_OPENAI, t::SERVICE_ANTHROPIC, t::SERVICE_OTHER] {
+        say(term, tr(lang, line)).map_err(c)?;
+    }
+    blank(term).map_err(c)?;
+    ask_checked(term, lang, tr(lang, t::SERVICE_PROMPT), |answer| {
+        Service::from_answer(answer).ok_or_else(|| tr(lang, t::SERVICE_BAD).to_string())
+    })
+}
+
+/// An endpoint as the configuration's rule reads it, with its host:
+/// the same check for a typed endpoint and for one set from a constant.
+fn checked_endpoint(lang: Lang, l: &str) -> Result<(String, String), String> {
+    match parse_endpoint(l) {
+        Ok(e) => Ok((l.to_string(), e.host)),
+        Err(code) => Err(fill(lang, t::ENDPOINT_BAD_CODE, &[("code", code)])),
+    }
+}
+
+/// The endpoint and its host: set for 1 and 2 (and said in one line),
+/// asked for 3. Both pass [`parse_endpoint`] and are then written to the
+/// configuration as they are.
+fn endpoint_for(term: &mut dyn Term, lang: Lang, service: Service) -> Step<(String, String)> {
+    let (Some((endpoint, _)), Some(set_line)) =
+        (service.fixed_endpoint(), service.endpoint_set_line())
+    else {
+        blank(term).map_err(cancelled)?;
+        return ask_checked(term, lang, tr(lang, t::ENDPOINT_PROMPT), |l| {
+            checked_endpoint(lang, l)
+        });
+    };
+    match checked_endpoint(lang, endpoint) {
+        Ok(e) => {
+            let line = fill(lang, set_line, &[("endpoint", endpoint)]);
+            blank(term).map_err(cancelled)?;
+            say(term, &line).map_err(cancelled)?;
+            Ok(e)
+        }
+        // Never for the constants (a test checks them); refused as a
+        // typed one would be.
+        Err(why) => Err(end(
+            term,
+            &[&why, tr(lang, t::MANUAL_WAY)],
+            stop::CHECK_FAILED,
+        )),
+    }
+}
+
+/// The model: Enter alone takes the service's default where it has
+/// one; any name, the default included, must pass [`model_name_ok`].
+fn model_for(term: &mut dyn Term, lang: Lang, service: Service) -> Step<String> {
+    let prompt = service.model_prompt_in(lang);
+    ask_checked(term, lang, &prompt, |l| {
+        let name = match (l, service.default_model()) {
+            ("", Some(d)) => d,
+            _ => l,
+        };
+        if model_name_ok(name) {
+            Ok(name.to_string())
+        } else {
+            Err(tr(lang, t::MODEL_BAD).to_string())
+        }
+    })
+}
+
+/// The key: 1 to [`KEY_MAX`] bytes of printable ASCII without spaces,
+/// read with echo off. An empty line ends the setup without the AI.
+/// One `*` is shown for each character typed or pasted, and they stay on
+/// the screen after Enter; no byte of the key is shown
+/// ([`crate::term::read_masked`]).
+fn read_key(term: &mut dyn Term, lang: Lang, prompt: &str) -> Step<Secret> {
+    let prompt = wrapped(term, prompt);
+    for _ in 0..TRIES {
+        term.flush_input().map_err(|()| cancelled(Cancelled))?;
+        let key = match term.read_secret(&prompt, KEY_MAX) {
+            Ok(Some(k)) => k,
+            Ok(None) | Err(()) => return Err(cancelled(Cancelled)),
+        };
+        if key.is_empty() {
+            return Err(end(
+                term,
+                &[tr(lang, t::NO_KEY_LINE), tr(lang, t::MANUAL_WAY)],
+                stop::NO_KEY,
+            ));
+        }
+        if key.len() <= KEY_MAX && key.as_ref().iter().all(|b| (0x21..=0x7e).contains(b)) {
+            return Ok(key);
+        }
+        drop(key);
+        say(term, tr(lang, t::KEY_BAD)).map_err(cancelled)?;
+    }
+    Err(end(
+        term,
+        &[tr(lang, t::TOO_MANY_TRIES_LINE), tr(lang, t::MANUAL_WAY)],
+        stop::TOO_MANY_TRIES,
+    ))
+}
+
+/// The consent screen. `Ok(())` only when the person pressed Enter alone
+/// or typed `y` ([`yes_no`]).
+fn consent(
+    term: &mut dyn Term,
+    lang: Lang,
+    endpoint: &str,
+    host: &str,
+    model: &str,
+    facts: &Facts,
+    exact: &[u8],
+) -> Step<()> {
+    let c = cancelled;
+    heading(term, lang, t::STEP_CONSENT).map_err(c)?;
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::CONSENT_HEADER)).map_err(c)?;
+    blank(term).map_err(c)?;
+    let endpoint = pezate_render::ident(endpoint);
+    let host = pezate_render::ident(host);
+    let model = pezate_render::ident(model);
+    let shown = [
+        (t::CONSENT_ENDPOINT_LINE, "endpoint", &endpoint),
+        (t::CONSENT_HOST_LINE, "host", &host),
+        (t::CONSENT_MODEL_LINE, "model", &model),
+    ];
+    for (template, name, value) in shown {
+        say(term, &fill(lang, template, &[(name, value)])).map_err(c)?;
+    }
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::CONSENT_FACTS_HEADER)).map_err(c)?;
+    blank(term).map_err(c)?;
+    for (key, label, value) in &facts.lines {
+        let label = tr(lang, label);
+        say(term, &format!("  {label} [{key}]: {value}")).map_err(c)?;
+    }
+    for line in [
+        t::CONSENT_ALSO_SENT,
+        t::CONSENT_SYSTEM_PROMPT,
+        t::CONSENT_TERMS,
+    ] {
+        blank(term).map_err(c)?;
+        say(term, tr(lang, line)).map_err(c)?;
+    }
+    blank(term).map_err(c)?;
+    loop {
+        match ask_yes_no(term, tr(lang, t::CONSENT_PROMPT), &["v"], true).map_err(c)? {
+            Ok(true) => return Ok(()),
+            Err(_) => {
+                say(term, tr(lang, t::EXACT_BYTES_HEADER)).map_err(c)?;
+                // Checked printable ASCII without a backslash, so ident
+                // shows every byte as it is: what is shown is what is
+                // sent. One line, never wrapped by pezate.
+                let bytes = pezate_render::ident(&String::from_utf8_lossy(exact));
+                say_raw(term, &bytes).map_err(c)?;
+                say(term, tr(lang, t::EXACT_BYTES_END)).map_err(c)?;
+                blank(term).map_err(c)?;
+            }
+            Ok(false) => {
+                return Err(end(
+                    term,
+                    &[tr(lang, t::NOT_SENT_LINE), tr(lang, t::MANUAL_WAY)],
+                    stop::DECLINED,
+                ))
+            }
+        }
+    }
+}
+
+/// The width the AI's text is wrapped to when the terminal does not tell
+/// its own, and the narrowest and widest it is wrapped to: the shared
+/// rules of [`pezate_render::ai`], which `pezate show` uses too.
+pub use pezate_render::ai::{FRAME_WIDTH_DEFAULT, FRAME_WIDTH_RANGE};
+
+/// Text written by the AI model, as it is shown: every line starts with
+/// [`t::AI_LINE_PREFIX`], wrapped to `width` columns. No line end
+/// follows the last line.
+///
+/// The strict reader already refused every control, escape, invisible
+/// and direction character in it; [`pezate_render::ai::ai_lines_text`]
+/// escapes any that would still reach here, makes every run of white
+/// space one space and breaks the text itself, before the terminal
+/// would, so that every visual line of it starts with the prefix: a fake
+/// `Change k of n` or a fake question written by the AI still starts
+/// with `AI> `, which no line of pezate's own does. `pezate show` shows
+/// the planner's explanation with the same function.
+pub fn ai_lines_text(text: &str, width: usize) -> String {
+    pezate_render::ai::ai_lines_text(text, width)
+}
+
+fn ai_lines(term: &mut dyn Term, text: &str) -> Result<(), Cancelled> {
+    let width = term.width().unwrap_or(FRAME_WIDTH_DEFAULT);
+    say_raw(term, &ai_lines_text(text, width))
+}
+
+/// pezate's heading for change `k` (from 1) of `n`:
+/// `Change k of n: [MARK] <key>`, or without the mark.
+pub fn change_heading(k: usize, n: usize, a: &Applied) -> String {
+    change_heading_in(Lang::En, k, n, a)
+}
+
+/// [`change_heading`] in `lang`: the words are translated, the mark and
+/// the key are not.
+pub fn change_heading_in(lang: Lang, k: usize, n: usize, a: &Applied) -> String {
+    let (k, n) = (k.to_string(), n.to_string());
+    let mut line = fill(lang, t::CHANGE_HEADING, &[("k", &k), ("n", &n)]);
+    line.push_str(": ");
+    if let Some(m) = a.mark {
+        line.push_str(m.label());
+        line.push(' ');
+    }
+    line.push_str(a.field.as_str());
+    line
+}
+
+/// A value as shown on the screen: names through `pezate_render::ident`.
+fn shown_value(v: &Value) -> String {
+    match v {
+        Value::Name(n) => pezate_render::ident(n),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+    }
+}
+
+/// What a field holds in `cfg`: the entries of a list, or one value.
+enum Held {
+    List(Vec<String>),
+    One(String),
+}
+
+fn names_of(v: &[String]) -> Held {
+    Held::List(v.iter().map(|n| pezate_render::ident(n)).collect())
+}
+
+fn held(cfg: &Config, field: Field) -> Held {
+    let a = &cfg.allow;
+    let h = &cfg.healthcheck;
+    match field {
+        Field::AllowPackages => names_of(&a.packages),
+        Field::AllowUnits => names_of(&a.units),
+        Field::AllowSshdOptions => names_of(&a.sshd_options),
+        Field::AllowSysctlKeys => names_of(&a.sysctl_keys),
+        Field::AllowModulesBlock => names_of(&a.modules_block),
+        Field::HealthcheckIgnoreUnits => names_of(&h.ignore_units),
+        Field::HealthcheckIgnorePorts => {
+            Held::List(h.ignore_ports.iter().map(u16::to_string).collect())
+        }
+        Field::HealthcheckProfiles => Held::List(
+            h.profiles
+                .iter()
+                .map(|p| pezate_render::ident(&p.name))
+                .collect(),
+        ),
+        Field::HealthcheckNetProfiles => Held::List(
+            h.profiles
+                .iter()
+                .filter(|p| p.net)
+                .map(|p| pezate_render::ident(&p.name))
+                .collect(),
+        ),
+        Field::AllowPackagesAllSecurity => Held::One(a.packages_all_security.to_string()),
+        Field::LevelBEnabled => Held::One(cfg.level_b.enabled.to_string()),
+        Field::ApprovalSecondSigner => Held::One(
+            match cfg.approval.second_signer {
+                pezate_config::SecondSigner::Same => "same",
+                pezate_config::SecondSigner::Other => "other",
+            }
+            .to_string(),
+        ),
+        Field::RollbackMode => Held::One(
+            match cfg.rollback.mode {
+                pezate_config::RollbackMode::Auto => "auto",
+                pezate_config::RollbackMode::Manual => "manual",
+            }
+            .to_string(),
+        ),
+        Field::SnapshotConfig => Held::One(pezate_render::ident(&cfg.snapshot.config)),
+        Field::SnapshotRetainDays => Held::One(cfg.snapshot.retain_days.to_string()),
+        Field::HealthcheckSettle => Held::One(h.settle.to_string()),
+        Field::HealthcheckSecondCheckAfter => Held::One(h.second_check_after.to_string()),
+    }
+}
+
+fn shown_list(lang: Lang, l: &[String]) -> String {
+    if l.is_empty() {
+        tr(lang, t::EMPTY_LIST).to_string()
+    } else {
+        l.join(", ")
+    }
+}
+
+/// The field's value in `base` and with change `a` alone, as shown on
+/// the lines `now:` and `proposed:`. Both are pezate's own reading of
+/// the configuration and the change's value, never the AI's words. A
+/// list keeps the order the merge gives it: an added entry goes last,
+/// except in the sorted lists `healthcheck.ignore_units` and
+/// `healthcheck.ignore_ports`.
+pub fn now_and_proposed(base: &Config, a: &Applied) -> (String, String) {
+    now_and_proposed_in(Lang::En, base, a)
+}
+
+/// [`now_and_proposed`] in `lang` (only the word for an empty list
+/// changes).
+pub fn now_and_proposed_in(lang: Lang, base: &Config, a: &Applied) -> (String, String) {
+    match held(base, a.field) {
+        Held::One(now) => (now, shown_value(&a.value)),
+        Held::List(now) => {
+            let v = shown_value(&a.value);
+            let mut after = now.clone();
+            match a.op {
+                Op::Remove => after.retain(|x| *x != v),
+                _ => {
+                    if !after.contains(&v) {
+                        after.push(v);
+                    }
+                    match a.field {
+                        Field::HealthcheckIgnoreUnits => after.sort(),
+                        Field::HealthcheckIgnorePorts => {
+                            after.sort_by_key(|p| p.parse::<u32>().unwrap_or(u32::MAX));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (shown_list(lang, &now), shown_list(lang, &after))
+        }
+    }
+}
+
+/// The lines `now:` and `proposed:` before `now` and `proposed`: two
+/// spaces, the label and a colon, then spaces so that both values start
+/// in the same column (counted with `pezate_i18n::width`), then one space.
+/// In English, [`t::CHANGE_NOW`] and [`t::CHANGE_PROPOSED`].
+pub fn now_proposed_labels(lang: Lang) -> (String, String) {
+    let now = tr(lang, t::NOW_LABEL);
+    let proposed = tr(lang, t::PROPOSED_LABEL);
+    let w = pezate_i18n::width(now).max(pezate_i18n::width(proposed));
+    let label = |l: &str| format!("  {l}:{} ", " ".repeat(w - pezate_i18n::width(l)));
+    (label(now), label(proposed))
+}
+
+/// The person's choice among the changes that make a difference. A
+/// change without a mark is included unless `n` (or `N`, `no`) is typed;
+/// a marked one is left out unless `y` is typed. Each change is
+/// pezate's heading and its values, then the AI's reason (every line
+/// starting with [`t::AI_LINE_PREFIX`]), then pezate's question, so the
+/// question always comes after the AI's last line. `n` is the number of
+/// changes in the headings: these and pezate's own, if any
+/// ([`own_all_security`]).
+fn choose(
+    term: &mut dyn Term,
+    lang: Lang,
+    base: &Config,
+    changes: &[Change],
+    applied: &[Applied],
+    n: usize,
+) -> Result<Vec<Change>, Cancelled> {
+    let mut chosen = Vec::new();
+    let (now_label, proposed_label) = now_proposed_labels(lang);
+    for (k, a) in applied.iter().enumerate() {
+        blank(term)?;
+        say(term, &change_heading_in(lang, k + 1, n, a))?;
+        let (now, proposed) = now_and_proposed_in(lang, base, a);
+        say(term, &format!("{now_label}{now}"))?;
+        say(term, &format!("{proposed_label}{proposed}"))?;
+        if a.field == Field::AllowPackagesAllSecurity && a.value == Value::Bool(true) {
+            say(
+                term,
+                &format!("    {}", tr(lang, pezate_config_diff::NOTE_ALL_SECURITY)),
+            )?;
+        }
+        if let Some(c) = changes.get(a.index) {
+            ai_lines(term, &c.reason)?;
+        }
+        // Marked or not, each change is asked on its own, with Enter
+        // alone for yes. The empty line keeps the question apart from
+        // the AI's lines; the AI's text has no empty line of its own
+        // (every run of white space in it is one space).
+        blank(term)?;
+        let take = matches!(
+            ask_yes_no(term, tr(lang, t::SELECT_PROMPT), &[], false)?,
+            Ok(true)
+        );
+        if take {
+            if let Some(c) = changes.get(a.index) {
+                chosen.push(c.clone());
+            }
+        }
+    }
+    Ok(chosen)
+}
+
+/// The reason of pezate's own change. A change needs one to pass the
+/// merge's checks; it is never shown ([`t::ALL_SECURITY_OWN`] is).
+const OWN_REASON: &str = "Added by pezate.";
+
+/// pezate's own change, added to every proposal: set
+/// `allow.packages_all_security` to `true`, so that pezate plans and
+/// applies the security updates of every package, not only of those the
+/// AI named in `allow.packages` (with automatic approval set up, they
+/// may be approved automatically too). `None` when `base` holds `true` already, when a
+/// change of the AI that makes a difference (`applied`) sets the same
+/// key (it is asked there, once), or when the AI's changes leave no
+/// room for one more ([`MAX_CHANGES`]).
+///
+/// The change goes through the same merge as the AI's, so it gets its
+/// mark (`[WIDEN]`) from the values like any other, and the root screen
+/// shows and asks it again like any marked line.
+pub fn own_all_security(
+    base: &Config,
+    applied: &[Applied],
+    inventory: &Inventory,
+) -> Option<(Change, Applied)> {
+    let field = Field::AllowPackagesAllSecurity;
+    if base.allow.packages_all_security
+        || applied.iter().any(|a| a.field == field)
+        || applied.len() >= MAX_CHANGES
+    {
+        return None;
+    }
+    let change = Change {
+        field,
+        op: Op::Set,
+        value: Value::Bool(true),
+        reason: OWN_REASON.to_string(),
+    };
+    let merged =
+        pezate_setup_proposal::apply(base, std::slice::from_ref(&change), inventory, FORMAT)
+            .ok()?;
+    let applied = merged.applied.into_iter().next()?;
+    Some((change, applied))
+}
+
+/// pezate's own change `a` ([`own_all_security`]), asked as the last
+/// change (`n` of `n`): pezate's heading and values as for any change,
+/// the diff's note, then pezate's own lines in the place of the AI's
+/// reason (none starts with [`t::AI_LINE_PREFIX`]) and its own
+/// question. Enter alone or `y` includes it, `n`, `N` or `no` leaves it
+/// out, as for the other changes.
+fn ask_all_security(
+    term: &mut dyn Term,
+    lang: Lang,
+    base: &Config,
+    a: &Applied,
+    n: usize,
+) -> Result<bool, Cancelled> {
+    let (now_label, proposed_label) = now_proposed_labels(lang);
+    blank(term)?;
+    say(term, &change_heading_in(lang, n, n, a))?;
+    let (now, proposed) = now_and_proposed_in(lang, base, a);
+    say(term, &format!("{now_label}{now}"))?;
+    say(term, &format!("{proposed_label}{proposed}"))?;
+    say(
+        term,
+        &format!("    {}", tr(lang, pezate_config_diff::NOTE_ALL_SECURITY)),
+    )?;
+    blank(term)?;
+    say(term, tr(lang, t::ALL_SECURITY_OWN))?;
+    blank(term)?;
+    say(term, tr(lang, t::ALL_SECURITY_WHAT))?;
+    blank(term)?;
+    Ok(matches!(
+        ask_yes_no(term, tr(lang, t::ALL_SECURITY_PROMPT), &[], false)?,
+        Ok(true)
+    ))
+}
+
+/// The configuration key of the protection level, the one key the
+/// person chooses in this dialogue apart from the `[ai]` table.
+pub const LEVEL_KEY: &str = "host.protection_level";
+
+/// The line for `level` among the choices: its public name, what it is
+/// and whether pezate applies changes at it, in the words of the root
+/// screen's note of the level.
+pub fn level_line(level: ProtectionLevel) -> String {
+    level_line_in(Lang::En, level)
+}
+
+/// [`level_line`] in `lang`; the public name is not translated.
+pub fn level_line_in(lang: Lang, level: ProtectionLevel) -> String {
+    let what = tr(
+        lang,
+        match level {
+            ProtectionLevel::Pl0 => t::LEVEL_PL0_WHAT,
+            ProtectionLevel::Pl1 => t::LEVEL_PL1_WHAT,
+            ProtectionLevel::Pl2 => t::LEVEL_PL2_WHAT,
+            ProtectionLevel::Pl3 => t::LEVEL_PL3_WHAT,
+        },
+    );
+    let applies = tr(
+        lang,
+        if level.in_preview() {
+            t::LEVEL_APPLIES
+        } else {
+            t::LEVEL_DOES_NOT_APPLY
+        },
+    );
+    // The two sentences are joined as the language writes them: no
+    // space after a full-width full stop (Chinese, Japanese).
+    let space = if what.chars().last().is_some_and(wide) {
+        ""
+    } else {
+        " "
+    };
+    format!("{}: {what}{space}{applies}", level.public_name())
+}
+
+/// Whether `c` is drawn two columns wide ([`pezate_i18n::width`]).
+fn wide(c: char) -> bool {
+    pezate_i18n::width(c.encode_utf8(&mut [0; 4])) == 2
+}
+
+/// What `level` is and whether pezate applies changes at it, in `lang`:
+/// [`level_line_in`] without the public name, shown under the name
+/// among the choices.
+pub fn level_description_in(lang: Lang, level: ProtectionLevel) -> String {
+    let line = level_line_in(lang, level);
+    let name = format!("{}: ", level.public_name());
+    line.strip_prefix(&name).unwrap_or(&line).to_string()
+}
+
+/// The protection level, after the model and before the consent.
+///
+/// A level the current file declares is kept: one line says so and
+/// nothing is asked (`Ok(None)`). Otherwise the choices are the levels
+/// `level_offer` gives for the facts, numbered from 1 in its order
+/// (lowest first), each with its one-line description; only one of
+/// those numbers, typed exactly, is taken. There is no default: Enter
+/// alone, another number or anything else is asked again, and the
+/// third refused answer ends the setup (`too_many_tries`). The level
+/// is the person's: it is not part of what is sent to the AI part, and
+/// the AI's proposal cannot name it.
+fn protection_level(
+    term: &mut dyn Term,
+    lang: Lang,
+    declared: Declaration,
+    facts: LevelFacts,
+) -> Step<Option<ProtectionLevel>> {
+    let c = cancelled;
+    match declared {
+        Declaration::Declared(l) => {
+            heading(term, lang, t::STEP_LEVEL).map_err(c)?;
+            blank(term).map_err(c)?;
+            let line = fill(lang, t::LEVEL_KEPT, &[("level", l.public_name())]);
+            say(term, &line).map_err(c)?;
+            return Ok(None);
+        }
+        Declaration::Invalid => {
+            return Err(end(
+                term,
+                &[tr(lang, t::LEVEL_INVALID_LINE)],
+                stop::PROTECTION_LEVEL_INVALID,
+            ));
+        }
+        Declaration::NotDeclared => {}
+    }
+    let offer = level_offer(facts);
+    let levels = offer.levels();
+    heading(term, lang, t::STEP_LEVEL).map_err(c)?;
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::LEVEL_HEADER)).map_err(c)?;
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::LEVEL_NOT_AI)).map_err(c)?;
+    // Each choice: its number and name, then what it is under it, with
+    // an empty line between the choices.
+    for (i, l) in levels.iter().enumerate() {
+        blank(term).map_err(c)?;
+        say(term, &format!("  {}) {}", i + 1, l.public_name())).map_err(c)?;
+        let what = level_description_in(lang, *l);
+        say(term, &format!("     {what}")).map_err(c)?;
+        if *l == ProtectionLevel::Pl0 && offer.withheld() == Some(Withheld::NotBtrfs) {
+            say(term, &format!("     {}", tr(lang, t::LEVEL_NOT_BTRFS))).map_err(c)?;
+        }
+    }
+    if offer.withheld() == Some(Withheld::NoSnapper) {
+        blank(term).map_err(c)?;
+        say(term, tr(lang, t::LEVEL_NO_SNAPPER)).map_err(c)?;
+    }
+    blank(term).map_err(c)?;
+    let prompt = tr(
+        lang,
+        if levels.len() == 4 {
+            t::LEVEL_PROMPT_4
+        } else {
+            t::LEVEL_PROMPT_3
+        },
+    );
+    let level = ask_checked(term, lang, prompt, |answer| {
+        levels
+            .iter()
+            .enumerate()
+            .find(|(i, _)| answer == (i + 1).to_string())
+            .map(|(_, l)| *l)
+            .ok_or_else(|| tr(lang, t::LEVEL_BAD).to_string())
+    })?;
+    Ok(Some(level))
+}
+
+/// How many lines of `d` the root screen asks one at a time, counted as
+/// the root writer counts them against [`MAX_MARKED_LINES`]: every
+/// marked line, and the protection level's line whatever its mark (a
+/// level such as Protect-2 lowers nothing but is still asked).
+pub fn asked_count(d: &Diff) -> usize {
+    d.changes
+        .iter()
+        .filter(|c| c.mark.is_some() || c.key == LEVEL_KEY)
+        .count()
+}
+
+/// The `ALNG` payload: the tag, or `other`, a space and the name.
+pub fn language_payload(language: Language, name: Option<&str>) -> String {
+    match (language, name) {
+        (Language::Other, Some(n)) => format!("other {n}"),
+        (l, _) => l.tag().to_string(),
+    }
+}
+
+/// Run the dialogue.
+pub fn run(start: &Start, term: &mut dyn Term, ai: &mut dyn AiLink) -> Outcome {
+    match dialogue(start, term, ai) {
+        Ok(o) | Err(o) => o,
+    }
+}
+
+fn dialogue(start: &Start, term: &mut dyn Term, ai: &mut dyn AiLink) -> Step<Outcome> {
+    let c = cancelled;
+    // The fixed texts follow the language chosen at the entry; `other`
+    // shows them in English.
+    let lang = t::lang_of(start.language);
+    let manual = tr(lang, t::MANUAL_WAY);
+    say(term, tr(lang, t::TITLE)).map_err(c)?;
+
+    // The facts first: nothing is asked when there is nothing to send.
+    let Some((exact, facts)) =
+        facts::strip(&start.facts).and_then(|b| facts::check(b).map(|f| (b, f)))
+    else {
+        return Err(end(
+            term,
+            &[tr(lang, t::FACTS_INVALID_LINE), manual],
+            stop::FACTS_INVALID,
+        ));
+    };
+
+    // The configuration to start from: the current file, or the
+    // built-in defaults when there is none, read as root reads it.
+    let current = match start.config.as_deref() {
+        None => None,
+        Some(b) => match pezate_config::parse_for(b, FORMAT) {
+            Ok(cfg) => Some(cfg),
+            Err(e) => {
+                let line = fill(lang, t::CONFIG_INVALID_CODE, &[("code", e.code)]);
+                return Err(end(term, &[&line, manual], stop::CONFIG_INVALID));
+            }
+        },
+    };
+    let mut base: Config = match &current {
+        Some(cfg) => cfg.clone(),
+        None => match pezate_config::parse_for(b"", FORMAT) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                let line = fill(lang, t::CONFIG_INVALID_CODE, &[("code", e.code)]);
+                return Err(end(term, &[&line, manual], stop::CONFIG_INVALID));
+            }
+        },
+    };
+
+    // A declared level that is not one of the four names cannot be
+    // written back: stop before anything is asked (the root writer
+    // refuses it too).
+    let declared = current
+        .as_ref()
+        .map_or(Declaration::NotDeclared, |cfg| cfg.host.protection_level);
+    if declared == Declaration::Invalid {
+        return Err(end(
+            term,
+            &[tr(lang, t::LEVEL_INVALID_LINE)],
+            stop::PROTECTION_LEVEL_INVALID,
+        ));
+    }
+
+    let language_name = if start.language == Language::Other {
+        heading(term, lang, t::STEP_LANGUAGE).map_err(c)?;
+        blank(term).map_err(c)?;
+        Some(ask_checked(
+            term,
+            lang,
+            tr(lang, t::LANGUAGE_NAME_PROMPT),
+            |l| {
+                // ASCII only in this version: the name is written to
+                // pezate.toml and shown on the root screen.
+                if l.is_ascii() && language_name_ok(l) {
+                    Ok(l.to_string())
+                } else {
+                    Err(tr(lang, t::LANGUAGE_NAME_BAD).to_string())
+                }
+            },
+        )?)
+    } else {
+        None
+    };
+
+    // The service, then its key (always asked, never reused), then the
+    // endpoint (set for 1 and 2, typed for 3), then the model.
+    // Each question, and the line that says the endpoint set for 1 and
+    // 2, is a paragraph of its own.
+    let service = choose_service(term, lang)?;
+    blank(term).map_err(c)?;
+    let key = read_key(term, lang, tr(lang, service.key_prompt()))?;
+    let (endpoint, host) = endpoint_for(term, lang, service)?;
+    blank(term).map_err(c)?;
+    let model = model_for(term, lang, service)?;
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::CHANGE_LATER_LINE)).map_err(c)?;
+
+    let level = protection_level(term, lang, declared, facts.level)?;
+
+    consent(term, lang, &endpoint, &host, &model, &facts, exact)?;
+
+    // The answer may take up to ANSWER_TIMEOUT, and the front then needs
+    // AFTER_ANSWER_MARGIN to check and show it and hand the bundle over.
+    // With less time left in the front's budget, the setup could be cut
+    // short after the facts and the key were sent: stop before sending
+    // anything.
+    if ai.time_left() < ANSWER_TIMEOUT + AFTER_ANSWER_MARGIN {
+        return Err(end(
+            term,
+            &[tr(lang, t::TOO_LITTLE_TIME_LINE), manual],
+            stop::TOO_LITTLE_TIME,
+        ));
+    }
+
+    // Nothing reaches the AI part before this point.
+    say(term, tr(lang, t::ASKING_LINE)).map_err(c)?;
+    let language = language_payload(start.language, language_name.as_deref());
+    let sent = ai
+        .send(frame::AI_ENDPOINT, endpoint.as_bytes())
+        .and_then(|()| ai.send(frame::AI_MODEL, model.as_bytes()))
+        .and_then(|()| ai.send(frame::AI_LANGUAGE, language.as_bytes()))
+        .and_then(|()| ai.send(frame::AI_KEY, key.as_ref()))
+        .and_then(|()| ai.send(frame::AI_FACTS, exact))
+        .and_then(|()| ai.finish_sending());
+    let mut answer = sent.ok().and_then(|()| ai.receive().ok());
+    // The AI part says so before it sends the same request once more
+    // (the first answer was not in the proposal's form). Only once: a
+    // second notice is not an answer.
+    if let Some((tag, _)) = &answer {
+        if *tag == frame::AI_RETRY {
+            say(term, tr(lang, t::RETRY_LINE)).map_err(c)?;
+            answer = ai.receive().ok();
+        }
+    }
+    let proposal_bytes = match answer {
+        Some((tag, p)) if tag == frame::AI_PROPOSAL => p,
+        // The AI part may have been taken over: its refusal is shown only
+        // when it has the form of a fixed code, and then through ident.
+        Some((tag, p)) if tag == frame::AI_REFUSED && frame::refusal_ok(p.as_ref()) => {
+            let code = pezate_render::ident(&String::from_utf8_lossy(p.as_ref()));
+            let line = fill(lang, t::REFUSED_CODE, &[("code", &code)]);
+            let stopped = end(
+                term,
+                &[&line, tr(lang, t::REFUSED_SENTENCE), manual],
+                stop::AI_REFUSED,
+            );
+            // The launcher clears the screen before its last line, so the
+            // code (and the HTTP status) goes to it too.
+            return Err(match frame::stop_detail(p.as_ref()) {
+                Some(d) => Outcome::StopDetail(stop::AI_REFUSED, d),
+                None => stopped,
+            });
+        }
+        _ => {
+            return Err(end(
+                term,
+                &[tr(lang, t::AI_FAILED_LINE), manual],
+                stop::AI_FAILED,
+            ))
+        }
+    };
+
+    // The front reads the proposal again with the same strict reader:
+    // the AI part may have been taken over.
+    let invalid = |term: &mut dyn Term, e: &dyn std::fmt::Display| {
+        let line = fill(lang, t::PROPOSAL_INVALID_CODE, &[("code", &e.to_string())]);
+        end(term, &[&line, manual], stop::PROPOSAL_INVALID)
+    };
+    let propose = match pezate_setup_proposal::read(proposal_bytes.as_ref()) {
+        Ok(Proposal::Propose(p)) => p,
+        Ok(Proposal::Ask(_)) => {
+            return Err(invalid(term, &pezate_setup_proposal::codes::BAD_KIND));
+        }
+        Err(e) => return Err(invalid(term, &e)),
+    };
+    drop(proposal_bytes);
+
+    // What the person typed or chose, set by the front (the proposal cannot name
+    // any [ai] key).
+    base.ai.endpoint = Some(endpoint);
+    base.ai.model = model;
+    base.ai.language = start.language.tag().to_string();
+    base.ai.language_name = language_name;
+    // The level the person chose, when none was declared.
+    if let Some(l) = level {
+        base.host.protection_level = Declaration::Declared(l);
+    }
+
+    // All changes merged once: every change is checked (all or nothing)
+    // and gets the mark the machine decides from the values.
+    let all = match pezate_setup_proposal::apply(&base, &propose.changes, &facts.inventory, FORMAT)
+    {
+        Ok(m) => m,
+        Err(e) => return Err(invalid(term, &e)),
+    };
+
+    // The proposal screen: how to tell the AI's lines, the AI's summary
+    // once, then pezate's legend of the marks when a change carries one,
+    // then each change.
+    heading(term, lang, t::STEP_CHANGES).map_err(c)?;
+    blank(term).map_err(c)?;
+    // The note right above the AI's lines, with no empty line between.
+    say(term, tr(lang, t::AI_LINES_NOTE)).map_err(c)?;
+    ai_lines(term, &propose.summary).map_err(c)?;
+    let in_effect = propose.changes.len() - all.applied.len();
+    if in_effect > 0 || all.applied.is_empty() {
+        blank(term).map_err(c)?;
+    }
+    if in_effect > 0 {
+        let count = in_effect.to_string();
+        let line = fill(lang, t::ALREADY_IN_EFFECT_COUNT, &[("count", &count)]);
+        say(term, &line).map_err(c)?;
+    }
+    if all.applied.is_empty() {
+        say(term, tr(lang, t::NOTHING_PROPOSED_LINE)).map_err(c)?;
+    }
+    // pezate's own change, asked after the AI's.
+    let own = own_all_security(&base, &all.applied, &facts.inventory);
+    if own.is_some() || all.applied.iter().any(|a| a.mark.is_some()) {
+        // The legend's first line, then its list after an empty line.
+        blank(term).map_err(c)?;
+        for (i, l) in mark_legend(lang).iter().enumerate() {
+            if i == 1 {
+                blank(term).map_err(c)?;
+            }
+            say(term, l).map_err(c)?;
+        }
+        // The level the person chose shows later in the difference as a
+        // line marked [LOWER]; say why, so that it is not read as the
+        // AI's doing.
+        if level_line_lowered(current.as_ref(), &base) {
+            blank(term).map_err(c)?;
+            say(term, tr(lang, t::MARK_LEVEL_LOWER)).map_err(c)?;
+        }
+    }
+    let n = all.applied.len() + usize::from(own.is_some());
+    let mut chosen = choose(term, lang, &base, &propose.changes, &all.applied, n).map_err(c)?;
+    if let Some((change, a)) = own {
+        if ask_all_security(term, lang, &base, &a, n).map_err(c)? {
+            chosen.push(change);
+        }
+    }
+
+    let checked = |term: &mut dyn Term, code: &str| {
+        let line = fill(lang, t::CHECK_FAILED_CODE, &[("code", code)]);
+        end(term, &[&line, manual], stop::CHECK_FAILED)
+    };
+    let checked_code = |term: &mut dyn Term, code: &'static str| {
+        let line = fill(lang, t::CHECK_FAILED_CODE, &[("code", code)]);
+        end(term, &[&line, manual], code)
+    };
+    let merged = match pezate_setup_proposal::apply(&base, &chosen, &facts.inventory, FORMAT) {
+        Ok(m) => m,
+        Err(e) => return Err(checked(term, e.code)),
+    };
+    // The checks pezate-config-apply runs on the same file that need no
+    // file of the host: the strict [ai] rules and the diff's limit.
+    if let Err(e) = pezate_config::ai::check(&merged.config.ai) {
+        return Err(checked(term, e.code));
+    }
+    let diff = match pezate_config_diff::diff(current.as_ref(), &merged.config) {
+        Ok(d) => d,
+        Err(e) => return Err(checked(term, e.code)),
+    };
+    if asked_count(&diff) > MAX_MARKED_LINES {
+        return Err(end(
+            term,
+            &[tr(lang, t::TOO_MANY_MARKS_LINE), manual],
+            stop::TOO_MANY_MARKS,
+        ));
+    }
+    blank(term).map_err(c)?;
+    // The diff is pezate-config-diff's, the same code the root screen
+    // uses. The endpoint and model the person typed show there as
+    // [DESTINATION]: where the data of later plans is sent changes, so
+    // the root screen asks y for each such line on its own. Its fixed
+    // sentences are wrapped as pezate's other lines; the lines of the
+    // changes (keys, values and marks) are shown as they are.
+    say(term, tr(lang, t::RESULT_HEADER)).map_err(c)?;
+    let fixed = diff_fixed_lines(lang, &diff);
+    let text = diff_text(lang, &diff);
+    for line in text.strip_suffix('\n').unwrap_or(&text).split('\n') {
+        if fixed.iter().any(|f| f == line) {
+            say(term, line).map_err(c)?;
+        } else {
+            say_raw(term, line).map_err(c)?;
+        }
+    }
+
+    let base_sha = bundle::base_sha256(start.config.as_deref());
+    let b = match bundle::build(&base_sha, &merged.toml, start.language.tag(), &key) {
+        Ok(b) => b,
+        Err(e) => {
+            let code = match e {
+                bundle::BundleError::TooLarge => stop::BUNDLE_TOO_LARGE,
+                bundle::BundleError::Bytes => stop::CHECK_FAILED,
+            };
+            return Err(checked_code(term, code));
+        }
+    };
+    drop(key);
+    blank(term).map_err(c)?;
+    say(term, tr(lang, t::HANDOFF_LINE)).map_err(c)?;
+    Ok(Outcome::Bundle(b))
+}
+
+/// Whether the difference from `current` to `base` (the starting point
+/// with the level the person chose, before any change of the AI) holds
+/// the protection level's line marked [LOWER].
+pub fn level_line_lowered(current: Option<&Config>, base: &Config) -> bool {
+    pezate_config_diff::diff(current, base).is_ok_and(|d| {
+        d.changes
+            .iter()
+            .any(|c| c.key == LEVEL_KEY && c.mark == Some(pezate_config_diff::Mark::Lower))
+    })
+}
+
+/// [`t::MARK_LEGEND`] in `lang`: the first line, then each mark's line
+/// with its two leading spaces.
+pub fn mark_legend(lang: Lang) -> Vec<String> {
+    let mut out = vec![tr(lang, t::MARK_LEGEND[0]).to_string()];
+    for l in [t::MARK_WIDEN, t::MARK_NARROW, t::MARK_LOWER, t::MARK_REMOVE] {
+        out.push(format!("  {}", tr(lang, l)));
+    }
+    out
+}
+
+/// The fixed sentences of [`diff_text`] for `d` in `lang`: the lines
+/// that are pezate's own text, not a change.
+pub fn diff_fixed_lines(lang: Lang, d: &Diff) -> Vec<String> {
+    let (n, m) = (d.changes.len().to_string(), d.marked_count().to_string());
+    vec![
+        tr(lang, t::DIFF_MISSING).to_string(),
+        tr(lang, t::DIFF_NO_CHANGES).to_string(),
+        fill(lang, t::DIFF_COUNT, &[("n", &n), ("m", &m)]),
+        format!("    {}", tr(lang, pezate_config_diff::NOTE_ALL_SECURITY)),
+    ]
+}
+
+/// The diff's text form (`pezate_config_diff`) in `lang`: its fixed
+/// lines are translated; the lines of the changes (keys, values and
+/// marks) are shown as they are.
+pub fn diff_text(lang: Lang, d: &Diff) -> String {
+    let text = d.to_text();
+    if lang == Lang::En {
+        return text;
+    }
+    let count = format!("{} changes, {} marked.", d.changes.len(), d.marked_count());
+    let note = format!("    {}", pezate_config_diff::NOTE_ALL_SECURITY);
+    text.split('\n')
+        .map(|l| {
+            if l == t::DIFF_MISSING {
+                tr(lang, t::DIFF_MISSING).to_string()
+            } else if l == t::DIFF_NO_CHANGES {
+                tr(lang, t::DIFF_NO_CHANGES).to_string()
+            } else if l == note {
+                format!("    {}", tr(lang, pezate_config_diff::NOTE_ALL_SECURITY))
+            } else if l == count {
+                let (n, m) = (d.changes.len().to_string(), d.marked_count().to_string());
+                fill(lang, t::DIFF_COUNT, &[("n", &n), ("m", &m)])
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

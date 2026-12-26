@@ -1,0 +1,85 @@
+{
+ "schema_version": "1.7.0",
+ "id": "USN-9998-1",
+ "summary": "Synthetic test data",
+ "details": "Synthetic test data.",
+ "aliases": [],
+ "related": [],
+ "published": "2026-10-20T00:00:00Z",
+ "modified": "2026-11-20T06:48:15.123456Z",
+ "upstream": [
+  "CVE-2026-19003"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "Ubuntu:24.04:LTS",
+    "name": "nginx",
+    "purl": "pkg:deb/ubuntu/nginx@1.22.1-9ubuntu0.1?arch=source"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.22.1-9ubuntu0.1"
+      }
+     ]
+    }
+   ],
+   "versions": [
+    "0.1-1"
+   ],
+   "ecosystem_specific": {
+    "binaries": [
+     {
+      "binary_name": "nginx",
+      "binary_version": "1.22.1-9ubuntu0.1"
+     }
+    ],
+    "availability": "No subscription required"
+   }
+  },
+  {
+   "package": {
+    "ecosystem": "Ubuntu:Pro:18.04:LTS",
+    "name": "nginx",
+    "purl": "pkg:deb/ubuntu/nginx@1.14.0-0ubuntu1.11+esm1?arch=source"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.14.0-0ubuntu1.11+esm1"
+      }
+     ]
+    }
+   ],
+   "versions": [
+    "0.1-1"
+   ],
+   "ecosystem_specific": {
+    "binaries": [
+     {
+      "binary_name": "nginx",
+      "binary_version": "1.14.0-0ubuntu1.11+esm1"
+     }
+    ],
+    "availability": "No subscription required"
+   }
+  }
+ ],
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://example.invalid/USN-9998-1"
+  }
+ ]
+}

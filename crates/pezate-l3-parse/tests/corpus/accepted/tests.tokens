@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:75 newline
+4:72 newline
+5:1 word bare"conf=/etc/app/app.conf"
+5:23 newline
+6:1 word bare"mode=reload"
+6:12 newline
+7:1 word bare"count=3"
+7:8 newline
+8:1 word bare"if"
+8:4 op DoubleLBracket
+8:7 word bare"-f"
+8:10 word dq(param($conf))
+8:18 op AndAnd
+8:21 op Bang
+8:23 word bare"-L"
+8:26 word dq(param($conf))
+8:34 op DoubleRBracket
+8:36 op Semi
+8:38 word bare"then"
+8:42 newline
+9:3 word bare"true"
+9:7 newline
+10:1 word bare"fi"
+10:3 newline
+11:1 op DoubleLBracket
+11:4 word bare"-z"
+11:7 word dq(param($mode))
+11:15 op OrOr
+11:18 op LParen
+11:20 word bare"-d"
+11:23 word bare"/etc/app"
+11:32 op AndAnd
+11:35 word bare"-r"
+11:38 word dq(param($conf))
+11:46 op RParen
+11:48 op DoubleRBracket
+11:51 op OrOr
+11:54 word bare"exit"
+11:59 word bare"1"
+11:60 newline
+12:1 op DoubleLBracket
+12:4 word dq(param($mode))
+12:12 word bare"=="
+12:15 word sq"reload"
+12:24 op DoubleRBracket
+12:27 op AndAnd
+12:30 word bare"systemctl"
+12:40 word bare"reload"
+12:47 word bare"app"
+12:50 newline
+13:1 op DoubleLBracket
+13:4 word dq(param($mode))
+13:12 word bare"!="
+13:15 word dq(param($conf))
+13:23 op DoubleRBracket
+13:25 newline
+14:1 op DoubleLBracket
+14:4 word bare"-e"
+14:7 word bare"/run/app.pid"
+14:20 op DoubleRBracket
+14:23 op OrOr
+14:26 op DoubleLBracket
+14:29 word bare"-s"
+14:32 word dq(param($conf))
+14:40 op DoubleRBracket
+14:42 newline
+15:1 word bare"["
+15:3 word bare"-s"
+15:6 word dq(param($conf))
+15:14 word bare"]"
+15:15 newline
+16:1 word bare"["
+16:3 op Bang
+16:5 word bare"-e"
+16:8 word bare"/etc/app/disabled"
+16:26 word bare"]"
+16:27 newline
+17:1 word bare"test"
+17:6 word bare"-n"
+17:9 word dq(param($mode))
+17:16 newline
+18:1 word bare"test"
+18:6 word dq(param($mode))
+18:14 word bare"=="
+18:17 word dq(lit"reload")
+18:25 newline
+19:1 op DoubleLBracket
+19:4 word dq(param($count))
+19:13 word bare"-ge"
+19:17 word bare"1"
+19:19 op AndAnd
+19:22 word dq(param($count))
+19:31 word bare"-lt"
+19:35 word bare"-1"
+19:38 op DoubleRBracket
+19:41 op OrOr
+19:44 word bare"true"
+19:48 newline
+20:1 word bare"["
+20:3 word dq(param($count))
+20:12 word bare"-ne"
+20:16 word bare"10"
+20:19 word bare"]"
+20:20 newline
+21:1 word bare"test"
+21:6 word bare"0"
+21:8 word bare"-eq"
+21:12 word dq(param($?))
+21:16 newline
+22:1 word bare"while"
+22:7 op DoubleLBracket
+22:10 word dq(param($count))
+22:19 word bare"-gt"
+22:23 word bare"0"
+22:25 op DoubleRBracket
+22:27 op Semi
+22:29 word bare"do"
+22:31 newline
+23:3 word bare"count=0"
+23:10 newline
+24:1 word bare"done"
+24:5 newline

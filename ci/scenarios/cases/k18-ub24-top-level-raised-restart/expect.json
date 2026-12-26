@@ -1,0 +1,88 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "status-json:protection_level=PL1",
+        "status-text:protection-level=PL1",
+        "show-text:protection-level=PL1",
+        "show-json:protection_level=PL1"
+      ],
+      "paths_absent": [
+        "submit-refused:*",
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint",
+        "show-text:not-applied"
+      ]
+    },
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "before_config_edit": {
+      "state": "approved"
+    },
+    "after_config_edit": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-edit:pezate-edit.toml",
+        "config-apply:exit=0",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged",
+        "audit-count:snapshot_recorded=0",
+        "exec-state:active=active",
+        "status-json:protection_level=PL3",
+        "status-text:protection-level=PL3",
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint",
+        "show:unavailable"
+      ],
+      "paths_absent": [
+        "config-apply:refused:*",
+        "exec-state:active=failed",
+        "status-text:protection-level=PL1",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "protection_level_not_preview"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0",
+        "audit-count:package_apply_result=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[protection_level=PL1]",
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "daemon_start[protection_level=PL3]",
+    "protection_level_changed[before=PL1,after=PL3,lowered=False]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=protection_level_not_preview]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "state_changed[reason=executor_config_stale]",
+    "config_lowered"
+  ],
+  "audit_chains": true
+}

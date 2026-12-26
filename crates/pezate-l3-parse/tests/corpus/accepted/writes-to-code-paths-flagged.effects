@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool chmod
+tool chown
+tool mkdir
+tool rm
+tool tee
+tool touch
+write exact rm "/etc/apt/sources.list.d/app-old.list"
+write exact > "/etc/cron.d/app-cleanup"
+write exact tee "/etc/profile.d/app.sh"
+write exact mkdir "/etc/systemd/system/app.service.d"
+write exact 2>> "/etc/systemd/system/app.service.d/report.log"
+write exact touch "/srv/app/done"
+write tree chmod "/usr/local"
+write exact chmod "/usr/local/bin/app"
+write exact chown "/usr/local/bin/app"
+write exact >> "/var/log/app/status.log"
+read cat "/srv/app/app-cleanup"
+read cat "/srv/app/profile.sh"
+read cat "/srv/app/status"
+flag recursive_write
+flag write_to_code_path

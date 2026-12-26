@@ -1,0 +1,528 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "real copy ingested; first-fill line shown midway; no kernel notice left out; the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the facts heading of pezate show, in the signed procedure, and the collector warning in pezate status)",
+      "phases": {
+        "after_real_osv_fill": {
+          "state": "checked",
+          "paths_present": [
+            "real-osv:present",
+            "real-osv:attribution",
+            "real-osv:fetch-note",
+            "real-osv:records=8524",
+            "real-osv:index-usn-ids=8524",
+            "real-osv:records-match-index",
+            "fetch-timer:stopped",
+            "usn-db:off",
+            "osv-staged:listed=1000",
+            "osv-staged:index_ids=8524",
+            "osv-staged:complete=no",
+            "collect-start-rc=0",
+            "collect-exit-status=4",
+            "collect-unit:not-failed",
+            "collect-said:refused-manifest-incomplete",
+            "collect-status:ubuntu-usn:last_result=fetch_manifest_incomplete",
+            "collect-status:ubuntu-usn:last_success=null",
+            "collect-status:ubuntu-usn:osv_first_fill=1000-of-8524",
+            "status-collector-warning:feed_first_fill_in_progress:ubuntu-usn:*",
+            "status-first-fill:fetched=1000",
+            "status-first-fill:listed=8524",
+            "status-first-fill:counts-match-staged",
+            "status-first-fill:estimated-end-null",
+            "status-text:first-fill-line",
+            "feed:absent"
+          ],
+          "paths_absent": [
+            "status-collector-warning:feed_never:*",
+            "status-text:feed-never-line",
+            "status-first-fill:estimated-end-set",
+            "status-text:estimated-end",
+            "collect-unit:failed"
+          ]
+        },
+        "after_real_osv_complete": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:listed=8524",
+            "osv-staged:index_ids=8524",
+            "osv-staged:complete=yes",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "collect-status:ubuntu-usn:osv_first_fill:absent",
+            "feed:present",
+            "real-osv:source-read",
+            "real-osv:read-files=8524",
+            "real-osv:read-files-match",
+            "real-osv:feed-written",
+            "real-osv:feed-sha-matches",
+            "real-osv:collector-said-written",
+            "real-osv:skipped-event=none",
+            "status-text:last-import=skipped-0",
+            "status-text:last-import-matches-event",
+            "status-text:skipped-where-line=0",
+            "real-osv:skipped-kernel-recount=0",
+            "status-text:kernel-warning-line=0",
+            "status-json:last-import-kernel-skipped=absent",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezate-fetch.service:oom=no",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes"
+          ],
+          "paths_absent": [
+            "status-collector-warning:feed_first_fill_in_progress:*",
+            "status-first-fill:*",
+            "status-text:first-fill-line",
+            "status-text:not-all-read",
+            "real-osv:source-refused:*",
+            "real-osv:read-notices=0",
+            "real-osv:read-records=0",
+            "real-osv:feed-records=0",
+            "real-osv:*=bad",
+            "collect-unit:failed",
+            "real-osv:skipped-event:*",
+            "status-text:skipped-where-other",
+            "status-collector-warning:kernel_notices_skipped:*",
+            "status-text:kernel-warning-count=*",
+            "status-text:kernel-warning-other",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes"
+          ]
+        },
+        "after_real_osv_new": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:listed=8524",
+            "osv-staged:index_ids=8525",
+            "osv-staged:complete=yes",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "real-osv:new-in-feed",
+            "real-osv:feed-records-grew"
+          ],
+          "paths_absent": [
+            "collect-unit:failed"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "submitted"
+          ]
+        },
+        "after_real_osv_notice": {
+          "state": "checked",
+          "paths_present": [
+            "notify:exec-line",
+            "notify:delivered",
+            "notify:kind=awaiting_approval",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezate-fetch.service:oom=no",
+            "mem:pezated-plan.service:oom=no",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes",
+            "mem:pezated-plan.service:peak-sampled-under-max=yes",
+            "upstream-old:show-rc=0",
+            "upstream-old:show-line=no",
+            "upstream-old:show-line-under-facts=no",
+            "upstream-old:in-signed-plan=no",
+            "upstream-old:status-warning=no"
+          ],
+          "paths_absent": [
+            "notify:timed-out",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes",
+            "upstream-old:show-hours=*"
+          ]
+        },
+        "after_real_osv_old": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:index-age-hours=96",
+            "osv-staged:only-index-time-changed",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "collect-said:upstream-old",
+            "collect-said:upstream-old-hours=96",
+            "collect-said:upstream-old-limit=72",
+            "collect-status:ubuntu-usn:osv_upstream_old=set",
+            "collect-status:ubuntu-usn:osv_fallback=absent",
+            "old-plan:submit-rc=0",
+            "upstream-old:show-rc=0",
+            "upstream-old:show-line=yes",
+            "upstream-old:show-line-under-facts=yes",
+            "upstream-old:show-hours=96",
+            "upstream-old:in-signed-plan=yes",
+            "upstream-old:status-warning=yes",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes",
+            "mem:pezated-plan.service:peak-sampled-under-max=yes",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezated-plan.service:oom=no"
+          ],
+          "paths_absent": [
+            "collect-unit:failed",
+            "old-plan:state=none",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes"
+          ]
+        }
+      }
+    },
+    {
+      "label": "real copy ingested; first-fill line shown midway; kernel notices over 1024 CVEs left out and told (audit count equal to the recount, ids in the audit log and journal, count and code in pezate status, the kernel warning at its top and in its JSON with the kernel recount); the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the facts heading of pezate show, in the signed procedure, and the collector warning in pezate status)",
+      "phases": {
+        "after_real_osv_fill": {
+          "state": "checked",
+          "paths_present": [
+            "real-osv:present",
+            "real-osv:attribution",
+            "real-osv:fetch-note",
+            "real-osv:records=8524",
+            "real-osv:index-usn-ids=8524",
+            "real-osv:records-match-index",
+            "fetch-timer:stopped",
+            "usn-db:off",
+            "osv-staged:listed=1000",
+            "osv-staged:index_ids=8524",
+            "osv-staged:complete=no",
+            "collect-start-rc=0",
+            "collect-exit-status=4",
+            "collect-unit:not-failed",
+            "collect-said:refused-manifest-incomplete",
+            "collect-status:ubuntu-usn:last_result=fetch_manifest_incomplete",
+            "collect-status:ubuntu-usn:last_success=null",
+            "collect-status:ubuntu-usn:osv_first_fill=1000-of-8524",
+            "status-collector-warning:feed_first_fill_in_progress:ubuntu-usn:*",
+            "status-first-fill:fetched=1000",
+            "status-first-fill:listed=8524",
+            "status-first-fill:counts-match-staged",
+            "status-first-fill:estimated-end-null",
+            "status-text:first-fill-line",
+            "feed:absent"
+          ],
+          "paths_absent": [
+            "status-collector-warning:feed_never:*",
+            "status-text:feed-never-line",
+            "status-first-fill:estimated-end-set",
+            "status-text:estimated-end",
+            "collect-unit:failed"
+          ]
+        },
+        "after_real_osv_complete": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:listed=8524",
+            "osv-staged:index_ids=8524",
+            "osv-staged:complete=yes",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "collect-status:ubuntu-usn:osv_first_fill:absent",
+            "feed:present",
+            "real-osv:source-read",
+            "real-osv:read-files=8524",
+            "real-osv:read-files-match",
+            "real-osv:feed-written",
+            "real-osv:feed-sha-matches",
+            "real-osv:collector-said-written",
+            "real-osv:skipped-event:count=*",
+            "real-osv:skipped-event:max=1024",
+            "real-osv:skipped-count-matches-recount",
+            "real-osv:skipped-journal-line",
+            "status-text:last-import=skipped-*-too_many_cves",
+            "status-text:last-import-matches-event",
+            "status-text:skipped-where-line=1",
+            "real-osv:skipped-event-kernel-matches-recount",
+            "status-collector-warning:kernel_notices_skipped:ubuntu-usn:*",
+            "status-text:kernel-warning-line=1",
+            "status-text:kernel-warning-at-top",
+            "status-text:kernel-warning-matches-recount",
+            "status-json:kernel-warning-matches-recount",
+            "status-json:last-import-kernel-skipped-matches-recount",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezate-fetch.service:oom=no",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes"
+          ],
+          "paths_absent": [
+            "status-collector-warning:feed_first_fill_in_progress:*",
+            "status-first-fill:*",
+            "status-text:first-fill-line",
+            "status-text:not-all-read",
+            "real-osv:source-refused:*",
+            "real-osv:read-notices=0",
+            "real-osv:read-records=0",
+            "real-osv:feed-records=0",
+            "real-osv:*=bad",
+            "collect-unit:failed",
+            "real-osv:skipped-event=none",
+            "real-osv:skipped-event:listed=0",
+            "status-text:skipped-where-other",
+            "real-osv:skipped-kernel-recount=0",
+            "status-text:kernel-warning-other",
+            "status-json:last-import-kernel-skipped=absent",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes"
+          ]
+        },
+        "after_real_osv_new": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:listed=8524",
+            "osv-staged:index_ids=8525",
+            "osv-staged:complete=yes",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "real-osv:new-in-feed",
+            "real-osv:feed-records-grew"
+          ],
+          "paths_absent": [
+            "collect-unit:failed"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "submitted"
+          ]
+        },
+        "after_real_osv_notice": {
+          "state": "checked",
+          "paths_present": [
+            "notify:exec-line",
+            "notify:delivered",
+            "notify:kind=awaiting_approval",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezate-fetch.service:oom=no",
+            "mem:pezated-plan.service:oom=no",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes",
+            "mem:pezated-plan.service:peak-sampled-under-max=yes",
+            "upstream-old:show-rc=0",
+            "upstream-old:show-line=no",
+            "upstream-old:show-line-under-facts=no",
+            "upstream-old:in-signed-plan=no",
+            "upstream-old:status-warning=no"
+          ],
+          "paths_absent": [
+            "notify:timed-out",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes",
+            "upstream-old:show-hours=*"
+          ]
+        },
+        "after_real_osv_old": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:index-age-hours=96",
+            "osv-staged:only-index-time-changed",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "collect-said:upstream-old",
+            "collect-said:upstream-old-hours=96",
+            "collect-said:upstream-old-limit=72",
+            "collect-status:ubuntu-usn:osv_upstream_old=set",
+            "collect-status:ubuntu-usn:osv_fallback=absent",
+            "old-plan:submit-rc=0",
+            "upstream-old:show-rc=0",
+            "upstream-old:show-line=yes",
+            "upstream-old:show-line-under-facts=yes",
+            "upstream-old:show-hours=96",
+            "upstream-old:in-signed-plan=yes",
+            "upstream-old:status-warning=yes",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes",
+            "mem:pezated-plan.service:peak-sampled-under-max=yes",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezated-plan.service:oom=no"
+          ],
+          "paths_absent": [
+            "collect-unit:failed",
+            "old-plan:state=none",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes"
+          ]
+        }
+      }
+    },
+    {
+      "label": "real copy ingested; first-fill line shown midway; notices over 1024 CVEs left out and told, none of them for a Linux kernel package (audit count equal to the recount, kernel recount 0, no kernel warning in pezate status or its JSON); the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the facts heading of pezate show, in the signed procedure, and the collector warning in pezate status)",
+      "phases": {
+        "after_real_osv_fill": {
+          "state": "checked",
+          "paths_present": [
+            "real-osv:present",
+            "real-osv:attribution",
+            "real-osv:fetch-note",
+            "real-osv:records=8524",
+            "real-osv:index-usn-ids=8524",
+            "real-osv:records-match-index",
+            "fetch-timer:stopped",
+            "usn-db:off",
+            "osv-staged:listed=1000",
+            "osv-staged:index_ids=8524",
+            "osv-staged:complete=no",
+            "collect-start-rc=0",
+            "collect-exit-status=4",
+            "collect-unit:not-failed",
+            "collect-said:refused-manifest-incomplete",
+            "collect-status:ubuntu-usn:last_result=fetch_manifest_incomplete",
+            "collect-status:ubuntu-usn:last_success=null",
+            "collect-status:ubuntu-usn:osv_first_fill=1000-of-8524",
+            "status-collector-warning:feed_first_fill_in_progress:ubuntu-usn:*",
+            "status-first-fill:fetched=1000",
+            "status-first-fill:listed=8524",
+            "status-first-fill:counts-match-staged",
+            "status-first-fill:estimated-end-null",
+            "status-text:first-fill-line",
+            "feed:absent"
+          ],
+          "paths_absent": [
+            "status-collector-warning:feed_never:*",
+            "status-text:feed-never-line",
+            "status-first-fill:estimated-end-set",
+            "status-text:estimated-end",
+            "collect-unit:failed"
+          ]
+        },
+        "after_real_osv_complete": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:listed=8524",
+            "osv-staged:index_ids=8524",
+            "osv-staged:complete=yes",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "collect-status:ubuntu-usn:osv_first_fill:absent",
+            "feed:present",
+            "real-osv:source-read",
+            "real-osv:read-files=8524",
+            "real-osv:read-files-match",
+            "real-osv:feed-written",
+            "real-osv:feed-sha-matches",
+            "real-osv:collector-said-written",
+            "real-osv:skipped-event:count=*",
+            "real-osv:skipped-event:max=1024",
+            "real-osv:skipped-count-matches-recount",
+            "real-osv:skipped-journal-line",
+            "status-text:last-import=skipped-*-too_many_cves",
+            "status-text:last-import-matches-event",
+            "status-text:skipped-where-line=1",
+            "real-osv:skipped-kernel-recount=0",
+            "real-osv:skipped-event-kernel-matches-recount",
+            "status-text:kernel-warning-line=0",
+            "status-json:last-import-kernel-skipped=absent",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezate-fetch.service:oom=no",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes"
+          ],
+          "paths_absent": [
+            "status-collector-warning:feed_first_fill_in_progress:*",
+            "status-first-fill:*",
+            "status-text:first-fill-line",
+            "status-text:not-all-read",
+            "real-osv:source-refused:*",
+            "real-osv:read-notices=0",
+            "real-osv:read-records=0",
+            "real-osv:feed-records=0",
+            "real-osv:*=bad",
+            "collect-unit:failed",
+            "real-osv:skipped-event=none",
+            "real-osv:skipped-event:listed=0",
+            "status-text:skipped-where-other",
+            "status-text:kernel-warning-other",
+            "status-collector-warning:kernel_notices_skipped:*",
+            "status-text:kernel-warning-count=*",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes"
+          ]
+        },
+        "after_real_osv_new": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:listed=8524",
+            "osv-staged:index_ids=8525",
+            "osv-staged:complete=yes",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "real-osv:new-in-feed",
+            "real-osv:feed-records-grew"
+          ],
+          "paths_absent": [
+            "collect-unit:failed"
+          ]
+        },
+        "after_plan": {
+          "paths_present": [
+            "submitted"
+          ]
+        },
+        "after_real_osv_notice": {
+          "state": "checked",
+          "paths_present": [
+            "notify:exec-line",
+            "notify:delivered",
+            "notify:kind=awaiting_approval",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezate-fetch.service:oom=no",
+            "mem:pezated-plan.service:oom=no",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes",
+            "mem:pezated-plan.service:peak-sampled-under-max=yes",
+            "upstream-old:show-rc=0",
+            "upstream-old:show-line=no",
+            "upstream-old:show-line-under-facts=no",
+            "upstream-old:in-signed-plan=no",
+            "upstream-old:status-warning=no"
+          ],
+          "paths_absent": [
+            "notify:timed-out",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes",
+            "upstream-old:show-hours=*"
+          ]
+        },
+        "after_real_osv_old": {
+          "state": "checked",
+          "paths_present": [
+            "osv-staged:index-age-hours=96",
+            "osv-staged:only-index-time-changed",
+            "collect-start-rc=0",
+            "collect-exit-status=0",
+            "collect-unit:not-failed",
+            "collect-said:upstream-old",
+            "collect-said:upstream-old-hours=96",
+            "collect-said:upstream-old-limit=72",
+            "collect-status:ubuntu-usn:osv_upstream_old=set",
+            "collect-status:ubuntu-usn:osv_fallback=absent",
+            "old-plan:submit-rc=0",
+            "upstream-old:show-rc=0",
+            "upstream-old:show-line=yes",
+            "upstream-old:show-line-under-facts=yes",
+            "upstream-old:show-hours=96",
+            "upstream-old:in-signed-plan=yes",
+            "upstream-old:status-warning=yes",
+            "mem:pezated-collect.service:peak-sampled-under-max=yes",
+            "mem:pezated-plan.service:peak-sampled-under-max=yes",
+            "mem:pezated-collect.service:oom=no",
+            "mem:pezated-plan.service:oom=no"
+          ],
+          "paths_absent": [
+            "collect-unit:failed",
+            "old-plan:state=none",
+            "mem:*:peak-sampled-under-max=no",
+            "mem:*:peak-sampled-under-max=unknown",
+            "mem:*:oom=yes"
+          ]
+        }
+      }
+    }
+  ]
+}

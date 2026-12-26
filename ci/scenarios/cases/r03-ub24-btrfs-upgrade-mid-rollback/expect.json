@@ -1,0 +1,82 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "old-deb:commit=79af5139"
+      ]
+    },
+    "before_kill": {
+      "state": "rolling_back",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "old-state:v=18",
+        "old-state:auditor-outcome=no_script_steps"
+      ]
+    },
+    "after_kill": {
+      "paths_present": [
+        "exec:killed",
+        "exec:not-restarted",
+        "rollback-helper:stopped-before-exec",
+        "default:unchanged-at-kill"
+      ]
+    },
+    "after_upgrade": {
+      "paths_present": [
+        "exec:not-started-by-upgrade"
+      ]
+    },
+    "after_restart": {
+      "state": "needs_attention",
+      "reason": "rollback_interrupted",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "exec-answer-wait:*",
+        "state-upgraded:from=18",
+        "state-upgraded:set-aside-reason=plan_words_renamed",
+        "state-upgraded:set-aside-count=1",
+        "state-upgraded:set-aside-invalidated-count=0",
+        "state-upgraded:hand-offs-dropped-count=0",
+        "state-upgraded:set-aside:pp-20261122-0001",
+        "new-state:v=19",
+        "new-state:auditor=null",
+        "new-state:stage1=null",
+        "new-state:no-old-word",
+        "status-text:paused",
+        "audit-count:rollback_result=0"
+      ],
+      "paths_absent": [
+        "exec-answer-wait:timed-out",
+        "new-state:old-word-left"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[to=rolling_back]",
+    "restore_started",
+    "state_changed[from=rolling_back,to=needs_attention,reason=rollback_interrupted]",
+    "paused",
+    "daemon_start",
+    "state_upgraded[from=18,set_aside_reason=plan_words_renamed,set_aside_count=1,set_aside_invalidated_count=0,hand_offs_dropped_count=0]"
+  ],
+  "audit_absent": [
+    "rollback_result",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

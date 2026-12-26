@@ -1,0 +1,58 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "state-dir:/var/lib/pezate-exec:mounted",
+        "state-dir:/var/lib/pezate-exec:other-dev",
+        "state-dir:/var/lib/pezate-exec:fstab-line",
+        "state-dir:/var/log/pezate-exec:other-dev",
+        "state:file-present",
+        "audit:log-present",
+        "placement:state=separate",
+        "placement:log=separate",
+        "placement:blocked=none",
+        "status:rc=0",
+        "exec-unit:active",
+        "exec-ran-this-boot:yes"
+      ],
+      "paths_absent": [
+        "placement:blocked=state_*",
+        "status-warning:state_inside_snapshot",
+        "status-warning:state_location_unknown",
+        "exec-start-detail:*",
+        "status-text:executor_*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "state_placement[blocked=None]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "request_refused[op=approve]",
+    "state_placement[blocked=state_inside_snapshot]",
+    "state_placement[blocked=state_location_unknown]",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

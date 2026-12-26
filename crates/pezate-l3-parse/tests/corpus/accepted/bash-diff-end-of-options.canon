@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='app'
+readonly v3='install'
+readonly v4='app-worker'
+readonly v5='1.0'
+readonly v6='lt'
+readonly v7='2.0'
+readonly v9='/srv/app/old'
+readonly v10='/srv/app/cache'
+readonly v11='/etc/app/app.conf'
+readonly v12='/srv/app/new'
+v1="${v2}"
+apt-get "${v3}" -y -- "${v1}"
+apt-get "${v3}" -y -- "${v4}"
+dpkg -s -- "${v1}"
+dpkg --compare-versions -- "${v5}" "${v6}" "${v7}"
+v8="${v9}"
+rm -f -- "${v8}"
+rm -rf -- "${v10}"
+cp -p -- "${v11}" "${v8}"
+cp -- "${v8}" "${v12}"

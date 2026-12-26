@@ -1,0 +1,70 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "status-json:protection_level=PL0",
+        "status-text:protection-level=PL0"
+      ],
+      "paths_absent": [
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint",
+        "show-text:not-applied"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "status-json:protection_level=PL0",
+        "status-text:protection-level=PL0",
+        "show-text:protection-level=PL0",
+        "show-json:protection_level=PL0"
+      ],
+      "paths_absent": [
+        "submit-refused:*",
+        "show:unavailable",
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint",
+        "show-text:not-applied"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "status-json:protection_level=PL0",
+        "status-text:protection-level=PL0"
+      ],
+      "paths_absent": [
+        "status-warning:protection_level_not_preview",
+        "status-text:protection-hint",
+        "show-text:not-applied"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[protection_level=PL0]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[reason=protection_level_not_preview]",
+    "state_changed[to=invalid]"
+  ],
+  "approve_screen_contains": [
+    "Protection level: Protect-0"
+  ],
+  "approve_screen_absent": [
+    "pezate does not apply changes here",
+    "protection_level_not_preview"
+  ],
+  "audit_chains": true
+}

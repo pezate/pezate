@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:96 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"systemctl"
+5:11 word bare"status"
+5:18 word bare"--no-pager"
+5:29 word bare"systemd-journald.service"
+5:53 newline
+6:1 word bare"systemctl"
+6:11 word bare"is-active"
+6:21 word bare"-q"
+6:24 word bare"auditd.service"
+6:38 newline
+7:1 word bare"systemctl"
+7:11 word bare"show"
+7:16 word bare"--property=ActiveState"
+7:39 word bare"dbus.service"
+7:51 newline
+8:1 word bare"systemctl"
+8:11 word bare"is-enabled"
+8:22 word bare"multi-user.target"
+8:39 newline
+9:1 word bare"systemctl"
+9:11 word bare"status"
+9:18 word bare"debug-shell.service"
+9:38 op OrOr
+9:41 word bare"true"
+9:45 newline
+10:1 word bare"systemctl"
+10:11 word bare"stop"
+10:16 word bare"debug-shell.service"
+10:35 newline
+11:1 word bare"for"
+11:5 word bare"u"
+11:7 word bare"in"
+11:10 word bare"app.service"
+11:22 word bare"app-worker.service"
+11:40 op Semi
+11:42 word bare"do"
+11:44 newline
+12:3 word bare"systemctl"
+12:13 word bare"try-restart"
+12:25 word dq(param($u))
+12:29 newline
+13:1 word bare"done"
+13:5 newline
+14:1 word bare"systemctl"
+14:11 word bare"start"
+14:17 word bare"app.timer"
+14:26 newline

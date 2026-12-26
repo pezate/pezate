@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cp
+tool ln
+tool mv
+write or-inside cp "/etc"
+write exact mv "/etc/app/pam-app.bak"
+write or-inside ln "/srv/app/app.conf"
+write exact ln "/srv/app/current"
+write or-inside cp "/srv/app/incoming"
+write or-inside mv "/var/backups/pam-app"
+write or-inside cp "/var/backups/sudoers"
+write tree cp "/var/lib"
+link "/srv/app/app.conf" "/etc/app/app.conf"
+link "/srv/app/current" "/srv/app/releases/2.1"
+read mv "/etc/app/pam-app.bak"
+read cp "/etc/sudoers"
+read cp "/srv/app"
+read cp "/srv/app/app.conf"
+read cp dynamic
+flag recursive_write
+flag sensitive_read
+flag dynamic_read

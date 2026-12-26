@@ -1,0 +1,47 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_first_fill": {
+      "state": "checked",
+      "paths_present": [
+        "fetch-timer:stopped",
+        "usn-db:off",
+        "osv-staged:complete=no",
+        "collect-exit-status=4",
+        "collect-unit:not-failed",
+        "collect-status:ubuntu-usn:osv_first_fill=1000-of-3000"
+      ],
+      "paths_absent": [
+        "collect-unit:failed"
+      ]
+    },
+    "after_fetch_lock": {
+      "state": "checked",
+      "paths_present": [
+        "fetch-lock:held",
+        "fetch-busy:exit-status=0",
+        "fetch-busy:result=success",
+        "fetch-busy:said-busy-line",
+        "fetch-busy:audit-unchanged",
+        "fetch-busy:state-unchanged",
+        "fetch-after-release:not-busy",
+        "fetch-after-release:exit-status=193",
+        "fetch-after-release:audit-appended"
+      ],
+      "paths_absent": [
+        "fetch-busy:audit-changed",
+        "fetch-busy:state-changed",
+        "fetch-after-release:said-busy-line",
+        "fetch-after-release:audit-unchanged"
+      ]
+    }
+  },
+  "audit_chains": true,
+  "collect_audit_in_order": [
+    "source_stale[source=ubuntu-usn,input=ubuntu-osv,code=fetch_manifest_incomplete]",
+    "collect_status_written"
+  ],
+  "collect_audit_absent": [
+    "feed_written[input=ubuntu-osv]"
+  ]
+}

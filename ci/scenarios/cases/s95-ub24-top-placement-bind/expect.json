@@ -1,0 +1,36 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "placement-setup:bind-of-root-directory",
+        "placement-setup:bind",
+        "placement-setup:stack=btrfs"
+      ]
+    },
+    "after_plan": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "exec-start-refused",
+        "exec-unit:failed",
+        "exec-result:exit-code",
+        "exec-status:7",
+        "exec-start-detail:state_inside_snapshot:same_subvolume",
+        "state:file-missing",
+        "audit:log-missing",
+        "status:rc=1",
+        "status-text:rc=1",
+        "status-text:executor_stopped",
+        "status-service:active=failed"
+      ],
+      "paths_absent": [
+        "submitted",
+        "submit-refused:*",
+        "exec-new-chain",
+        "audit:has-plan-accepted"
+      ]
+    }
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_pz_reject": {
+      "state": "rejected",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "reject:from=approved",
+        "reject:exit=0",
+        "reject:ok",
+        "status-json:pp-20261122-0001:rejected-by-uid=0",
+        "status-json:pp-20261122-0001:was-approved=true",
+        "status-json:pp-20261122-0001:rejected-at=set",
+        "status-text:approved-rejected=pp-20261122-0001:by=root",
+        "status-text:approved-rejected=pp-20261122-0001:time=json",
+        "status-text:paused-since-by=root",
+        "audit:plan-rejected:1:from=approved",
+        "audit:plan-rejected:1:was-approved=true",
+        "audit:plan-rejected:1:plan-id=absent",
+        "audit:plan-rejected:1:reason-hash=match",
+        "audit:plan-rejected:1:rejected-at=set",
+        "audit:plan-rejected:1:keys=from,op,plan_hash,reason_hash,rejected_at,uid,was_approved",
+        "audit:notify-approved-plan-rejected=1",
+        "reason-text:absent"
+      ],
+      "paths_absent": [
+        "reject:refused:*",
+        "reason-text:present",
+        "audit:plan-rejected:*:plan-id=present"
+      ]
+    },
+    "after_pz_reject_2": {
+      "state": "rejected",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "reject:from=pending",
+        "reject:exit=0",
+        "reject:ok",
+        "status-json:pp-20261122-0002:rejected-by-uid=0",
+        "status-json:pp-20261122-0002:was-approved=false",
+        "status-json:pp-20261122-0002:rejected-at=set",
+        "status-text:approved-rejected=pp-20261122-0001:by=root",
+        "status-text:no-paused-since",
+        "audit:plan-rejected:2:from=pending",
+        "audit:plan-rejected:2:was-approved=false",
+        "audit:plan-rejected:2:plan-id=absent",
+        "audit:plan-rejected:2:reason-hash=match",
+        "audit:plan-rejected:2:rejected-at=set",
+        "audit:notify-approved-plan-rejected=1",
+        "reason-text:absent"
+      ],
+      "paths_absent": [
+        "reject:refused:*",
+        "reason-text:present",
+        "status-text:approved-rejected=pp-20261122-0002:*",
+        "audit:plan-rejected:*:plan-id=present",
+        "audit:plan-rejected:3:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "paused[op=pause,uid=0]",
+    "state_changed[to=approved]",
+    "state_changed[from=approved,to=rejected]",
+    "plan_rejected[op=reject,uid=0,from=approved,was_approved=True]",
+    "notify_queued[kind=approved_plan_rejected]",
+    "resumed[op=resume,uid=0]",
+    "plan_accepted",
+    "state_changed[from=pending,to=rejected]",
+    "plan_rejected[op=reject,uid=0,from=pending,was_approved=False]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=invalid]",
+    "plan_rejected[plan_id=pp-20261122-0001]",
+    "plan_rejected[plan_id=pp-20261122-0002]"
+  ],
+  "plan_audit_in_order": [
+    "plan_submitted[plan_id=pp-20261122-0001]",
+    "plan_submitted[plan_id=pp-20261122-0002]"
+  ],
+  "audit_chains": true
+}

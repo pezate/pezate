@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool cp
+tool systemctl
+write or-inside cp "/var/backups/app"
+read cp "/etc/app/a.conf"
+read cp "/etc/app/b c.conf"
+read cp "/etc/app/d.conf"
+read cat "1"
+read cat "2"
+read cat "3"
+unit restart "app.service"
+unit restart "worker.service"
+flag loop

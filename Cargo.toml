@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/pezate-pkgver",
+    "crates/pezate-approval",
+    "crates/pezate-auditlog",
+    "crates/pezate-cli",
+    "crates/pezate-config",
+    "crates/pezate-config-apply",
+    "crates/pezate-exec",
+    "crates/pezate-exec-host",
+    "crates/pezate-healthcheck",
+    "crates/pezate-healthcheck-launcher",
+    "crates/pezate-l3-parse",
+    "crates/pezate-model",
+    "crates/pezate-ai-client",
+    "crates/pezate-ipc",
+    "crates/pezate-pkgdb",
+    "crates/pezate-pkgverify",
+    "crates/pezate-notify",
+    "crates/pezate-plan-model",
+    "crates/pezate-render",
+    "crates/pezate-rollback",
+    "crates/pezate-rollback-core",
+    "crates/pezate-rollback-host",
+    "crates/pezate-hold",
+    "crates/pezate-runner",
+    "crates/pezated-exec",
+    "crates/pezated-collect",
+    "crates/pezate-fetch",
+    "crates/pezated-plan",
+    "crates/pezate-unit-policy",
+    "crates/pezate-path-policy",
+    "crates/pezate-safe-open",
+    "crates/pezate-apt-index",
+    "crates/pezated-scan",
+    "crates/pezated-audit",
+    "crates/pezate-setup-proposal",
+    "crates/pezate-config-diff",
+    "crates/pezate-setup-root",
+    "crates/pezate-setup-inspect",
+    "crates/pezate-setup-ai",
+    "crates/pezate-setup-front",
+    "crates/pezate-diffbackup",
+    "crates/pezate-plan-input",
+    "crates/pezate-lvm-core",
+    "crates/pezate-i18n",
+]
+
+[workspace.package]
+version = "0.5.1"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/pezate/pezate"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+overflow-checks = true

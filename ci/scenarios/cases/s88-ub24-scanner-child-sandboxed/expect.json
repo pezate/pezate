@@ -1,0 +1,34 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "the scanner ran once with its ELF child sandboxed and within its limits",
+      "phases": {
+        "after_scan": {
+          "state": "checked",
+          "paths_present": [
+            "scan-timer:enabled",
+            "scan-child-seen",
+            "scan-child-nondumpable",
+            "scan-memory-under-limit",
+            "scan-tasks-under-limit",
+            "scan-result:success"
+          ]
+        },
+        "after_perms": {
+          "state": "checked",
+          "modes": {
+            "/var/lib/pezate-scan/plan": "pezate-scan:pezate:2750",
+            "/var/lib/pezate-scan": "pezate-scan:pezate-scan:751"
+          },
+          "unreadable_by": {
+            "nobody": [
+              "/var/lib/pezate-scan/plan"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "unit-state:scenario-stop.service=inactive",
+        "unit-state:scenario-masked.service=inactive"
+      ]
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "prop:scenario-masked.service:load-state=masked",
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one:line:unit_masked:scenario-masked.service",
+        "status-all:line:unit_masked:scenario-masked.service",
+        "status-one-json:check-marks:scenario-masked.service=unit_masked",
+        "status-all-json:check-marks:scenario-masked.service=unit_masked",
+        "audit:check-marks:scenario-masked.service:mark=unit_masked",
+        "audit:check-marks:scenario-masked.service:check=unit_inactive",
+        "audit:check-marks:scenario-masked.service:active-state=inactive",
+        "audit:check-marks:scenario-masked.service:processes-read=not_loaded",
+        "audit:check-marks:scenario-masked.service:plan-hash=sha256"
+      ],
+      "paths_absent": [
+        "status-one:line:*:scenario-stop.service",
+        "status-all:line:*:scenario-stop.service",
+        "status-one:line:unit_can_be_triggered:*",
+        "status-one:line:unit_stopped_failed:*",
+        "status-all:line:unit_can_be_triggered:*",
+        "status-all:line:unit_stopped_failed:*",
+        "status-one-json:check-marks:scenario-stop.service=*",
+        "status-all-json:check-marks:scenario-stop.service=*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning",
+        "audit:check-marks:scenario-stop.service:*",
+        "audit:check-marks:scenario-masked.service:mark=unit_can_be_triggered",
+        "audit:check-marks:scenario-masked.service:mark=unit_stopped_failed"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "check_marks[unit=scenario-masked.service,check=unit_inactive]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "check_marks[unit=scenario-stop.service]"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/nginx/nginx.conf'
+readonly v4='/var/backups/app/nginx.conf.orig'
+readonly v5='0700'
+readonly v6='/var/backups/app'
+readonly v7='install'
+readonly v8='nginx=1.24.0-2+deb12u1'
+readonly v9='reload'
+readonly v10='nginx.service'
+readonly v11='restart'
+readonly v12='1'
+readonly v13='/var/lib/app/nginx.sum'
+v1="${v2}"
+v3="${v4}"
+mkdir -p -m "${v5}" "${v6}"
+cp -p -T -- "${v1}" "${v3}"
+apt-get "${v7}" -y --no-install-recommends "${v8}"
+if ! systemctl "${v9}" "${v10}"; then
+  cp -p -T -- "${v3}" "${v1}"
+  systemctl "${v11}" "${v10}"
+  exit "${v12}"
+fi
+sha256sum -- "${v1}" > "${v13}" 2>&1

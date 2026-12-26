@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:47 newline
+4:1 word bare"for"
+4:5 word bare"unit"
+4:10 word bare"in"
+4:13 word bare"app.service"
+4:25 word sq"app-worker.service"
+4:45 op Semi
+4:47 word bare"do"
+4:49 newline
+5:3 word bare"systemctl"
+5:13 word bare"restart"
+5:21 word dq(param($unit))
+5:28 newline
+6:1 word bare"done"
+6:5 newline
+7:1 word bare"for"
+7:5 word bare"f"
+7:7 word bare"in"
+7:9 op Semi
+7:11 word bare"do"
+7:14 word bare"true"
+7:18 op Semi
+7:20 word bare"done"
+7:24 newline
+8:1 word bare"tries=0"
+8:8 newline
+9:1 word bare"while"
+9:7 op Bang
+9:9 word bare"systemctl"
+9:19 word bare"is-active"
+9:29 word bare"app"
+9:32 op Semi
+9:34 word bare"do"
+9:36 newline
+10:3 word bare"sleep"
+10:9 word bare"1"
+10:10 newline
+11:1 word bare"done"
+11:5 newline
+12:1 word bare"until"
+12:7 word bare"systemctl"
+12:17 word bare"is-active"
+12:27 word bare"app"
+12:30 newline
+13:1 word bare"do"
+13:3 newline
+14:3 word bare"sleep"
+14:9 word bare"2"
+14:10 newline
+15:1 word bare"done"
+15:5 newline

@@ -1,0 +1,132 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason": "rollback_manual_required",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "before_round_2": {
+      "state": "needs_attention",
+      "reason": "rollback_manual_required",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "next-fix:downgrade-target",
+        "held-resume:exit=1",
+        "held-resume:refused:host_blocked"
+      ],
+      "paths_absent": [
+        "held-resume:ok"
+      ]
+    },
+    "after_keep": {
+      "state": "done",
+      "reason": "kept_as_is",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "next-plan-before-keep:state=approved",
+        "keep-before-resume:exit=1",
+        "keep-before-resume:refused:host_blocked",
+        "keep-other-key:exit=1",
+        "keep-other-key:refused:unknown_signer",
+        "keep-other-key-screen:title",
+        "keep:exit=0",
+        "keep:kept",
+        "keep-screen:lead",
+        "keep-screen:title",
+        "keep-screen:procedure=match",
+        "keep-screen:state=needs_attention",
+        "keep-screen:stopped-for=rollback_manual_required",
+        "keep-screen:your-reason=fixed_by_hand",
+        "keep-screen:sign-before",
+        "keep-screen:plan-hash",
+        "keep-facts:packages:unchanged",
+        "keep-facts:default:unchanged",
+        "keep-facts:snapper:unchanged",
+        "keep-facts:unit:unchanged",
+        "keep-facts:rollback-events:unchanged",
+        "kept-json:person-reason=fixed_by_hand",
+        "kept-json:stopped-for=rollback_manual_required",
+        "kept-json:signer=sha256",
+        "kept-json:second-signer=null",
+        "kept-json:approval-id=hex32",
+        "kept-text:line",
+        "kept-text:last",
+        "show-after-keep:exit=1",
+        "show-after-keep:refused:not_pending",
+        "show-after-keep:kept-line",
+        "keep-after-resume:exit=0",
+        "keep-after-resume:ok"
+      ],
+      "paths_absent": [
+        "keep:refused:*",
+        "keep:second-needed",
+        "keep-screen:no-restore-point-lead",
+        "keep-screen:procedure=other",
+        "keep-other-key:kept",
+        "keep-facts:*:changed",
+        "kept-json:null",
+        "keep-before-resume:ok",
+        "keep-after-resume:refused:*"
+      ]
+    },
+    "after_run_2": {
+      "state": "needs_attention",
+      "reason": "rollback_manual_required",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=needs_attention,reason=rollback_manual_required]",
+    "request_refused[code=host_blocked]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "request_refused[code=host_blocked]",
+    "keep_issued[op=show_keep,state=needs_attention,reason=rollback_manual_required,person_reason=fixed_by_hand]",
+    "keep_refused[op=keep,code=unknown_signer]",
+    "keep_as_is[op=keep,from=needs_attention,person_reason=fixed_by_hand,reason=rollback_manual_required]",
+    "state_changed[from=needs_attention,to=done,reason=kept_as_is]",
+    "resumed",
+    "step_started",
+    "state_changed[to=needs_attention,reason=rollback_manual_required]"
+  ],
+  "audit_absent": [
+    "rollback_result",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]",
+    "state_changed[to=invalid]",
+    "keep_first_signed",
+    "keep_refused[code=keep_state_not_allowed]",
+    "keep_refused[code=record_mismatch]",
+    "keep_refused[code=approval_reused]",
+    "keep_refused[code=keep_record_expired]"
+  ],
+  "plan_audit_in_order": [
+    "plan_submitted[plan_id=pp-20261122-0001]",
+    "plan_submitted[plan_id=pp-20261122-0002]"
+  ],
+  "plan_audit_absent": [
+    "submit_failed",
+    "plan_stored_for_hand_off"
+  ],
+  "audit_chains": true
+}

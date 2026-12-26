@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests: a ca_file of mode 0600.
+# Put in place by the tlsprobe phase, then the case's own goes back.
+[allow]
+packages = ["nginx", "nginx-common"]
+packages_all_security = false
+units = []
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+second_check_after = "30s"
+profiles = ["scenario_tls_ca0600"]
+net_profiles = ["scenario_tls_ca0600"]
+
+[repositories]
+official = ["_srv_pezate-test_"]
+
+# Scenario hosts declare a preview protection level.
+[host]
+protection_level = "PL1"

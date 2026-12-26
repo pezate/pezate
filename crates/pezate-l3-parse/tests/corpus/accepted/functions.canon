@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/var/backups/app'
+readonly v3='0'
+readonly v4='2'
+readonly v6=''
+readonly v8='/opt/app'
+readonly v9='/app.conf'
+readonly v10='/tmp/app.old'
+readonly v11='/tmp/worker.old'
+f1() {
+  local v1="${1}"
+  cp -p -- "${v1}" "${v2}" || return "${?}"
+  f2 "${#}"
+}
+f2() {
+  case "${#}" in
+    "${v3}")
+      return "${v4}"
+      ;;
+  esac
+  return "${v3}"
+}
+f3() {
+  local v5="${v6}"
+  for v5 in "${@}"; do
+    rm -f -- "${v5}"
+  done
+}
+v7="${v8}"
+f1 "${v7}${v9}"
+f3 "${v10}" "${v11}"

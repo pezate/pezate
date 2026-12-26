@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:72 newline
+4:64 newline
+5:39 newline
+6:1 word bare"set"
+6:5 word bare"-euo"
+6:10 word bare"pipefail"
+6:18 newline
+7:1 word bare"release=/opt/app/releases/2.4.1"
+7:32 newline
+8:1 word bare"mkdir"
+8:7 word bare"-p"
+8:10 word bare"--"
+8:13 word dq(param($release))
+8:23 newline
+9:1 word bare"cp"
+9:4 word bare"-a"
+9:7 word bare"--"
+9:10 word bare"/opt/app/releases/2.4.0/config"
+9:41 word dq(param($release) lit"/config")
+9:58 newline
+10:1 word bare"chown"
+10:7 word bare"-R"
+10:10 word sq"app:app"
+10:20 word bare"--"
+10:23 word dq(param($release))
+10:33 newline
+11:1 word bare"chmod"
+11:7 word bare"-R"
+11:10 word sq"u=rwX,go=rX"
+11:24 word bare"--"
+11:27 word dq(param($release))
+11:37 newline
+12:1 word bare"ln"
+12:4 word bare"-sfnT"
+12:10 word bare"--"
+12:13 word dq(param($release))
+12:24 word bare"/opt/app/current"
+12:40 newline
+13:1 word bare"rm"
+13:4 word bare"-rf"
+13:8 word bare"--"
+13:11 word bare"/opt/app/releases/2.3.9"
+13:34 newline
+14:1 word bare"tee"
+14:5 word bare"-a"
+14:8 word bare"/var/log/app/switch.log"
+14:32 redir In
+14:34 word bare"/etc/app/app.conf"
+14:51 newline
+15:1 word bare"touch"
+15:7 word bare"/opt/app/app.stamp"
+15:25 newline
+16:1 word bare"mv"
+16:4 word bare"-T"
+16:7 word bare"--"
+16:10 word bare"/opt/app/current.tmp"
+16:31 word bare"/opt/app/current.old"
+16:51 newline
+17:1 word bare"systemctl"
+17:11 word bare"restart"
+17:19 word bare"app.service"
+17:30 newline

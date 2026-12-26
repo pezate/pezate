@@ -1,0 +1,37 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "planted:fifo"
+      ]
+    },
+    "after_install": {
+      "paths_present": [
+        "install:finished",
+        "runner-host-id:present",
+        "runner-host-id:type=other",
+        "runner-host-id:owner=root:root",
+        "planted-after:fifo",
+        "status-read:ok",
+        "status-warning:runner_host_id_untrusted",
+        "runner-host-id:mode=644",
+        "runner-host-id:size=0"
+      ],
+      "paths_absent": [
+        "install:timed-out",
+        "runner-host-id:absent",
+        "runner-host-id:type=regular",
+        "planted-after:regular",
+        "planted-after:absent",
+        "status-warning:runner_host_id_missing",
+        "exec-answer-wait:timed-out"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[runner_host_id=runner_host_id_untrusted,runner_host_id_reason=runner_host_id_not_file]"
+  ],
+  "audit_absent": [],
+  "audit_chains": true
+}

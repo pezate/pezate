@@ -1,0 +1,50 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pin_hosts": {
+      "state": "checked",
+      "paths_present": [
+        "ph:server=ready",
+        "ph:update-rc=0",
+        "ph:synth-a:candidate=1.1",
+        "ph:synth-a:9.0:priority=-1",
+        "ph:target-from-http",
+        "ph:list:repo.pezate.test_pezate_dists_noble_InRelease",
+        "ph:done"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "pins-journal:none"
+      ],
+      "paths_absent": [
+        "pins-journal:counted",
+        "pins-journal:preferences*"
+      ]
+    },
+    "after_approve": {
+      "paths_present": [
+        "pins-journal:none"
+      ],
+      "paths_absent": [
+        "pins-journal:counted",
+        "pins-journal:preferences*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted"
+  ],
+  "audit_absent": [
+    "plan_refused"
+  ],
+  "approve_screen_contains": [
+    "What will change (facts computed by pezate)",
+    "scenario-synth-a"
+  ],
+  "approve_screen_absent": [
+    "apt preferences pin packages by a pattern (pins may not be followed)"
+  ],
+  "audit_chains": true
+}

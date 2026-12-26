@@ -1,0 +1,94 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "label": "rebooted into the new kernel: the kernel CVEs are no longer open and nothing warns",
+      "phases": {
+        "after_prepare": {
+          "paths_present": [
+            "kernel-setup:install-new",
+            "kernel:new-installed"
+          ]
+        },
+        "after_kernelfacts": {
+          "state": "checked",
+          "paths_present": [
+            "kfacts:done",
+            "planner-unit:no-osrelease",
+            "planner-unit:procsubset=pid",
+            "planner-run:ok",
+            "planner-said:request-written",
+            "planner-facts:read",
+            "running-kernel:release-matches-uname",
+            "planner-fact:advisory-package:scenario-synth-a",
+            "kernel:running=old",
+            "planner-fact:running_kernel:open=2",
+            "planner-fact:running_kernel:present",
+            "planner-fact:running_kernel:reboot_fixes=true",
+            "running-kernel:package-is-running-image",
+            "running-kernel:summary-release-matches-uname",
+            "running-kernel:installed-is-dpkg-version",
+            "running-kernel:highest-fixed-is-new-kernel",
+            "planner-fact:running_kernel:kev=0",
+            "planner-fact:running_kernel_older=true",
+            "status-warning:running_kernel_older",
+            "status-text:running-kernel-older-line"
+          ],
+          "paths_absent": [
+            "planner-unit:osrelease-given",
+            "planner-code:running_kernel_unknown",
+            "planner-said:running_kernel_unknown",
+            "planner-said:too_many_*",
+            "planner-said:facts_too_large",
+            "planner-facts:unreadable",
+            "planner-facts:none",
+            "planner-fact:running_kernel_release:absent",
+            "running-kernel:release-differs-from-uname",
+            "planner-fact:advisory-package:linux-image-*",
+            "planner-code:*",
+            "planner-said:running_kernel_fix_not_installed",
+            "planner-said:nothing-to-plan",
+            "show:no-running-kernel-older"
+          ]
+        },
+        "before_kernel_reboot": {
+          "state": "checked"
+        },
+        "after_kernel_reboot": {
+          "state": "checked",
+          "paths_present": [
+            "kfacts:done",
+            "planner-unit:no-osrelease",
+            "planner-unit:procsubset=pid",
+            "planner-run:ok",
+            "planner-said:request-written",
+            "planner-facts:read",
+            "running-kernel:release-matches-uname",
+            "planner-fact:advisory-package:scenario-synth-a",
+            "kernel:running=new",
+            "planner-fact:running_kernel:absent",
+            "planner-fact:running_kernel_older=false"
+          ],
+          "paths_absent": [
+            "planner-unit:osrelease-given",
+            "planner-code:running_kernel_unknown",
+            "planner-said:running_kernel_unknown",
+            "planner-said:too_many_*",
+            "planner-said:facts_too_large",
+            "planner-facts:unreadable",
+            "planner-facts:none",
+            "planner-fact:running_kernel_release:absent",
+            "running-kernel:release-differs-from-uname",
+            "planner-fact:advisory-package:linux-image-*",
+            "planner-code:*",
+            "planner-said:running_kernel_fix_not_installed",
+            "status-warning:running_kernel_older",
+            "status-text:running-kernel-older-line",
+            "show:has-running-kernel-older",
+            "show-warning:running_kernel_older"
+          ]
+        }
+      }
+    }
+  ]
+}

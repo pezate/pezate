@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool tee
+write exact tee "/etc/audit/rules.d/pezate-test-marker.rules"
+data d1
+data_write d1 tee "/etc/audit/rules.d/pezate-test-marker.rules"
+flag data_to_file

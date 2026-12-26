@@ -1,0 +1,82 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pause": {
+      "paths_present": [
+        "paused",
+        "pins-journal:none"
+      ]
+    },
+    "before_tamper": {
+      "paths_present": [
+        "pins-journal:none"
+      ]
+    },
+    "after_tamper": {
+      "paths_present": [
+        "tamper:apt-pin",
+        "apt-pin:placed",
+        "apt-pin:mode=root:root:644"
+      ]
+    },
+    "after_resume": {
+      "paths_present": [
+        "resumed"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "approval_does_not_match"
+      ],
+      "packages": {
+        "nginx": "@FROM"
+      },
+      "units_active": [
+        "nginx.service"
+      ],
+      "paths_present": [
+        "pins-journal:counted",
+        "pins-journal:preferences.d/pezate-scenario-hold:priority_out_of_range"
+      ],
+      "paths_absent": [
+        "pins-journal:preferences.d/ubuntu-pro-esm-infra:*",
+        "pins-journal:preferences.d/ubuntu-pro-esm-apps:*",
+        "pins-journal:bad-item"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=approval_does_not_match]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "No step needs second-stage approval.",
+    "Approved."
+  ],
+  "approve_screen_absent": [
+    "Needs second-stage approval (pezate approve --dangerous, after pezate approve)",
+    "apt preferences pin packages by a pattern (pins may not be followed)",
+    "Approved (stage 1)."
+  ],
+  "collect_audit_in_order": [
+    "collect_started",
+    "source_read[source=ubuntu-usn]",
+    "feed_written[source=ubuntu-usn]"
+  ],
+  "collect_audit_absent": [
+    "source_refused",
+    "feed_failed"
+  ]
+}

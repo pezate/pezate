@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:72 newline
+4:59 newline
+5:1 word bare"id_line=debian"
+5:15 newline
+6:1 word bare"case"
+6:6 word dq(param($id_line))
+6:17 word bare"in"
+6:19 newline
+7:3 word bare"debian"
+7:9 op Pipe
+7:10 word bare"ubuntu"
+7:16 op RParen
+7:18 word bare"apt-get"
+7:26 word bare"install"
+7:34 word bare"-y"
+7:37 word bare"nginx"
+7:43 op DoubleSemi
+7:45 newline
+8:3 word sq"rhel"
+8:10 op Pipe
+8:12 word dq(lit"fedora")
+8:20 op RParen
+8:21 newline
+9:5 word bare"dnf"
+9:9 word bare"install"
+9:17 word bare"-y"
+9:20 word bare"nginx"
+9:25 newline
+10:5 op DoubleSemi
+10:7 newline
+11:3 word sq"a*b"
+11:8 op RParen
+11:10 op DoubleSemi
+11:12 newline
+12:3 op Star
+12:4 op RParen
+12:6 word bare"exit"
+12:11 word bare"3"
+12:12 newline
+13:1 word bare"esac"
+13:5 newline
+14:1 word bare"case"
+14:6 word bare"x"
+14:8 word bare"in"
+14:11 word bare"esac"
+14:15 newline
+15:1 word bare"case"
+15:6 word dq(param($id_line) lit"x")
+15:20 word bare"in"
+15:23 word dq(lit"debianx")
+15:32 op RParen
+15:34 word bare"true"
+15:38 op DoubleSemi
+15:41 word bare"esac"
+15:45 newline

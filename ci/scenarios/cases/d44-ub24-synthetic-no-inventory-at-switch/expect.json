@@ -1,0 +1,78 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "helper:rolled_back",
+        "audit-count:boot_watch_unavailable=1"
+      ],
+      "paths_absent": [
+        "audit-count:boot_changed_while_awaiting_reboot=[1-9]*"
+      ]
+    },
+    "before_reboot": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "before-reboot:boot-acl-check",
+        "boot-acl:entry-present",
+        "boot-acl:mode=755",
+        "boot:tree-same-as-prepare",
+        "boot-inventory:at-switch-missing",
+        "boot-inventory:at-switch-unavailable=boot_inventory_unreadable",
+        "boot-watch-unavailable:1:unavailable=true:code=boot_inventory_unreadable",
+        "status-warning:boot_watch_unavailable",
+        "audit-seen:boot_watch_unavailable",
+        "audit-count:boot_watch_unavailable=1",
+        "audit-count:boot_changed_while_awaiting_reboot=0",
+        "waited:<=120",
+        "boot-acl:removed"
+      ],
+      "paths_absent": [
+        "waited:timed-out",
+        "boot-watch-unavailable:2:*",
+        "status-warning:boot_changed_while_awaiting_reboot",
+        "audit-seen:boot_changed_while_awaiting_reboot"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:boot_watch_unavailable=1",
+        "audit-count:boot_changed_while_awaiting_reboot=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[from=running,boot_inventory_after=None,boot_inventory_changed=None,boot_inventory_after_unavailable=boot_inventory_unreadable]",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot,boot_inventory_at_switch=None]",
+    "boot_watch_unavailable[unavailable=True,code=boot_inventory_unreadable]"
+  ],
+  "audit_chains": true,
+  "audit_absent": [
+    "snapshot_recorded[boot_inventory=None]",
+    "boot_watch_unavailable[unavailable=False]",
+    "boot_changed_while_awaiting_reboot",
+    "rollback_result[code=boot_changed_since_snapshot]",
+    "rollback_result[code=boot_compare_failed]",
+    "rollback_result[code=rollback_kernel_mismatch]",
+    "state_changed[reason=rollback_kernel_mismatch]",
+    "state_changed[boot_inventory_changed=True]",
+    "state_changed[boot_inventory_changed=False]"
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "the executor stores the plan as a hand-off (snapshot_not_permitted); written out and run by a person as root with bash ./run.sh, it upgrades the target package; the executor logs no apply and status lists no plan for it and still lists it as a stored hand-off; the planner's note, show and run.sh name the cause snapshot_not_permitted",
+      "phases": {
+        "after_plan": {
+          "paths_present": [
+            "hand-off:stored",
+            "hand-off:reason=restore_point_unavailable",
+            "hand-off:cause=snapshot_not_permitted",
+            "hand-off:exec-event=1",
+            "planner-said:refusal-read",
+            "planner-said:hand-off-stored",
+            "show-refused:hand_off_not_approvable",
+            "show-hand-off:rc=3",
+            "show-hand-off:stage",
+            "show-hand-off:title",
+            "show-hand-off:id=match",
+            "show-hand-off:why",
+            "show-hand-off:reason=restore_point_unavailable",
+            "show-hand-off:fix",
+            "show-hand-off:view-command",
+            "show-hand-off:fetch-command",
+            "show-hand-off:last=fetch-command",
+            "hand-off-write:rc=0",
+            "hand-off-write:folder=present",
+            "hand-off-write:head-line",
+            "hand-off-write:sha-check=ok",
+            "hand-off-write:step-sums=ok",
+            "hand-off-write:step-upgrade-line",
+            "hand-off-write-again:refused:hand_off_dest_exists",
+            "hand-off-write-bad-id:refused:not_hand_off",
+            "hand-off-write:exec-fetched=1",
+            "status-hand-off:rc=0",
+            "status-hand-off:count=1",
+            "status-hand-off:listed=yes",
+            "status-hand-off:state=stored",
+            "status-hand-off:stage=hand_off",
+            "status-hand-off:fetched=1",
+            "status-hand-off:text-count=1",
+            "status-hand-off:limit=16",
+            "status-hand-off:text-listed=yes",
+            "status-hand-off:text-hint=yes",
+            "status-hand-off:id-rc=0",
+            "status-hand-off:id-plan-id=match",
+            "status-hand-off:id-state=stored",
+            "status-hand-off:id-stage=hand_off",
+            "status-hand-off:id-fetched=1",
+            "status-hand-off:id-reason=restore_point_unavailable",
+            "planner-said:restore-point-handed-off",
+            "planner-said:restore-point-handed-off-cause=snapshot_not_permitted",
+            "show-hand-off:cause-line=snapshot_not_permitted",
+            "hand-off-write:run-cause=snapshot_not_permitted",
+            "hand-off-write:run-ascii=yes"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "planner-said:*-refusal",
+            "planner-said:*-refusal:*",
+            "planner-said:*-fix",
+            "planner-said:boot-config-not-supported",
+            "show-refused:shown",
+            "hand-off-write:folder=absent",
+            "hand-off-write:sha-check=failed",
+            "hand-off-write:step-sums=failed",
+            "status-hand-off:id-extra-key=*",
+            "status-hand-off:*=missing",
+            "status-hand-off:*=bad",
+            "status-hand-off:id-detail=*bad*",
+            "status-hand-off:id-reasons=missing",
+            "show-hand-off:rc=1",
+            "show-hand-off:rc=0",
+            "show-hand-off:last=empty",
+            "show-hand-off:last=other",
+            "show-hand-off:id=other",
+            "show-hand-off:reasons-unknown",
+            "show-hand-off:reason-bare=*",
+            "show-hand-off:raw-control",
+            "planner-said:restore-point-handed-off-cause=none",
+            "planner-said:outside-scope-handed-off",
+            "show-hand-off:cause-line=bad",
+            "show-hand-off:cause-line=[!s]*",
+            "hand-off-write:run-cause=[!s]*",
+            "hand-off-write:run-ascii=no"
+          ]
+        },
+        "after_status": {
+          "state": "checked",
+          "paths_present": [
+            "status-warning:snapshot_not_permitted"
+          ]
+        },
+        "after_hand_off_run": {
+          "state": "checked",
+          "packages": {
+            "scenario-synth-a": "@TO"
+          },
+          "paths_present": [
+            "hand-off-run:rc=0",
+            "hand-off-run:all-steps-ran",
+            "hand-off-run:exec-apply-events=0",
+            "hand-off-run:status-rc=0",
+            "hand-off-run:status-plan=absent",
+            "status-warning:snapshot_not_permitted",
+            "status-hand-off:rc=0",
+            "status-hand-off:count=1",
+            "status-hand-off:listed=yes",
+            "status-hand-off:state=stored",
+            "status-hand-off:stage=hand_off",
+            "status-hand-off:fetched=1",
+            "status-hand-off:text-count=1",
+            "status-hand-off:limit=16",
+            "status-hand-off:text-listed=yes",
+            "status-hand-off:text-hint=yes",
+            "status-hand-off:id-rc=0",
+            "status-hand-off:id-plan-id=match",
+            "status-hand-off:id-state=stored",
+            "status-hand-off:id-stage=hand_off",
+            "status-hand-off:id-fetched=1",
+            "status-hand-off:id-reason=restore_point_unavailable"
+          ],
+          "paths_absent": [
+            "hand-off-run:not-run",
+            "hand-off-run:rc=[1-9]*",
+            "hand-off-run:exec-apply-events=[1-9]*",
+            "status-hand-off:id-extra-key=*",
+            "status-hand-off:*=missing",
+            "status-hand-off:*=bad",
+            "status-hand-off:id-detail=*bad*",
+            "status-hand-off:id-reasons=missing"
+          ]
+        }
+      },
+      "audit_in_order": [
+        "hand_off_stored[outside_scope_count=0,new_packages_count=0]",
+        "hand_off_fetched[op=hand_off,uid=0]",
+        "request_refused[op=hand_off,code=not_hand_off]"
+      ],
+      "audit_absent": [
+        "plan_refused",
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "snapshot_recorded",
+        "package_apply_result"
+      ],
+      "plan_audit_in_order": [
+        "plan_stored_for_hand_off[plan_id=pp-20261122-0001]"
+      ],
+      "plan_audit_absent": [
+        "plan_submitted",
+        "submit_failed"
+      ]
+    }
+  ]
+}

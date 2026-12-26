@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='noninteractive'
+readonly v2='C.UTF-8'
+readonly v3='UTC'
+readonly v4='update'
+readonly v5='install'
+readonly v6='app=1.2.3-1'
+readonly v7='app'
+readonly v8='/tmp/dpkg.log'
+readonly v9='/srv/app/-odd-name'
+readonly v10='/srv/app/--'
+readonly v11='0755'
+readonly v12='/srv/app'
+readonly v13='app:app'
+readonly v14='restart'
+readonly v15='app.service'
+readonly v16='0'
+export DEBIAN_FRONTEND="${v1}"
+export LANG="${v2}" LC_ALL="${v2}" TZ="${v3}"
+apt-get "${v4}"
+apt-get "${v5}" -y --no-install-recommends "${v6}"
+dpkg -l "${v7}" 2>> "${v8}"
+rm -f -- "${v9}" "${v10}"
+mkdir -p -m "${v11}" "${v12}"
+chown -R "${v13}" "${v12}"
+systemctl "${v14}" "${v15}"
+exit "${v16}"

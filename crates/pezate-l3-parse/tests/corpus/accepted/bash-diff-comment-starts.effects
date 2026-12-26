@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool true
+read cat "#"
+read cat "a #b"
+read cat "a#b"
+read cat "x;#y"
+read cat dynamic
+flag substitution
+flag dynamic_read

@@ -1,0 +1,45 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_status": {
+      "paths_present": [
+        "status-warning:backend_none_not_ready"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "backend_none_not_ready"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[restore_backend=none]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[from=approved,to=invalid,reason=backend_none_not_ready]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "plan_refused",
+    "restore_backend_changed",
+    "daemon_start[restore_backend=snapper]"
+  ],
+  "audit_chains": true
+}

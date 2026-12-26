@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:70 newline
+4:62 newline
+5:68 newline
+6:72 newline
+7:64 newline
+8:12 newline
+9:1 word bare"set"
+9:5 word bare"-euo"
+9:10 word bare"pipefail"
+9:18 newline
+10:1 word bare"tee"
+10:5 word bare"--"
+10:8 word bare"/etc/rsyslog.d/pezate-test-marker.conf"
+10:47 redir Out
+10:49 word bare"/dev/null"
+10:59 heredoc "EOF" "# pezate test marker\n"
+10:66 newline

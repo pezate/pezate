@@ -1,0 +1,93 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "after_signers": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "signers:remove-key",
+        "audit-count:signers_changed=0",
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_resume": {
+      "paths_present": [
+        "resumed"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason": "unknown_signer",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:signers_changed=1",
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_restore": {
+      "state": "invalid",
+      "reason": "unknown_signer",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged",
+        "signers-restored:remove-key",
+        "signers-event:op=run",
+        "signers-event:removed:scenario",
+        "signers-event:removed-count=1",
+        "signers-event:added-count=0",
+        "signers-event:hash-present",
+        "signers-event:hash-differs-from-start",
+        "signers-event:no-key-material",
+        "refusal:state_changed:unknown_signer",
+        "audit-count:signers_changed=1",
+        "audit-count:snapshot_recorded=0"
+      ],
+      "paths_absent": [
+        "snapper:changed",
+        "btrfs-snapshots:changed",
+        "signers-event:op=request",
+        "signers-event:added:*",
+        "signers-event:removed:extra",
+        "signers-event:removed:unknown",
+        "signers-event:key-material",
+        "refusal:request_refused:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=unknown_signer]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "request_refused",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "signers_changed[op=request]"
+  ],
+  "audit_chains": true
+}

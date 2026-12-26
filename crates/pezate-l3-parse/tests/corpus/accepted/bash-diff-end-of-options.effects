@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+tool cp
+tool dpkg
+tool rm
+write tree rm "/srv/app/cache"
+write or-inside cp "/srv/app/new"
+write or-inside cp "/srv/app/old"
+write exact rm "/srv/app/old"
+read cp "/etc/app/app.conf"
+read cp "/srv/app/old"
+package install "app"
+package install "app-worker"
+package status "app"
+flag recursive_write

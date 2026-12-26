@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-hold"
+description = "The one-shot root helper that holds or releases packages for the hold steps of an approved plan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-hold"
+path = "src/main.rs"
+
+[dependencies]
+# `process`: SIGTERM to apt-mark on its time limit (kill(2)).
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process"] }
+# The stage-1 signature, checked again here over the raw bytes.
+pezate-approval = { path = "../pezate-approval" }
+pezate-config = { path = "../pezate-config" }
+# The dpkg status database: which names are on hold.
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+# The approvers' key reader and the checked absolute read, shared with
+# the diff-backup helper.
+pezate-plan-input = { path = "../pezate-plan-input", features = ["read"] }
+pezate-plan-model = { path = "../pezate-plan-model" }
+# The tombstone reader and the UTC parser, shared with the rollback helper.
+pezate-rollback = { path = "../pezate-rollback" }
+# The account reader (no NSS).
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+# The configuration file, the checked opens, snapper's reading calls and
+# the mount table.
+pezate-rollback-host = { path = "../pezate-rollback-host" }
+pezate-safe-open = { path = "../pezate-safe-open" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[dev-dependencies]
+# Tests only: signing synthetic approval records.
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
+# Reading this crate's own Cargo.toml in `tests/linked_crates.rs`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true

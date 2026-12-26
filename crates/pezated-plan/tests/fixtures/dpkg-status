@@ -1,0 +1,25 @@
+Package: openssl
+Status: install ok installed
+Architecture: amd64
+Version: 3.0.15-1~deb12u1
+Description: synthetic test entry
+
+Package: libssl3
+Status: install ok installed
+Architecture: amd64
+Version: 3.0.15-1~deb12u1
+
+Package: nginx
+Status: install ok installed
+Architecture: amd64
+Version: 1.22.1-9
+
+Package: curl
+Status: install ok installed
+Architecture: amd64
+Version: 7.88.1-10+deb12u5
+
+Package: zlib1g
+Status: install ok installed
+Architecture: amd64
+Version: 1:1.2.13.dfsg-1

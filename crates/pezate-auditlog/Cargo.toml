@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-auditlog"
+description = "Append-only JSON Lines audit log with a SHA-256 hash chain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-plan-model = { path = "../pezate-plan-model" }
+# Creating a genesis file without following links (start.rs), as the
+# planner and the collector open their feeds.
+pezate-safe-open = { path = "../pezate-safe-open" }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+
+[lints]
+workspace = true

@@ -1,0 +1,90 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_sup_kept": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "sup:before:pp-20261122-0001=approved",
+        "sup:2:planner-rc=0",
+        "sup:2:result=success",
+        "sup:2:exit=0",
+        "sup:2:plan-audit:submit_failed:package_in_approved_plan",
+        "sup:2:exec:plan_refused:package_in_approved_plan",
+        "sup:2:journal:older-plan-kept=package_in_approved_plan",
+        "sup:after:pp-20261122-0001=approved",
+        "sup:after:pp-20261122-0001:superseded_by=null",
+        "sup:after:pp-20261122-0001:supersedes=none",
+        "sup:plans-unchanged",
+        "sup:status-2:exit=[1-9]*",
+        "sup:status-2:no-such-procedure"
+      ],
+      "paths_absent": [
+        "sup:2:planner-rc=[1-9]*",
+        "sup:2:plan-audit:plan_submitted",
+        "sup:2:exec:plan_accepted",
+        "sup:2:exec:superseded:*",
+        "sup:2:exec:plan_refused:package_in_reviewed_plan",
+        "sup:2:exec:plan_refused:too_many_superseded",
+        "sup:after:pp-20261122-0002=*",
+        "sup:after:*=superseded",
+        "sup:plans-changed",
+        "sup:*:status-json:none",
+        "sup:status-2:exit=0"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_sup_end": {
+      "state": "checked",
+      "paths_present": [
+        "sup:status-end:pp-20261122-0001=done",
+        "sup:whole:plan_accepted:plan1",
+        "sup:whole:plan_refused:plan2:package_in_approved_plan",
+        "sup:whole:snapshot_recorded:plan1",
+        "sup:whole:package_apply_result:plan1",
+        "sup:whole:count:snapshot_recorded=1",
+        "sup:whole:count:package_apply_result=1",
+        "sup:whole:count:superseded=0"
+      ],
+      "paths_absent": [
+        "sup:whole:plan_accepted:plan2",
+        "sup:whole:step_started:plan2",
+        "sup:whole:snapshot_recorded:plan2",
+        "sup:whole:package_apply_result:plan2",
+        "sup:whole:state_changed:*:plan2",
+        "sup:whole:superseded:*",
+        "sup:whole:state_changed:*->superseded:*",
+        "sup:status-end:pp-20261122-0002=*",
+        "sup:*:status-json:none"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "plan_refused[code=package_in_approved_plan]",
+    "state_changed[to=running]",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=superseded]",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=invalid]",
+    "plan_refused[code=package_in_reviewed_plan]",
+    "plan_refused[code=too_many_superseded]"
+  ],
+  "plan_audit_in_order": [
+    "plan_submitted",
+    "submit_failed[executor_code=package_in_approved_plan]"
+  ],
+  "audit_chains": true
+}

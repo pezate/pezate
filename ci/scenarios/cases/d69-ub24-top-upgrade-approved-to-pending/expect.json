@@ -1,0 +1,58 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "before_upgrade": {
+      "state": "approved",
+      "paths_present": [
+        "old-state:v=*"
+      ]
+    },
+    "after_upgrade": {
+      "state": "approved",
+      "paths_present": [
+        "executor-not-restarted"
+      ]
+    },
+    "after_restart": {
+      "state": "invalid",
+      "reason": "plan_words_renamed",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "event:state_upgraded",
+        "state-upgraded:reset:pp-20261122-0001",
+        "state-upgraded:reset-count=1",
+        "show-refused:not_pending"
+      ],
+      "paths_absent": [
+        "show-allowed",
+        "event:restore_backend_changed"
+      ],
+      "units_active": [
+        "pezated-exec.service"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "daemon_start[restore_backend=snapper]",
+    "state_upgraded[set_aside_reason=plan_words_renamed,set_aside_count=1,set_aside_invalidated_count=1,hand_offs_dropped_count=0]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "restore_backend_changed"
+  ],
+  "audit_chains": true
+}

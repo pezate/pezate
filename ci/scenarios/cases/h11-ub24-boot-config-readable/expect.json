@@ -1,0 +1,37 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_bootprobe": {
+      "state": "checked",
+      "paths_present": [
+        "host:done",
+        "exec-probe:props-same",
+        "helper-probe:props-same",
+        "exec-unit:result=success",
+        "helper-unit:result=success",
+        "exec:cmdline:readable",
+        "exec:self-mountinfo:readable",
+        "exec:fstab:readable",
+        "exec:default-grub:readable",
+        "exec:os-release:readable",
+        "exec:done",
+        "helper:self-mountinfo:readable",
+        "helper:done"
+      ],
+      "paths_absent": [
+        "exec-probe:props-differ",
+        "helper-probe:props-differ"
+      ]
+    },
+    "after_bootprobe_pw": {
+      "state": "checked",
+      "paths_present": [
+        "password:set",
+        "exec-pw-unit:result=success",
+        "exec-pw:done",
+        "helper-pw-unit:result=success",
+        "helper-pw:done"
+      ]
+    }
+  }
+}

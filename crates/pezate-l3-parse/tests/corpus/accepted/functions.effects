@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cp
+tool rm
+builtin local
+builtin return
+write or-inside cp "/var/backups/app"
+write exact rm dynamic
+read cp dynamic
+flag loop
+flag dynamic_path
+flag dynamic_read

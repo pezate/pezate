@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:72 newline
+4:68 newline
+5:76 newline
+6:19 newline
+7:1 word bare"dir=/opt/app"
+7:13 newline
+8:1 word bare"backup_file"
+8:12 op LParen
+8:13 op RParen
+8:15 op LBrace
+8:16 newline
+9:3 word bare"local"
+9:9 word bare"src=" dq(param($1))
+9:17 newline
+10:3 word bare"cp"
+10:6 word bare"-p"
+10:9 word bare"--"
+10:12 word dq(param($src))
+10:19 word bare"/var/backups/app"
+10:36 op OrOr
+10:39 word bare"return"
+10:46 word dq(param($?))
+10:50 newline
+11:3 word bare"keep_count"
+11:14 word dq(param($#))
+11:18 newline
+12:1 op RBrace
+12:2 newline
+13:1 word bare"keep_count"
+13:11 op LParen
+13:12 op RParen
+13:14 op LBrace
+13:15 newline
+14:3 word bare"case"
+14:8 word dq(param($#))
+14:13 word bare"in"
+14:15 newline
+15:5 word bare"0"
+15:6 op RParen
+15:8 word bare"return"
+15:15 word bare"2"
+15:17 op DoubleSemi
+15:19 newline
+16:3 word bare"esac"
+16:7 newline
+17:3 word bare"return"
+17:10 word bare"0"
+17:11 newline
+18:1 op RBrace
+18:2 newline
+19:1 word bare"remove_all"
+19:11 op LParen
+19:12 op RParen
+19:14 op LBrace
+19:15 newline
+20:3 word bare"local"
+20:9 word bare"file=" sq""
+20:16 newline
+21:3 word bare"for"
+21:7 word bare"file"
+21:12 word bare"in"
+21:15 word dq(param($@))
+21:19 op Semi
+21:21 word bare"do"
+21:23 newline
+22:5 word bare"rm"
+22:8 word bare"-f"
+22:11 word bare"--"
+22:14 word dq(param($file))
+22:21 newline
+23:3 word bare"done"
+23:7 newline
+24:1 op RBrace
+24:2 newline
+25:1 word bare"backup_file"
+25:13 word dq(param($dir) lit"/app.conf")
+25:28 newline
+26:1 word bare"remove_all"
+26:12 word bare"/tmp/app.old"
+26:25 word bare"/tmp/worker.old"
+26:40 newline

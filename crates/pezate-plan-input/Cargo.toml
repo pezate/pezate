@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-plan-input"
+description = "What the executor and the root helpers share about an approved plan's input: the resolution and its hash, the boot path tables, and the approvers' key reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-plan-model = { path = "../pezate-plan-model" }
+serde = { version = "1.0.195", features = ["derive"] }
+# The diff-backup result files the executor reads.
+serde_json = "1.0.111"
+# Feature `read` only: the approvers' keys and the checked absolute read,
+# written on the rollback host crate's checked opens. Off by default so
+# that the executor's logic crate links no I/O.
+pezate-approval = { path = "../pezate-approval", optional = true }
+pezate-rollback-host = { path = "../pezate-rollback-host", optional = true }
+pezate-safe-open = { path = "../pezate-safe-open", optional = true }
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"], optional = true }
+
+[features]
+# The readers the root helpers use (`signers`, `read_abs`).
+read = ["dep:pezate-approval", "dep:pezate-rollback-host", "dep:pezate-safe-open", "dep:rustix"]
+
+[lints]
+workspace = true

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:73 newline
+4:72 newline
+5:8 newline
+6:1 word bare"e=" sq""
+6:5 newline
+7:1 word bare"f=" dq()
+7:5 newline
+8:1 word bare"x=val"
+8:6 newline
+9:1 word bare"cat"
+9:5 word bare"--"
+9:8 word sq""
+9:11 word dq()
+9:14 word dq(param($e))
+9:19 word dq(param($f))
+9:24 word sq"" dq() sq""
+9:30 newline
+10:1 word bare"cat"
+10:5 word bare"--"
+10:8 word sq"a" dq(lit"b") bare"c"
+10:16 word dq(param($x)) bare"lit"
+10:24 word bare"lit" dq(param($x))
+10:32 word dq(param($x)) sq"-y"
+10:43 word sq"p" dq(param($x)) sq"q"
+10:54 word dq(param($x) param($x))
+10:61 word sq"" dq(param($x)) sq""
+10:69 newline
+11:1 word bare"cat"
+11:5 word bare"--"
+11:8 word dq(lit"a 'b' c")
+11:18 word sq"a \"b\" c"
+11:28 word dq(lit"$x")
+11:34 word dq(lit"a\\b")
+11:41 word sq"it" dq(lit"'") sq"s"
+11:52 word dq(lit"\"q\"")
+11:59 newline
+12:1 word bare"both=" dq(param($x)) sq"-" dq(param($e))
+12:17 newline
+13:1 word bare"cat"
+13:5 word bare"--"
+13:8 word dq(param($both))
+13:15 newline

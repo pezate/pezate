@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool dnf
+tool systemctl
+tool true
+unit restart "sshd.service"
+package check-update "openssh-server"
+package makecache all
+package upgrade "openssl-libs"
+package upgrade all
+flag all_packages

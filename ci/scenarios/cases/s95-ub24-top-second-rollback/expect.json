@@ -1,0 +1,199 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "status-json:warnings-read"
+      ],
+      "paths_absent": [
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted",
+        "status-json:warnings-read"
+      ],
+      "paths_absent": [
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back",
+        "submit-refused:*"
+      ]
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "step0:recorded",
+        "step0:id=5",
+        "step0:path=/",
+        "step0:kind=plain",
+        "step0:matches-root-mount",
+        "default:differs-from-step0",
+        "default:is-rollback-new-default",
+        "helper:rolled_back",
+        "helper:default-before-subvolume",
+        "helper:default-before-id-matches-step0",
+        "helper:new-default-id-is-default",
+        "landing:rollback-result=rolled_back",
+        "landing:new-default-id-recorded",
+        "landing:state-target-matches-log",
+        "landing:state-target-id-matches-log",
+        "landing:root-subvolid-top-level",
+        "landing:subvolid-differs-from-new-default-id",
+        "log-chain:ok",
+        "status-json:warnings-read"
+      ],
+      "paths_absent": [
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back"
+      ]
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "landing:rollback-result=rolled_back",
+        "landing:new-default-id-recorded",
+        "landing:subvolid-matches-new-default-id",
+        "log-chain:ok",
+        "status-json:warnings-read",
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back"
+      ],
+      "paths_absent": [
+        "landing:subvolid-differs-from-new-default-id",
+        "landing:root-subvolid-top-level",
+        "landing:position-code=*"
+      ]
+    },
+    "before_round_2": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "resumed",
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "landing:subvolid-matches-new-default-id",
+        "status-json:warnings-read",
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back"
+      ],
+      "paths_absent": [
+        "landing:root-subvolid-top-level"
+      ]
+    },
+    "after_plan_2": {
+      "paths_present": [
+        "status-json:warnings-read",
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back",
+        "hand-off:stored",
+        "hand-off:reason=restore_point_unavailable",
+        "hand-off:cause=rollback_ineffective_subvol_pinned",
+        "hand-off:cause=next_update_pins",
+        "hand-off:exec-event=1",
+        "planner-said:refusal-read",
+        "planner-said:hand-off-stored",
+        "show-refused:hand_off_not_approvable",
+        "show-hand-off:rc=3",
+        "show-hand-off:stage",
+        "show-hand-off:title",
+        "show-hand-off:id=match",
+        "show-hand-off:why",
+        "show-hand-off:reason=restore_point_unavailable",
+        "show-hand-off:fix",
+        "show-hand-off:view-command",
+        "show-hand-off:fetch-command",
+        "show-hand-off:last=fetch-command"
+      ],
+      "paths_absent": [
+        "planner-said:boot-config-*",
+        "submitted",
+        "submit-refused:*",
+        "planner-said:*-refusal",
+        "planner-said:*-refusal:*",
+        "planner-said:*-fix",
+        "show-refused:shown",
+        "show-hand-off:rc=1",
+        "show-hand-off:rc=0",
+        "show-hand-off:last=empty",
+        "show-hand-off:last=other",
+        "show-hand-off:id=other",
+        "show-hand-off:reasons-unknown",
+        "show-hand-off:reason-bare=*",
+        "show-hand-off:raw-control"
+      ]
+    },
+    "after_settle": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-synth-a.service"
+      ],
+      "paths_present": [
+        "root:is-default",
+        "default:is-rollback-new-default",
+        "landing:rollback-result=rolled_back",
+        "landing:subvolid-matches-new-default-id",
+        "log-chain:ok",
+        "status-json:warnings-read",
+        "status-warning:host_rolled_back_not_applying",
+        "status-text:host-rolled-back-hint",
+        "status-text:rollback-line-rolled-back"
+      ],
+      "paths_absent": [
+        "landing:root-subvolid-top-level"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "state_changed[to=rolling_back]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "snapshot_position",
+    "state_changed[to=rolled_back]",
+    "resumed",
+    "hand_off_stored[outside_scope_count=0,new_packages_count=0]"
+  ],
+  "audit_absent": [
+    "state_changed[to=needs_attention]",
+    "plan_refused",
+    "request_refused[code=host_blocked]",
+    "rollback_result[code=default_unknown]",
+    "rollback_result[code=default_changed]",
+    "rollback_result[code=default_not_recorded]"
+  ],
+  "plan_audit_in_order": [
+    "plan_submitted[plan_id=pp-20261122-0001]",
+    "plan_stored_for_hand_off[plan_id=pp-20261122-0002]"
+  ],
+  "plan_audit_absent": [
+    "submit_failed",
+    "plan_submitted[plan_id=pp-20261122-0002]"
+  ],
+  "audit_chains": true
+}

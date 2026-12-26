@@ -1,0 +1,1 @@
+BOOT_IMAGE=/boot/vmlinuz-7.0.0-43-generic root=UUID=de5c0000-0000-4000-8000-000000000002 ro quiet splash vt.handoff=7

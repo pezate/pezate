@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool chmod
+write exact > dynamic
+write exact chmod dynamic
+read cat "/srv/app/app.conf"
+flag dynamic_path
+flag write_to_code_path

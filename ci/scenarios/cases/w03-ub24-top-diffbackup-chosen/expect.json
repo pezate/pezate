@@ -1,0 +1,237 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_absent": [
+        "lists:image-lists-aside"
+      ],
+      "paths_present": [
+        "lists:dist-aside"
+      ]
+    },
+    "after_dfb_base": {
+      "paths_present": [
+        "status-warning:diff_backup_chosen_over_snapshot",
+        "base:status-chosen-line=yes"
+      ]
+    },
+    "after_dfb_pre_1": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:snapshot-sentence=yes",
+        "show:restore-line=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:snapshot-available=yes",
+        "show-json:notice=fixed-with-snapshot-sentence",
+        "status-warning:diff_backup_chosen_over_snapshot",
+        "approve:notice=yes",
+        "approve:snapshot-sentence=yes",
+        "decline:state-after=pending"
+      ]
+    },
+    "after_dfb_round_1": {
+      "paths_present": [
+        "status:notice=no",
+        "status:snapshot-sentence=no",
+        "reject:rc=0",
+        "pkg:a=1.0",
+        "config:replaced"
+      ],
+      "paths_absent": [
+        "helper:save:code=*"
+      ]
+    },
+    "after_dfb_pre_2": {
+      "state": "pending",
+      "paths_present": [
+        "show-json:restore-backend=snapper",
+        "show-json:diff-backup=none",
+        "show:notice=no",
+        "show:snapshot-sentence=no",
+        "approve:notice=no",
+        "decline:state-after=pending"
+      ],
+      "paths_absent": [
+        "status-warning:diff_backup_chosen_over_snapshot"
+      ]
+    },
+    "after_dfb_round_2": {
+      "paths_present": [
+        "status:notice=no",
+        "reject:rc=0",
+        "pkg:a=1.0",
+        "config:back"
+      ]
+    },
+    "after_dfb_pre_3": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:restore-line=yes",
+        "show:diff-rollback=yes",
+        "show:edits-kept=yes",
+        "show:at-once=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:scope=partial",
+        "show-json:packages=1",
+        "show-json:conffiles=1",
+        "show-json:notice-sha256=set",
+        "show-json:snapshot-available=yes"
+      ]
+    },
+    "after_dfb_mid_3": {
+      "paths_present": [
+        "pkg:a=2.0",
+        "store:plan-dir=yes",
+        "helper:save:code=saved",
+        "tamper:copy=*"
+      ],
+      "paths_absent": [
+        "tamper:copy=none",
+        "helper:save:raw-prefix=yes"
+      ]
+    },
+    "after_run_3": {
+      "state": "needs_attention",
+      "reason": "diff_copy_mismatch",
+      "packages": {
+        "scenario-diff-a": "@TO"
+      }
+    },
+    "after_dfb_round_3": {
+      "paths_present": [
+        "round:state=needs_attention",
+        "round:reason=diff_copy_mismatch",
+        "pkg:a=2.0",
+        "helper:restore:code=diff_copy_mismatch",
+        "status-json:safety-lost=none",
+        "status:rolled-back-line=no",
+        "status:notice=yes",
+        "status:snapshot-sentence=yes",
+        "status:restore-line=yes",
+        "status-json:diff-backup=yes",
+        "status-json:restore-class=rollback_failed",
+        "status:class-line=rollback_failed",
+        "status-list-json:diff-backup=yes",
+        "status-list-json:safety-lost=none",
+        "status-list-json:restore-class=rollback_failed",
+        "resume:rc=1",
+        "resume:refused:host_blocked",
+        "fix:rc=0",
+        "fix:a=1.0",
+        "fix:conf:a=v1",
+        "fix:unit:a=active"
+      ],
+      "paths_absent": [
+        "helper:restore:raw-prefix=yes",
+        "status-json:safety-lost=diff_*",
+        "status-list-json:safety-lost=diff_*"
+      ]
+    },
+    "after_dfb_pre_4": {
+      "state": "pending",
+      "paths_present": [
+        "show:notice=yes",
+        "show:snapshot-sentence=yes",
+        "show:restore-line=yes",
+        "show-json:restore-backend=diff-backup",
+        "show-json:snapshot-available=yes"
+      ]
+    },
+    "after_keep": {
+      "state": "done",
+      "reason": "kept_as_is",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      },
+      "units_active": [
+        "scenario-diff-a.service"
+      ],
+      "paths_present": [
+        "next-plan-before-keep:state=approved",
+        "keep-before-resume:exit=1",
+        "keep-before-resume:refused:host_blocked",
+        "keep:exit=0",
+        "keep:kept",
+        "keep-screen:lead",
+        "keep-screen:title",
+        "keep-screen:procedure=match",
+        "keep-screen:state=needs_attention",
+        "keep-screen:stopped-for=diff_copy_mismatch",
+        "keep-screen:your-reason=fixed_by_hand",
+        "keep-screen:sign-before",
+        "keep-screen:plan-hash",
+        "keep-facts:packages:unchanged",
+        "keep-facts:default:unchanged",
+        "keep-facts:snapper:unchanged",
+        "keep-facts:unit:unchanged",
+        "keep-facts:rollback-events:unchanged",
+        "kept-json:person-reason=fixed_by_hand",
+        "kept-json:stopped-for=diff_copy_mismatch",
+        "kept-json:signer=sha256",
+        "kept-json:second-signer=null",
+        "kept-json:approval-id=hex32",
+        "kept-text:line",
+        "kept-text:last",
+        "keep-after-resume:exit=0",
+        "keep-after-resume:ok"
+      ],
+      "paths_absent": [
+        "keep:refused:*",
+        "keep:second-needed",
+        "keep-screen:no-restore-point-lead",
+        "keep-screen:procedure=other",
+        "keep-facts:*:changed",
+        "kept-json:null",
+        "keep-before-resume:ok",
+        "keep-after-resume:refused:*"
+      ]
+    },
+    "after_run_4": {
+      "state": "rolled_back",
+      "reason": "second_check_failed",
+      "packages": {
+        "scenario-diff-a": "@FROM"
+      }
+    },
+    "after_dfb_round_4": {
+      "paths_present": [
+        "kind=fixed-by-hand",
+        "round:state=rolled_back",
+        "round:reason=second_check_failed",
+        "pkg:a=1.0",
+        "conf:a=v1",
+        "unit:a=active",
+        "helper:save:code=saved",
+        "helper:restore:code=restored",
+        "status:rolled-back-line=yes",
+        "status:notice=yes",
+        "status:snapshot-sentence=yes",
+        "status-json:diff-backup=yes",
+        "status-json:safety-lost=none",
+        "status-json:restore-class=null",
+        "status:class-line=none",
+        "status-list-json:diff-backup=yes",
+        "status-list-json:restore-class=null"
+      ],
+      "paths_absent": [
+        "helper:save:raw-prefix=yes",
+        "helper:restore:raw-prefix=yes"
+      ]
+    }
+  },
+  "audit_absent": [
+    "snapshot_recorded",
+    "keep_refused[code=keep_state_not_allowed]"
+  ],
+  "audit_in_order": [
+    "state_changed[to=needs_attention,reason=diff_copy_mismatch]",
+    "request_refused[code=host_blocked]",
+    "keep_issued[op=show_keep,state=needs_attention,reason=diff_copy_mismatch,person_reason=fixed_by_hand]",
+    "keep_as_is[op=keep,from=needs_attention,person_reason=fixed_by_hand,reason=diff_copy_mismatch]",
+    "state_changed[from=needs_attention,to=done,reason=kept_as_is]",
+    "resumed",
+    "state_changed[to=rolled_back,reason=second_check_failed]"
+  ]
+}

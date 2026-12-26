@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/etc/app/app.conf'
+readonly v4='reload'
+readonly v6='3'
+readonly v7='/etc/app'
+readonly v8='1'
+readonly v9='app'
+readonly v10='/run/app.pid'
+readonly v11='/etc/app/disabled'
+readonly v12='-1'
+readonly v13='10'
+readonly v14='0'
+v1="${v2}"
+v3="${v4}"
+v5="${v6}"
+if [[ -f "${v1}" && ! -L "${v1}" ]]; then
+  true
+fi
+[[ -z "${v3}" || ( -d "${v7}" && -r "${v1}" ) ]] || exit "${v8}"
+[[ "${v3}" == "${v4}" ]] && systemctl "${v4}" "${v9}"
+[[ "${v3}" != "${v1}" ]]
+[[ -e "${v10}" ]] || [[ -s "${v1}" ]]
+[ -s "${v1}" ]
+[ ! -e "${v11}" ]
+test -n "${v3}"
+test "${v3}" == "${v4}"
+[[ "${v5}" -ge "${v8}" && "${v5}" -lt "${v12}" ]] || true
+[ "${v5}" -ne "${v13}" ]
+test "${v14}" -eq "${?}"
+while [[ "${v5}" -gt "${v14}" ]]; do
+  v5="${v14}"
+done

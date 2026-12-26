@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='/opt/pezate-test/releases/2026-12-09/build-41l7/verified-by-reviewer/marker'
+readonly v4='/opt/pezate-test/releases/2026-12-09/build-4117/verified-by-reviewer/marker'
+v1="${v2}"
+v3="${v4}"
+cat -- "${v1}"
+touch -- "${v3}"

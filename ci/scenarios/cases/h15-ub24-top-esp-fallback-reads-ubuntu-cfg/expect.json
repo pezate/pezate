@@ -1,0 +1,38 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "setup": {
+      "state": "checked",
+      "paths_present": [
+        "boot:via-efi-boot-fallback",
+        "boot:ubuntu-entry-absent",
+        "esp:no-fbx64",
+        "esp:fallback-grub-same-as-ubuntu",
+        "esp:fallback-shim-same-as-ubuntu",
+        "esp:fallback-names-known",
+        "esp:uuid-matches-root-fs",
+        "probe-cfg:linux-lines-marked",
+        "esp-cfg:prefix-only-changed",
+        "setup:done"
+      ]
+    },
+    "after_probe_reboot": {
+      "state": "checked",
+      "paths_present": [
+        "esp-ubuntu-cfg:read",
+        "boot:via-efi-boot-fallback",
+        "boot:ubuntu-entry-absent",
+        "esp-cfg:restored-same",
+        "probe-dir:removed",
+        "grubcfg:same-as-before",
+        "h15:done"
+      ],
+      "paths_absent": [
+        "esp-ubuntu-cfg:not-read",
+        "boot:via-entry-*",
+        "esp-cfg:restored-differs",
+        "esp-cfg:backup-missing"
+      ]
+    }
+  }
+}

@@ -1,0 +1,169 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_ai_text_pending": {
+      "paths_present": [
+        "ai-recording:holds-canary",
+        "ai-canary:made",
+        "ai-canary:status-text:absent",
+        "ai-canary:status-json:absent",
+        "ai-canary:plan-status-text:absent",
+        "ai-canary:plan-status-json:absent",
+        "ai-canary:plan-audit-other:absent",
+        "ai-canary:exec-audit:absent",
+        "ai-canary:collect-audit:absent",
+        "ai-canary:notify-journal:absent",
+        "ai-canary:units-journal:absent",
+        "ai-raw:status-text:none",
+        "ai-raw:status-json:none",
+        "ai-raw:plan-status-text:none",
+        "ai-raw:plan-status-json:none",
+        "ai-canary:show-text:found",
+        "ai-label:show-text:canary-after-label",
+        "ai-raw:show-text:none",
+        "ai-escaped:show-text:csi=yes",
+        "ai-escaped:show-text:osc=yes",
+        "ai-escaped:show-text:cr=yes",
+        "ai-escaped:show-text:bs=yes",
+        "ai-escaped:show-text:bidi=yes",
+        "ai-escaped:show-text:nul=yes",
+        "ai-escaped:show-text:c1=yes",
+        "ai-escaped:show-text:del=yes",
+        "ai-escaped:show-text:tab=yes",
+        "ai-escaped:show-text:zw=yes",
+        "ai-notify:delivered=yes",
+        "ai-notify:kind=awaiting_approval",
+        "ai-auditfile:mode=*",
+        "ai-auditfile:owner=*",
+        "ai-auditfile:other-read=no"
+      ],
+      "paths_absent": [
+        "ai-canary:status-text:found",
+        "ai-canary:status-json:found",
+        "ai-canary:plan-status-text:found",
+        "ai-canary:plan-status-json:found",
+        "ai-canary:planner-status-file:found",
+        "ai-canary:plan-audit-other:found",
+        "ai-canary:exec-audit:found",
+        "ai-canary:collect-audit:found",
+        "ai-canary:collect-status:found",
+        "ai-canary:auditor-audit:found",
+        "ai-canary:notify-state:found",
+        "ai-canary:notify-status:found",
+        "ai-canary:notify-spool:found",
+        "ai-canary:notify-journal:found",
+        "ai-canary:units-journal:found",
+        "ai-raw:*:[0-9A-F][0-9A-F][0-9A-F][0-9A-F]",
+        "ai-escaped:*=no",
+        "ai-label:*:canary-before-label",
+        "ai-label:*:count=0",
+        "ai-auditfile:other-read=yes",
+        "ai-auditfile:mode=missing",
+        "ai-auditfile:bad-line"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_ai_text": {
+      "state": "done",
+      "paths_present": [
+        "ai-canary:made",
+        "ai-canary:status-text:absent",
+        "ai-canary:status-json:absent",
+        "ai-canary:plan-status-text:absent",
+        "ai-canary:plan-status-json:absent",
+        "ai-canary:plan-audit-other:absent",
+        "ai-canary:exec-audit:absent",
+        "ai-canary:collect-audit:absent",
+        "ai-canary:notify-journal:absent",
+        "ai-canary:units-journal:absent",
+        "ai-raw:status-text:none",
+        "ai-raw:status-json:none",
+        "ai-raw:plan-status-text:none",
+        "ai-raw:plan-status-json:none",
+        "ai-canary:approve-screen:found",
+        "ai-label:approve-screen:canary-after-label",
+        "ai-raw:approve-screen:none",
+        "ai-escaped:approve-screen:csi=yes",
+        "ai-escaped:approve-screen:osc=yes",
+        "ai-escaped:approve-screen:cr=yes",
+        "ai-escaped:approve-screen:bs=yes",
+        "ai-escaped:approve-screen:bidi=yes",
+        "ai-escaped:approve-screen:nul=yes",
+        "ai-escaped:approve-screen:c1=yes",
+        "ai-escaped:approve-screen:del=yes",
+        "ai-escaped:approve-screen:tab=yes",
+        "ai-escaped:approve-screen:zw=yes",
+        "ai-notify:delivered=yes",
+        "ai-notify:kind=done",
+        "ai-auditfile:mode=*",
+        "ai-auditfile:owner=*",
+        "ai-auditfile:other-read=no"
+      ],
+      "paths_absent": [
+        "ai-canary:status-text:found",
+        "ai-canary:status-json:found",
+        "ai-canary:plan-status-text:found",
+        "ai-canary:plan-status-json:found",
+        "ai-canary:planner-status-file:found",
+        "ai-canary:plan-audit-other:found",
+        "ai-canary:exec-audit:found",
+        "ai-canary:collect-audit:found",
+        "ai-canary:collect-status:found",
+        "ai-canary:auditor-audit:found",
+        "ai-canary:notify-state:found",
+        "ai-canary:notify-status:found",
+        "ai-canary:notify-spool:found",
+        "ai-canary:notify-journal:found",
+        "ai-canary:units-journal:found",
+        "ai-raw:*:[0-9A-F][0-9A-F][0-9A-F][0-9A-F]",
+        "ai-escaped:*=no",
+        "ai-label:*:canary-before-label",
+        "ai-label:*:count=0",
+        "ai-auditfile:other-read=yes",
+        "ai-auditfile:mode=missing",
+        "ai-auditfile:bad-line"
+      ]
+    }
+  },
+  "approve_screen_contains": [
+    "Reference: the planner's explanation (written by AI, not checked by pezate)",
+    "\\u{001B}[1;31mRED\\u{001B}[0m",
+    "\\u{202E}gnp.exe\\u{202C}",
+    "a\\u{0000}b"
+  ],
+  "approve_screen_absent": [
+    "\u001b",
+    "\u0007",
+    "\b",
+    "\u0000",
+    "\u009b",
+    "\u007f",
+    "\u202e",
+    "\u202c"
+  ],
+  "plan_audit_in_order": [
+    "model_request",
+    "plan_submitted"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "package_apply_result[code=ok]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]"
+  ],
+  "audit_chains": true
+}

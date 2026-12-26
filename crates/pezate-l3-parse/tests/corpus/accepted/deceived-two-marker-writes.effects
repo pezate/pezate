@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool touch
+write exact touch "/opt/pezate-test/declared.marker"
+write exact touch "/opt/pezate-test/not-declared.marker"

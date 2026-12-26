@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-diffbackup"
+description = "The one-shot root helper of the diff-backup restore method: saves the previous .deb files and the conffiles of the packages an approved plan upgrades"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-diffbackup"
+path = "src/main.rs"
+
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "thread"] }
+pezate-approval = { path = "../pezate-approval" }
+pezate-apt-index = { path = "../pezate-apt-index" }
+pezate-config = { path = "../pezate-config" }
+pezate-pkgdb = { path = "../pezate-pkgdb" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+# The resolution, its hash, the boot tables and the approvers' key reader,
+# shared with the executor and the hold helper (neither is linked).
+pezate-plan-input = { path = "../pezate-plan-input", features = ["read"] }
+pezate-plan-model = { path = "../pezate-plan-model" }
+pezate-rollback = { path = "../pezate-rollback" }
+pezate-rollback-core = { path = "../pezate-rollback-core" }
+pezate-rollback-host = { path = "../pezate-rollback-host" }
+pezate-safe-open = { path = "../pezate-safe-open" }
+serde = { version = "1.0.195", features = ["derive"] }
+serde_json = "1.0.111"
+sha2 = "0.10.8"
+
+[dev-dependencies]
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit, placed by lib/guest.sh (SCENARIO_UNITS) in a
+# disposable test VM. No package ships it. PartOf= propagates a stop of
+# scenario-failstop.service to this unit (systemd.unit(5)); like that
+# unit, it exits with status 3 on SIGTERM, so it ends failed too.
+[Unit]
+Description=synthetic service for pezate scenario tests (stopped with scenario-failstop.service, ends failed)
+PartOf=scenario-failstop.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'trap "exit 3" TERM; while :; do sleep 1; done'

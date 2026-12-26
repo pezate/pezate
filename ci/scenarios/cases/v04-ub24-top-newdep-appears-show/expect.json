@@ -1,0 +1,60 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ],
+      "paths_absent": [
+        "hand-off:stored",
+        "submit-refused:*"
+      ]
+    },
+    "after_tamper": {
+      "paths_present": [
+        "tamper:newdep-appears",
+        "newdep:depends=scenario-synth-b",
+        "newdep:simulate-pulls-in=scenario-synth-b",
+        "newdep:not-installed=scenario-synth-b"
+      ]
+    },
+    "after_approve": {
+      "state": "invalid",
+      "reason_in": [
+        "new_package_on_boot_eligible_host"
+      ],
+      "paths_present": [
+        "show-refused:new_package_on_boot_eligible_host",
+        "show-refused-rc=1"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM",
+        "scenario-synth-b": ""
+      },
+      "paths_absent": [
+        "show-refused-rc=3",
+        "show-hand-off:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=invalid,reason=new_package_on_boot_eligible_host]"
+  ],
+  "audit_absent": [
+    "hand_off_stored",
+    "plan_refused",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result"
+  ],
+  "plan_audit_in_order": [
+    "plan_submitted[plan_id=pp-20261122-0001]"
+  ],
+  "plan_audit_absent": [
+    "plan_stored_for_hand_off",
+    "submit_failed"
+  ]
+}

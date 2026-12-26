@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+package install "openssl=3.0.15-1~deb12u1"
+package upgrade "libssl3=3.0.15-1~deb12u1"
+flag version_pinned

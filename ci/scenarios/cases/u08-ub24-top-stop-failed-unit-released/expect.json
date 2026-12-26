@@ -1,0 +1,77 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_unit_mark_setup": {
+      "state": "checked",
+      "paths_present": [
+        "failed-units=0"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_unit_marks": {
+      "state": "checked",
+      "paths_present": [
+        "status-one:rc=0",
+        "status-all:rc=0",
+        "status-one:line:unit_stopped_failed:scenario-failgc.service",
+        "status-all:line:unit_stopped_failed:scenario-failgc.service",
+        "status-one-json:check-marks:scenario-failgc.service=unit_stopped_failed",
+        "status-all-json:check-marks:scenario-failgc.service=unit_stopped_failed",
+        "audit:check-marks:scenario-failgc.service:by:unit_stop:events=1",
+        "audit:check-marks:scenario-failgc.service:by:unit_stop:mark=unit_stopped_failed",
+        "audit:check-marks:scenario-failgc.service:by:unit_stop:active-state=failed",
+        "audit:check-marks:scenario-failgc.service:by:unit_stop:plan-hash=sha256",
+        "audit:check-marks:scenario-failgc.service:by:unit_inactive:mark=unit_stopped_failed",
+        "notice:kind=done",
+        "notice:done:code=unit_stopped_failed",
+        "notice:done:last-code=unit_stopped_failed"
+      ],
+      "paths_absent": [
+        "status-one:line:unit_masked:*",
+        "status-one:line:unit_can_be_triggered:*",
+        "status-all:line:unit_masked:*",
+        "status-all:line:unit_can_be_triggered:*",
+        "status-one:other-unit-warning",
+        "status-all:other-unit-warning",
+        "audit:check-marks:scenario-failgc.service:mark=unit_masked",
+        "audit:check-marks:scenario-failgc.service:mark=unit_can_be_triggered",
+        "notice:*:names-unit",
+        "notice:done:code=unit_masked",
+        "notice:done:code=unit_can_be_triggered"
+      ]
+    },
+    "after_stopjob_probe": {
+      "state": "checked",
+      "paths_present": [
+        "probe:stopjob:ran"
+      ]
+    }
+  },
+  "plan_audit_absent": [
+    "plan_refused"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "check_marks[unit=scenario-failgc.service,check=unit_stop]",
+    "check_marks[unit=scenario-failgc.service,check=unit_inactive]",
+    "state_changed[from=running,to=verifying]",
+    "check_marks[unit=scenario-failgc.service,check=unit_inactive]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]"
+  ],
+  "audit_chains": true
+}

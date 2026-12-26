@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#
+# Configuration for cargo-about, which writes the license texts of the
+# third-party crates into packaging/THIRD_PARTY_NOTICES, which is committed
+# and shipped in the packages (see packaging/README, "Release package",
+# and the third-party-notices job in .github/workflows/ci.yml).
+# Written from the cargo-about documentation (generate/config).
+#
+# accepted: the licenses that may satisfy a crate's license expression,
+# in priority order (for "MIT OR Apache-2.0" only the first accepted one
+# is used). This is the same set as spdx_allowed in ci/check.sh; keep
+# the two in step. LLVM-exception is not listed: it is an exception, and
+# every crate that uses it offers plain Apache-2.0 or MIT as well.
+# Apache-2.0 comes first, so a dual-licensed crate is taken under the
+# same license as pezate itself.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "Unlicense",
+    "bzip2-1.0.6",
+]
+
+# Only what the Linux packages link: no crates that are only reachable
+# through cfg() for other systems, no build-only and no dev-only crates.
+# Only amd64 is built for now. The NOTICE collector in
+# build-release-deb.sh covers the build host's platform only
+# (--filter-platform), so add a target here together with the matching
+# package build, never alone.
+targets = [
+    "x86_64-unknown-linux-gnu",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# The workspace's own crates are not published (publish = false); their
+# license is the LICENSE and NOTICE of this repository.
+private = { ignore = true }

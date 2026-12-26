@@ -1,0 +1,39 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_loadunit": {
+      "state": "checked",
+      "paths_present": [
+        "control:new-job",
+        "loadunit:fresh1:before-not-loaded",
+        "loadunit:stopped:call=ok",
+        "loadunit:stopped:load-state=loaded",
+        "loadunit:stopped:active-state=inactive",
+        "loadunit:stopped:job=none",
+        "loadunit:stopped:no-job-listed",
+        "loadunit:stopped:no-new-job",
+        "loadunit:fresh:call=ok",
+        "loadunit:fresh:load-state=loaded",
+        "loadunit:fresh:active-state=inactive",
+        "loadunit:fresh:job=none",
+        "loadunit:fresh:no-job-listed",
+        "loadunit:fresh:no-new-job",
+        "loadunit:missing:call=ok",
+        "loadunit:missing:load-state=not-found",
+        "loadunit:missing:active-state=inactive",
+        "loadunit:missing:job=none",
+        "loadunit:missing:no-job-listed",
+        "loadunit:missing:no-new-job"
+      ],
+      "paths_absent": [
+        "loadunit:*:call=error",
+        "loadunit:*:call=bad-reply",
+        "loadunit:*:job=queued",
+        "loadunit:*:job-listed",
+        "loadunit:*:active-state=active",
+        "loadunit:*:active-state=activating",
+        "loadunit:*:njobs=unreadable"
+      ]
+    }
+  }
+}

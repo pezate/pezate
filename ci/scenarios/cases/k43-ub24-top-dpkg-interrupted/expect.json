@@ -1,0 +1,177 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_dpkg_break": {
+      "state": "approved",
+      "paths_present": [
+        "dpkg-break:unpacked",
+        "dpkg-break:probe-status=unpacked",
+        "dpkg-audit:lists=yes"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason": "dpkg_interrupted",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "attention-lines=0",
+        "attention-one:none"
+      ],
+      "paths_absent": [
+        "attention-line:*",
+        "attention-one:recovery_required:*",
+        "attention-one:rollback_failed:*",
+        "attention-one:state_unknown:*"
+      ]
+    },
+    "after_dpkg_fix": {
+      "state": "invalid",
+      "paths_present": [
+        "dpkg-text:all=yes",
+        "dpkg-text:one=yes",
+        "unreadable-text:all=no",
+        "unreadable-text:one=no",
+        "fix:unpacked",
+        "snapshots:unchanged",
+        "target:unchanged",
+        "audit:no-new-step",
+        "dpkg-audit:clean"
+      ]
+    },
+    "after_dpkg_break_2": {
+      "state": "approved",
+      "paths_present": [
+        "dpkg-break:updates-entry"
+      ]
+    },
+    "after_run_2": {
+      "state": "invalid",
+      "reason": "dpkg_interrupted",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    },
+    "after_dpkg_fix_2": {
+      "state": "invalid",
+      "paths_present": [
+        "dpkg-text:all=yes",
+        "dpkg-text:one=yes",
+        "unreadable-text:all=no",
+        "unreadable-text:one=no",
+        "configure-a:rc=0",
+        "configure-a:kept",
+        "fix:updates-entry",
+        "snapshots:unchanged",
+        "target:unchanged",
+        "audit:no-new-step",
+        "dpkg-audit:clean"
+      ]
+    },
+    "after_dpkg_break_3": {
+      "state": "approved",
+      "paths_present": [
+        "dpkg-break:updates-mode"
+      ]
+    },
+    "after_run_3": {
+      "state": "invalid",
+      "reason": "dpkg_updates_unreadable",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    },
+    "after_dpkg_fix_3": {
+      "state": "invalid",
+      "paths_present": [
+        "dpkg-text:all=no",
+        "dpkg-text:one=no",
+        "unreadable-text:all=yes",
+        "unreadable-text:one=yes",
+        "fix:updates-mode",
+        "snapshots:unchanged",
+        "target:unchanged",
+        "audit:no-new-step",
+        "dpkg-audit:clean"
+      ]
+    },
+    "before_kill": {
+      "state": "rolling_back",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_kill": {
+      "paths_present": [
+        "exec:killed",
+        "exec:not-restarted",
+        "rollback-helper:stopped-before-exec",
+        "default:unchanged-at-kill"
+      ]
+    },
+    "after_restart": {
+      "state": "needs_attention",
+      "reason": "rollback_interrupted",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "units_active": [
+        "pezated-exec.service"
+      ],
+      "paths_present": [
+        "status-text:paused",
+        "attention-lines=1",
+        "attention-line:plan:state_unknown:fixed",
+        "attention-one:state_unknown:fixed",
+        "attention-journal:state_unknown:fixed",
+        "attention-audit:state_unknown:fixed",
+        "unattended-upgrades:installed"
+      ],
+      "paths_absent": [
+        "attention-line:other:*",
+        "attention-line:unparsed",
+        "attention-line:plan:recovery_required:*",
+        "attention-line:plan:rollback_failed:*",
+        "attention-line:*:other-text",
+        "attention-one:*:other-text",
+        "attention-journal:*:other-text",
+        "attention-journal:no-class",
+        "attention-audit:no-class",
+        "attention-audit:*:other-text"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=invalid,reason=dpkg_interrupted]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=invalid,reason=dpkg_interrupted]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=invalid,reason=dpkg_updates_unreadable]",
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[to=rolling_back]",
+    "restore_started",
+    "state_changed[from=rolling_back,to=needs_attention,reason=rollback_interrupted,restore_class=state_unknown]",
+    "paused",
+    "daemon_start"
+  ],
+  "audit_absent": [
+    "rollback_result",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]",
+    "state_changed[to=done]",
+    "state_changed[to=invalid,restore_class=state_unknown]"
+  ],
+  "approve_screen_contains": [
+    "updates installed automatically since the snapshot (for example by unattended-upgrades)"
+  ],
+  "audit_chains": true
+}

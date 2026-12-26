@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (x04): automatic approval
+# asked for on a host declared PL0, with the default restore backend
+# (snapper) and rollback mode (auto). The packages are the synthetic ones
+# of lib/secrepo_guest.sh.
+[allow]
+packages = ["pzt-sec-demo", "pzt-sec-demo-all"]
+packages_all_security = false
+units = []
+
+[approval]
+mode = "auto-low-risk"
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Short, so the scenario does not wait the default five minutes.
+second_check_after = "30s"
+
+[repositories]
+# The synthetic repositories are served from /srv/pzt-sec/<variant>
+# through apt's copy: method; apt names their lists _srv_pzt-sec_...
+official = ["_srv_pzt-sec_"]
+
+[host]
+protection_level = "PL0"

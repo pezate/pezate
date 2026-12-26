@@ -1,0 +1,127 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pause": {
+      "paths_present": [
+        "paused"
+      ]
+    },
+    "before_config_edit": {
+      "state": "approved"
+    },
+    "after_config_edit": {
+      "state": "invalid",
+      "reason_in": [
+        "restore_backend_changed_since_approval"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-edit:pezate-edit.toml",
+        "config-apply:exit=0",
+        "exec-state:active=active",
+        "exec-journal:restore_backend_changed",
+        "exec-journal:restore_backend_changed:priority=3",
+        "exec-journal:restore_backend_changed:from=snapper",
+        "exec-journal:restore_backend_changed:to=none",
+        "exec-journal:restore_backend_changed:invalidated=1",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged",
+        "audit-count:snapshot_recorded=0",
+        "audit-count:config_lowered=1",
+        "status-warning:backend_none_not_ready"
+      ],
+      "paths_absent": [
+        "config-apply:refused:*",
+        "exec-refused:*",
+        "exec-state:active=failed",
+        "exec-journal:restore_backend_changed:raw-prefix",
+        "snapper:changed",
+        "btrfs-snapshots:changed"
+      ]
+    },
+    "before_round_2": {
+      "state": "invalid",
+      "reason_in": [
+        "restore_backend_changed_since_approval"
+      ]
+    },
+    "before_config_edit_2": {
+      "state": "approved"
+    },
+    "after_config_edit_2": {
+      "state": "invalid",
+      "reason_in": [
+        "restore_backend_changed_since_approval"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "config-edit:pezate-edit_2.toml",
+        "config-apply:exit=0",
+        "exec-state:active=active",
+        "exec-journal:restore_backend_changed",
+        "exec-journal:restore_backend_changed:priority=3",
+        "exec-journal:restore_backend_changed:from=none",
+        "exec-journal:restore_backend_changed:to=snapper",
+        "exec-journal:restore_backend_changed:invalidated=1",
+        "snapper:unchanged",
+        "btrfs-snapshots:unchanged",
+        "audit-count:snapshot_recorded=0",
+        "audit-count:config_lowered=1"
+      ],
+      "paths_absent": [
+        "config-apply:refused:*",
+        "exec-refused:*",
+        "exec-state:active=failed",
+        "exec-journal:restore_backend_changed:raw-prefix",
+        "snapper:changed",
+        "btrfs-snapshots:changed",
+        "status-warning:backend_none_not_ready"
+      ]
+    },
+    "after_run_2": {
+      "state": "invalid",
+      "reason_in": [
+        "restore_backend_changed_since_approval"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0",
+        "audit-count:config_lowered=1"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[restore_backend=snapper]",
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "state_changed[from=approved,to=invalid,reason=restore_backend_changed_since_approval]",
+    "daemon_start[restore_backend=none]",
+    "restore_backend_changed[from=snapper,to=none,invalidated_count=1]",
+    "config_lowered",
+    "resumed",
+    "plan_accepted",
+    "paused",
+    "state_changed[to=approved]",
+    "state_changed[from=approved,to=invalid,reason=restore_backend_changed_since_approval]",
+    "daemon_start[restore_backend=snapper]",
+    "restore_backend_changed[from=none,to=snapper,invalidated_count=1]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "state_changed[reason=backend_none_not_ready]",
+    "protection_level_changed"
+  ],
+  "audit_chains": true
+}

@@ -1,0 +1,69 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_not_planned": {
+      "paths_present": [
+        "show-text:not-planned-headings=0",
+        "show-text:not-planned-absent",
+        "show-text:ai-text-shown",
+        "show-json:not-planned-absent",
+        "plan-audit:not-planned-events=0"
+      ],
+      "paths_absent": [
+        "show-text:not-planned-heading",
+        "show-text:not-planned-line:*",
+        "show-json:warning=affected_not_planned",
+        "show-json:not-planned-total=*",
+        "show-json:not-planned-pkg=*",
+        "plan-audit:not-planned:*"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO",
+        "scenario-synth-b": "1.1"
+      }
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolling_back]",
+    "state_changed[to=invalid]"
+  ],
+  "plan_audit_first": "audit_genesis_created",
+  "plan_audit_in_order": [
+    "plan_made",
+    "plan_submitted"
+  ],
+  "plan_audit_absent": [
+    "affected_not_planned"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "AI-TEXT-CANARY-D1"
+  ],
+  "approve_screen_absent": [
+    "== Affected packages not in this plan ==",
+    "pezate found these packages affected by vulnerabilities that have a fix. This plan does not update them, so they stay vulnerable after it runs.",
+    "The full list is in the planner's audit log (event affected_not_planned). As root: grep affected_not_planned /var/lib/pezate/audit.jsonl",
+    "  scenario-synth-a  open CVEs: 1",
+    "  scenario-synth-b  open CVEs: 1"
+  ],
+  "collect_audit_in_order": [
+    "collect_started",
+    "source_read[source=ubuntu-usn]",
+    "feed_written[source=ubuntu-usn]"
+  ],
+  "collect_audit_absent": [
+    "source_refused",
+    "feed_failed"
+  ]
+}

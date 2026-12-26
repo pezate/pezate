@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v1='/srv/app/app.service'
+readonly v2='/etc/systemd/system'
+readonly v3='/srv/app/app-cleanup'
+readonly v4='/etc/cron.d/app-cleanup'
+readonly v5='/srv/app/lib'
+readonly v6='/usr/lib'
+readonly v7='/etc/profile.d/app.sh'
+readonly v8='/etc/app-profile.sh'
+readonly v9='/usr/local/bin/app'
+readonly v10='/srv/app/bin-app'
+cp -p -- "${v1}" "${v2}"
+mv -- "${v3}" "${v4}"
+cp -rT -- "${v5}" "${v6}"
+ln -sT -- "${v7}" "${v8}"
+ln -s -- "${v9}" "${v10}"

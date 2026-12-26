@@ -1,0 +1,74 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_pkx_arm": {
+      "state": "approved",
+      "paths_present": [
+        "pkx:monitor:started",
+        "pkx-arm:idle",
+        "pkx:fault:watcher-started",
+        "pkx:idle:documented=yes",
+        "pkx:idle:shutdown-timeout=5"
+      ]
+    },
+    "after_pkx_facts": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "pkx:dpkg-audit:clean",
+        "pkx:dpkg-updates:empty",
+        "pkx:pm-proc:none",
+        "pkx:dpkg-status:install-ok-installed",
+        "pkx:bus:format=json",
+        "pkx:fault:watcher-ended",
+        "pkx:fault:trigger=seen",
+        "pkx:fault:executor-pid=found",
+        "pkx:fault:stopped=yes",
+        "pkx:fault:snapshot-before-stop=no",
+        "pkx:fault:owner-gone=yes",
+        "pkx:fault:continued=yes",
+        "pkx:fault:result=seen",
+        "pkx:fault:result-code=ok",
+        "pkx:bus:owner:lost-between-simulate-and-apply=yes",
+        "pkx:bus:owner:gained-between-simulate-and-apply=yes",
+        "pkx:bus:owner:apply-same-daemon-as-simulate=no",
+        "pkx:bus:owner:lost-during-apply=no",
+        "pkx:apply-result:count=1",
+        "pkx:apply:code=ok",
+        "pkx:apply:started=true",
+        "pkx:apply:settled=true",
+        "pkx:apply:cancel-asked=false",
+        "pkx:bus:apply:count=1",
+        "pkx:bus:simulate:count=1",
+        "pkx:bus:apply:flags=2",
+        "pkx:bus:apply:hint=interactive=false",
+        "pkx:bus:apply:exit=1",
+        "pkx:unexpected:none"
+      ],
+      "paths_absent": [
+        "pkx:bus:apply:count=[02-9]*",
+        "pkx:bus:apply:error-code=*",
+        "pkx:bus:apply:call-error=*",
+        "pkx:bus:apply:cancel-called"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "state_changed[to=running]",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=needs_attention]",
+    "state_changed[to=invalid]",
+    "state_changed[to=rolling_back]"
+  ],
+  "audit_chains": true
+}

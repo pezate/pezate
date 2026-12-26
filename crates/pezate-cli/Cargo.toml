@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-cli"
+description = "The pezate command: show procedures, approve them with an SSH key, in one or two stages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate"
+path = "src/main.rs"
+
+[dependencies]
+pezate-approval = { path = "../pezate-approval" }
+# `pezate audit` checks the executor's log with the same verify code
+# the executor writes it with (no new outside crate: its own
+# dependencies are already this crate's).
+pezate-auditlog = { path = "../pezate-auditlog" }
+# `pezate status` checks [ai] with the planner's own rules
+# (`pezate_config::ai::check`) and looks at the AI key file's owner and
+# mode without opening it (`ai_key_file`, feature `secret-files`). No new
+# outside crate: its dependencies are already this crate's.
+pezate-config = { path = "../pezate-config", features = ["secret-files"] }
+pezate-exec = { path = "../pezate-exec" }
+pezate-ipc = { path = "../pezate-ipc" }
+# The setup entry's notice in the chosen language: the built-in tables
+# (standard library only; nothing is read at run time).
+pezate-i18n = { path = "../pezate-i18n" }
+pezate-pkgver = { path = "../pezate-pkgver" }
+# `plan-status`: the planner's status file, read for the planner's part.
+pezate-plan-model = { path = "../pezate-plan-model", features = ["collect-status", "plan-status"] }
+pezate-render = { path = "../pezate-render" }
+# `pezate integrity` opens the scanner's files through pezate-safe-open
+# (O_NOFOLLOW | O_NONBLOCK, so a link is refused and a FIFO swapped in
+# cannot block the command); its API takes rustix's flag types.
+pezate-safe-open = { path = "../pezate-safe-open" }
+# `net`: `pezate audit` takes the uid that served the executor's socket
+# (SO_PEERCRED) and uses the answer only from the log directory's owner.
+# `process` and `termios`: the setup entry asks whether it runs as root
+# (geteuid) and drops typed-ahead input before it executes sudo
+# (tcflush). Features of the same crate, no new crate.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "net", "process", "termios"] }
+serde = "1.0.195"
+serde_json = "1.0.111"
+
+[dev-dependencies]
+# Only to check that the files the scanner writes are the ones read here.
+pezated-scan = { path = "../pezated-scan" }
+# Only to check the copied rollback helper deadline against the executor's,
+# and that the executor's deadlines for `check` fit the read timeout.
+pezate-exec-host = { path = "../pezate-exec-host" }
+# Only to check that the setup entry's language values, fixed line and
+# TERM rule are the root launcher's, and that their exit statuses differ.
+pezate-setup-root = { path = "../pezate-setup-root" }
+ssh-key = { version = "0.6", default-features = false, features = ["alloc", "ed25519"] }
+# Only to check that the limit of CVEs status names is the collector's
+# (the feed format is not linked into the binary).
+pezate-plan-model = { path = "../pezate-plan-model", features = ["feed"] }
+
+[lints]
+workspace = true

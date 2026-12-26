@@ -1,0 +1,39 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_run": {
+      "state": "needs_attention",
+      "reason_in": [
+        "rollback_manual_required"
+      ],
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "units_active": [
+        "scenario-reload-fails.service"
+      ],
+      "paths_present": [
+        "unit-state:scenario-reload-fails.service=active"
+      ],
+      "paths_absent": [
+        "job:scenario-reload-fails.service:*"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "step_started[step=2]",
+    "state_changed[from=running,to=needs_attention,failure=job_failed]"
+  ],
+  "audit_absent": [
+    "step_started[step=3]",
+    "state_changed[to=verifying]",
+    "state_changed[to=rolling_back]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

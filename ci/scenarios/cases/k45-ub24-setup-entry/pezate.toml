@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (k45).
+[allow]
+packages = ["nginx", "nginx-common"]
+packages_all_security = false
+units = ["nginx.service"]
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Short, so the scenario does not wait the default five minutes.
+second_check_after = "30s"
+
+[repositories]
+# The test repositories stand in for the official archive in these
+# scenarios. The image serves them from /srv/pezate-test/<name> in the
+# dists/ layout; apt names their lists from that path (to be checked on
+# the first VM run).
+official = ["_srv_pezate-test_"]
+
+# No [host] table: the protection level is not declared, so the
+# first-time setup asks it after the model (the front runs answer 1,
+# Protect-0). Nothing in this case writes the file.

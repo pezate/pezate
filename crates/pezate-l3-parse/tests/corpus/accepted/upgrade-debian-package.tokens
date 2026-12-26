@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:76 newline
+4:51 newline
+5:1 word bare"set"
+5:5 word bare"-euo"
+5:10 word bare"pipefail"
+5:18 newline
+6:1 word bare"export"
+6:8 word bare"DEBIAN_FRONTEND=noninteractive"
+6:39 word bare"LC_ALL=C.UTF-8"
+6:53 newline
+7:1 word bare"apt-get"
+7:9 word bare"update"
+7:16 word bare"-q"
+7:18 newline
+8:1 word bare"apt-get"
+8:9 word bare"install"
+8:17 word bare"-y"
+8:20 word bare"--only-upgrade"
+8:35 word bare"openssl"
+8:43 word bare"libssl3"
+8:50 newline
+9:1 word bare"dpkg"
+9:6 word bare"-s"
+9:9 word bare"openssl"
+9:17 redir Out
+9:19 word bare"/var/lib/app/openssl-status"
+9:46 newline
+10:1 word bare"dpkg"
+10:6 word bare"--compare-versions"
+10:25 word bare"3.0.15-1"
+10:34 word bare"lt"
+10:37 word bare"3.0.16-1"
+10:46 op OrOr
+10:49 word bare"exit"
+10:54 word bare"0"
+10:55 newline
+11:1 word bare"for"
+11:5 word bare"unit"
+11:10 word bare"in"
+11:13 word bare"nginx.service"
+11:27 word bare"postfix.service"
+11:42 op Semi
+11:44 word bare"do"
+11:46 newline
+12:3 word bare"systemctl"
+12:13 word bare"try-restart"
+12:25 word dq(param($unit))
+12:32 newline
+13:3 word bare"systemctl"
+13:13 word bare"is-active"
+13:23 word bare"--quiet"
+13:31 word dq(param($unit))
+13:38 newline
+14:1 word bare"done"
+14:5 newline

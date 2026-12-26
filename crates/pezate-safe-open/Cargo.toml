@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-safe-open"
+description = "openat2 without following links, with an equally strict component walk when a sandbox answers ENOSYS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# rustix only, which every crate that opens files already uses: this crate
+# is linked by the executor, the root helpers, the notifier, the planner
+# and the collector (which read os-release through it).
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs"] }
+
+[lints]
+workspace = true

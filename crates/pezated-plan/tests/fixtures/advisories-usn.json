@@ -1,0 +1,12 @@
+{
+  "schema": "pezate-advisories/1",
+  "advisories": [
+    {"cve": "CVE-2026-19001", "package": "openssl", "fixed": "3.0.15-1ubuntu0.1"},
+    {"cve": "CVE-2026-19002", "package": "openssl", "fixed": "3.0.15-1ubuntu0.1"},
+    {"cve": "CVE-2026-19001", "package": "libssl3", "fixed": "3.0.15-1ubuntu0.1"},
+    {"cve": "CVE-2026-19002", "package": "libssl3", "fixed": "3.0.15-1ubuntu0.1"},
+    {"cve": "CVE-2026-19003", "package": "nginx", "fixed": "1.22.1-9ubuntu0.2"},
+    {"cve": "CVE-2026-19004", "package": "curl", "fixed": "7.88.1-10ubuntu0.1"},
+    {"cve": "CVE-2026-19005", "package": "not-installed", "fixed": "1.0-1ubuntu0.1"}
+  ]
+}

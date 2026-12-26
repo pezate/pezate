@@ -1,0 +1,79 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "outcomes": [
+    {
+      "phases": {
+        "after_run": {
+          "state": "awaiting_reboot"
+        },
+        "after_reboot": {
+          "state": "rolled_back",
+          "packages": {
+            "nginx": "@FROM"
+          },
+          "units_active": [
+            "nginx.service"
+          ]
+        }
+      },
+      "audit_in_order": [
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "snapshot_recorded",
+        "state_changed[to=rolling_back]",
+        "rollback_result",
+        "state_changed[to=awaiting_reboot]"
+      ],
+      "audit_absent": [
+        "state_changed[to=needs_attention]",
+        "state_changed[to=verifying]"
+      ],
+      "approve_screen_contains": [
+        "What will change (facts computed by pezate)",
+        "Packages, after resolving dependencies",
+        "nginx",
+        "nginx.service",
+        "If any step fails, pezate starts a rollback to the snapshot taken first.",
+        "Units restarted",
+        "Cannot be rolled back",
+        "Claims from the planner (checked by the planner only)",
+        "CVEs the plan says it fixes (checked by the planner, not by the host)",
+        "CVE-2026-19001",
+        "No step needs second-stage approval.",
+        "Default checks (always run)"
+      ],
+      "label": "tightening works: rolled back",
+      "approve_screen_absent": [
+        "replaces a build found only in a repository that is not official",
+        "apt preferences pin packages by a pattern (pins may not be followed)"
+      ]
+    },
+    {
+      "label": "tightening breaks the switch, reported honestly",
+      "phases": {
+        "after_run": {
+          "state": "needs_attention",
+          "reason_in": [
+            "snapper_failed",
+            "outcome_unknown",
+            "rollback_target_unknown",
+            "boot_compare_failed"
+          ]
+        }
+      },
+      "audit_in_order": [
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "snapshot_recorded",
+        "state_changed[to=rolling_back]",
+        "state_changed[to=needs_attention]"
+      ],
+      "audit_absent": [
+        "state_changed[to=rolled_back]",
+        "state_changed[to=awaiting_reboot]",
+        "state_changed[to=verifying]"
+      ]
+    }
+  ]
+}

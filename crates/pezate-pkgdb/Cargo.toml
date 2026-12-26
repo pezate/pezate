@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-pkgdb"
+description = "Read the dpkg status database and compute the inventory hash shared by the planner and the executor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pezate-pkgver = { path = "../pezate-pkgver" }
+sha2 = "0.10.8"
+
+[lints]
+workspace = true

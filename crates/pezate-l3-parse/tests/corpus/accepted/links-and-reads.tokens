@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+1:38 newline
+2:31 newline
+3:88 newline
+4:1 word bare"set"
+4:5 word bare"-euo"
+4:10 word bare"pipefail"
+4:18 newline
+5:1 word bare"conf=/etc/app/app.conf"
+5:23 newline
+6:1 word bare"ln"
+6:4 word bare"-sfT"
+6:9 word bare"/opt/app/releases/2.1"
+6:31 word bare"/opt/app/current"
+6:47 newline
+7:1 word bare"ln"
+7:4 word bare"-s"
+7:7 word bare"/opt/app/shared/app.conf"
+7:32 word bare"/opt/app/current.conf"
+7:53 newline
+8:1 word bare"ln"
+8:4 word bare"-s"
+8:7 word bare"--"
+8:10 word dq(param($conf))
+8:18 word bare"/tmp/app-link"
+8:31 newline
+9:1 word bare"target=" dq(subst[
+  9:11 word bare"readlink"
+  9:20 word bare"-f"
+  9:23 word bare"--"
+  9:26 word bare"/opt/app/current"
+])
+9:44 newline
+10:1 word bare"cat"
+10:5 word bare"--"
+10:8 word dq(param($conf))
+10:15 newline
+11:1 word bare"head"
+11:6 word bare"-n"
+11:9 word bare"5"
+11:11 word bare"/var/log/app.log"
+11:27 newline
+12:1 word bare"tail"
+12:6 word bare"-n"
+12:9 word bare"+2"
+12:12 word bare"--"
+12:15 word bare"/var/log/app.log"
+12:31 newline
+13:1 word bare"grep"
+13:6 word bare"-q"
+13:9 word bare"--"
+13:12 word bare"listen"
+13:19 word dq(param($conf))
+13:26 newline
+14:1 word bare"grep"
+14:6 word bare"-c"
+14:9 word bare"-e"
+14:12 word bare"error"
+14:18 word bare"/var/log/app.log"
+14:35 word bare"/var/log/app.old"
+14:51 newline
+15:1 word bare"cmp"
+15:5 word bare"-s"
+15:8 word bare"/etc/app/a"
+15:19 word bare"/etc/app/b"
+15:29 newline
+16:1 word bare"sha256sum"
+16:11 word bare"--"
+16:14 word bare"/usr/bin/app"
+16:26 newline
+17:1 word bare"stat"
+17:6 word bare"-c"
+17:9 word sq"%s"
+17:14 word bare"--"
+17:17 word bare"/usr/bin/app"
+17:29 newline
+18:1 word bare"ls"
+18:4 word bare"-l"
+18:7 word bare"/etc/app"
+18:15 newline
+19:1 word bare"realpath"
+19:10 word bare"--"
+19:13 word bare"./relative"
+19:23 newline
+20:1 word bare"wc"
+20:4 word bare"-l"
+20:7 redir In
+20:9 word bare"/etc/app/hosts"
+20:23 newline
+21:1 word bare"cp"
+21:4 word bare"-a"
+21:7 word bare"/etc/app"
+21:16 word bare"/var/backups/app"
+21:32 newline
+22:1 word bare"mv"
+22:4 word bare"/etc/app/old.conf"
+22:22 word bare"/etc/app/old.conf.bak"
+22:43 newline
+23:1 word bare"cat"
+23:5 word bare"-"
+23:7 redir In
+23:9 word bare"/dev/null"
+23:18 newline
+24:1 word bare"cat"
+24:5 word bare"--"
+24:8 word dq(param($target))
+24:17 newline

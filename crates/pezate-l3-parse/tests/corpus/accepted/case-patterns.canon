@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+#!/bin/bash
+# pezate level-b-canon/1
+set -euo pipefail
+readonly v2='debian'
+readonly v3='ubuntu'
+readonly v4='install'
+readonly v5='nginx'
+readonly v6='rhel'
+readonly v7='fedora'
+readonly v8='a*b'
+readonly v9='3'
+readonly v10='x'
+readonly v11='debianx'
+v1="${v2}"
+case "${v1}" in
+  "${v2}" | "${v3}")
+    apt-get "${v4}" -y "${v5}"
+    ;;
+  "${v6}" | "${v7}")
+    dnf "${v4}" -y "${v5}"
+    ;;
+  "${v8}")
+    ;;
+  *)
+    exit "${v9}"
+    ;;
+esac
+case "${v10}" in
+esac
+case "${v1}${v10}" in
+  "${v11}")
+    true
+    ;;
+esac

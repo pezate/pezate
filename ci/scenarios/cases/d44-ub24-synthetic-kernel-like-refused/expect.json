@@ -1,0 +1,66 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "audit_chains": true,
+  "outcomes": [
+    {
+      "label": "stored as a hand-off at submit: outside_restore_scope (boot_outside_snapshot, the kernel image)",
+      "phases": {
+        "after_plan": {
+          "paths_present": [
+            "hand-off:stored",
+            "hand-off:reason=outside_restore_scope",
+            "hand-off:cause=boot_outside_snapshot",
+            "hand-off:exec-event=1",
+            "planner-said:refusal-read",
+            "planner-said:hand-off-stored",
+            "show-refused:hand_off_not_approvable",
+            "show-hand-off:rc=3",
+            "show-hand-off:stage",
+            "show-hand-off:title",
+            "show-hand-off:id=match",
+            "show-hand-off:why",
+            "show-hand-off:reason=outside_restore_scope",
+            "show-hand-off:view-command",
+            "show-hand-off:fetch-command",
+            "show-hand-off:last=fetch-command"
+          ],
+          "paths_absent": [
+            "submitted",
+            "submit-refused:*",
+            "planner-said:*-refusal",
+            "planner-said:*-refusal:*",
+            "planner-said:*-fix",
+            "planner-said:boot-config-not-supported",
+            "show-refused:shown",
+            "show-hand-off:rc=1",
+            "show-hand-off:rc=0",
+            "show-hand-off:last=empty",
+            "show-hand-off:last=other",
+            "show-hand-off:id=other",
+            "show-hand-off:reasons-unknown",
+            "show-hand-off:reason-bare=*",
+            "show-hand-off:raw-control"
+          ]
+        }
+      },
+      "audit_in_order": [
+        "hand_off_stored[outside_scope_count=1,new_packages_count=0]"
+      ],
+      "audit_absent": [
+        "plan_refused",
+        "plan_accepted",
+        "state_changed[to=approved]",
+        "step_started",
+        "snapshot_recorded",
+        "package_apply_result"
+      ],
+      "plan_audit_in_order": [
+        "plan_stored_for_hand_off[plan_id=pp-20261122-0001]"
+      ],
+      "plan_audit_absent": [
+        "plan_submitted",
+        "submit_failed"
+      ]
+    }
+  ]
+}

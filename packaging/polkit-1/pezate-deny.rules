@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+//
+// polkit rules for pezate: refuse everything not already decided for the
+// pezate service users. Installed by the package as
+// /usr/share/polkit-1/rules.d/90-pezate-deny.rules, mode 0644
+// (package-owned).
+//
+// polkit reads the rules files of /etc/polkit-1/rules.d and
+// /usr/share/polkit-1/rules.d in the order of their file names and stops
+// at the first rule that returns something other than NOT_HANDLED. The
+// grants in 49-pezate-fixed.rules and in the generated 50-pezate.rules
+// return YES before this file is reached, so they still work; anything
+// they leave NOT_HANDLED for these users ends here with NO.
+//
+// Why: an action whose default is allow_any=yes (for example
+// org.freedesktop.login1.set-self-linger) would otherwise be granted to
+// a service user. Lingering would start a systemd user manager for that
+// user, whose units run outside the sandbox of the pezate units.
+//
+// The users: pezate-exec (executor), pezate (planner), pezate-collect
+// (collector), pezate-audit (plan auditor), pezate-notify (notifier),
+// pezate-scan (discovery scanner), pezate-setup (the unprivileged parts
+// of the first-time setup, which no polkit rule grants anything),
+// pezate-gpgv (the diff-backup helper's gpgv child).
+// People in pezate-admin are
+// not affected.
+//
+// Also refused: pezate-healthcheck, the dynamic user (DynamicUser=yes,
+// User=pezate-healthcheck) of pezate-healthcheck@.service and
+// pezate-healthcheck-net@.service. Those units already make the system
+// bus socket inaccessible; this is a second guard. systemd gives dynamic
+// users a uid in 61184..65519, but polkit hands a rule only the subject's
+// user name, not its uid, so the rule matches the fixed name. Verify on
+// VM: that polkit sees the dynamic user under this name (nss-systemd),
+// and that the uid is in that range.
+
+(function () {
+    "use strict";
+
+    var SERVICE_USERS = ["pezate-exec", "pezate", "pezate-collect", "pezate-audit", "pezate-notify", "pezate-scan", "pezate-setup", "pezate-gpgv"];
+    var DYNAMIC_USERS = ["pezate-healthcheck"];
+
+    polkit.addRule(function (action, subject) {
+        if (SERVICE_USERS.indexOf(subject.user) >= 0 ||
+                DYNAMIC_USERS.indexOf(subject.user) >= 0) {
+            return polkit.Result.NO;
+        }
+        return polkit.Result.NOT_HANDLED;
+    });
+}());

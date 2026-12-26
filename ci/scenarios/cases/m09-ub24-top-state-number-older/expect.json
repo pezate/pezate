@@ -1,0 +1,57 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_snap_extra": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "snap-extra:made",
+        "snap-extra:label=pp-20261122-0099"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_rollback": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      },
+      "paths_present": [
+        "extra-older-than-plan-snapshot",
+        "rollback-tamper:older-number",
+        "state-snapshot:set-to-extra",
+        "manual-rollback:refused:snapshot_missing",
+        "helper:description_mismatch",
+        "snapper:unchanged",
+        "default:unchanged"
+      ],
+      "paths_absent": [
+        "snapper:changed",
+        "default:changed",
+        "helper:rolled_back",
+        "helper-direct:exit=0"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "state_changed[to=done]",
+    "rollback_refused[code=snapshot_missing]"
+  ],
+  "audit_absent": [
+    "rollback_issued",
+    "rollback_accepted",
+    "state_changed[to=rolling_back]",
+    "rollback_result",
+    "state_changed[to=awaiting_reboot]"
+  ],
+  "audit_chains": true
+}

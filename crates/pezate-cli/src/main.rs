@@ -1,0 +1,2658 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+
+//! The `pezate` command.
+//!
+//! ```text
+//! pezate show <plan_id> [--json]
+//! pezate approve <plan_id> [--key <path>]
+//! pezate approve --dangerous <plan_id> [--key <path>]
+//! pezate reject <plan_id> --reason <text>
+//! pezate rollback <plan_id> [--key <path>]
+//! pezate rollback <plan_id> --json
+//! pezate keep <plan_id> [--key <path>] --reason fixed_by_hand|accepted_as_is
+//! pezate pause | resume
+//! pezate status [<plan_id>] [--json]
+//! pezate list [--state <state>] [--json]
+//! pezate integrity [--json]
+//! pezate hand-off <plan_id> --out <dir>
+//! pezate check [--json]
+//! pezate audit [--json] [--prev-head <file>:<seq>:<hash>]
+//! pezate audit --planner <plan_id|plan_hash> [--json]
+//! pezate --version
+//! pezate setup
+//! pezate
+//! ```
+//!
+//! Until the first-time setup is done, `pezate` with no arguments starts
+//! it, as `pezate setup` does: see [`pezate_cli::setup`]. Once it is done,
+//! `pezate` alone prints the usage as before, and `pezate setup` prints
+//! that a configuration exists.
+//!
+//! Common option: `--socket <path>` (default `/run/pezate-exec/admin/admin.sock`).
+//!
+//! Without `--key`, `approve`, `rollback` and `keep` sign with the
+//! default approval key, `~/.config/pezate/approval_ed25519` below the
+//! home directory of the caller's entry in `/etc/passwd` (never `$HOME`),
+//! and only when its public key is in `signers.d`: see
+//! [`pezate_cli::default_key`].
+//!
+//! Whichever key is chosen, it must have a passphrase: right after the
+//! key is chosen, before anything is shown, and again right before it
+//! signs, `ssh-keygen -y -P '' -f <key>` is run as the caller
+//! ([`pezate_cli::sign::require_passphrase`]); a key that opens with the
+//! empty passphrase is refused with `approval_key_no_passphrase`, and a
+//! security key (`sk-` key type) with `approval_key_kind_not_supported`.
+//! ssh-agent is not used: the passphrase is typed at every signature.
+//!
+//! Approval always needs a person at a terminal. There is no `--yes`: with
+//! `show --json` it would amount to automatic approval, whose rules are not
+//! decided yet. The same holds for `rollback`: it shows the procedure, the
+//! snapshot and fixed warnings, asks y/N, then signs the rollback record
+//! (sshsig namespace `pezate-rollback/1`). `rollback --json` only prints
+//! the checked record's facts and signs nothing. `rollback --cancel` is
+//! refused here, with the fixed advice to use snapper as root: cancelling
+//! is not offered in this version. `keep` closes a procedure that needs a
+//! person (class B) as it is, without a rollback: it shows the procedure,
+//! the reason it stopped for and a fixed lead sentence, asks y/N, then
+//! signs the keep record (sshsig namespace `pezate-keep/1`). `--reason`
+//! is one of the two fixed values, never free text.
+
+use std::io::{IsTerminal, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use pezate_cli::{check, screen, sign, status, Stop};
+use pezate_exec::{KeptByHand, RolledBackByHand, Shown, ShownKeep, ShownRollback, ShownSecond};
+use pezate_ipc::{AdminRequest, Empty, ExecStatus, Response, State};
+
+const DEFAULT_SOCKET: &str = pezate_ipc::ADMIN_SOCKET;
+/// The error when the executor's socket cannot be connected to.
+const CONNECT_FAILED: &str = "cannot connect to the executor";
+/// The group whose members may reach the executor's admin socket.
+const ADMIN_GROUP: &str = "pezate-admin";
+/// Not looked up in PATH.
+const SSH_KEYGEN: &str = "/usr/bin/ssh-keygen";
+const USAGE: &str = "usage:
+  pezate show <plan_id> [--json]
+  pezate approve <plan_id> [--key <path>]
+  pezate approve --dangerous <plan_id> [--key <path>]
+  pezate reject <plan_id> --reason <text>
+  pezate rollback <plan_id> [--key <path>]
+  pezate rollback <plan_id> --json
+  pezate keep <plan_id> [--key <path>] --reason fixed_by_hand|accepted_as_is
+  pezate pause | resume
+  pezate status [<plan_id>] [--json]
+  pezate list [--state <state>] [--json]
+  pezate integrity [--json]
+  pezate hand-off <plan_id> --out <dir>
+  pezate check [--json]
+  pezate audit [--json] [--prev-head <file>:<seq>:<hash>]
+  pezate audit --planner <plan_id|plan_hash> [--json]
+  pezate --version
+  pezate setup
+  pezate help
+options: --socket <path>";
+
+#[derive(Debug, Default)]
+struct Args {
+    command: String,
+    plan_id: Option<String>,
+    key: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    reason: Option<String>,
+    dangerous: bool,
+    json: bool,
+    cancel: bool,
+    out: Option<String>,
+    state: Option<String>,
+    /// Where the default approval key is looked for; never from the
+    /// command line.
+    key_places: KeyPlaces,
+    /// The ssh-keygen run, instead of [`SSH_KEYGEN`]; tests only, never
+    /// from the command line.
+    ssh_keygen: Option<String>,
+}
+
+impl Args {
+    /// The ssh-keygen to run: [`SSH_KEYGEN`] in use.
+    fn ssh_keygen(&self) -> &str {
+        self.ssh_keygen.as_deref().unwrap_or(SSH_KEYGEN)
+    }
+}
+
+/// Where the default approval key is looked for: in use, `/etc/passwd`,
+/// the configuration's `approval.signers` and `getuid()`. Tests name
+/// files in a temporary directory instead.
+#[derive(Debug)]
+struct KeyPlaces {
+    /// The passwd(5) file.
+    passwd: PathBuf,
+    /// The configuration that names `signers.d`.
+    config: PathBuf,
+    /// `signers.d` itself, instead of the configured one.
+    signers: Option<PathBuf>,
+    /// The caller's uid, instead of `getuid()`.
+    uid: Option<u32>,
+    /// Root's uid (0): the owner of `signers.d`.
+    root: u32,
+}
+
+impl Default for KeyPlaces {
+    fn default() -> Self {
+        KeyPlaces {
+            passwd: PathBuf::from(pezate_cli::default_key::PASSWD),
+            config: PathBuf::from(status::config::CONFIG_PATH),
+            signers: None,
+            uid: None,
+            root: 0,
+        }
+    }
+}
+
+fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut a = Args {
+        command: it.next().ok_or("no command")?,
+        ..Args::default()
+    };
+    while let Some(arg) = it.next() {
+        // Only the listed options (the manual page is checked against it).
+        if arg.starts_with('-') && !pezate_cli::OPTIONS.contains(&arg.as_str()) {
+            return Err("unknown option".into());
+        }
+        let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
+        match arg.as_str() {
+            "--key" => a.key = Some(PathBuf::from(value("--key")?)),
+            "--socket" => a.socket = Some(PathBuf::from(value("--socket")?)),
+            "--reason" => a.reason = Some(value("--reason")?),
+            "--dangerous" => a.dangerous = true,
+            "--cancel" => a.cancel = true,
+            "--json" => a.json = true,
+            "--out" => a.out = Some(value("--out")?),
+            "--state" => a.state = Some(value("--state")?),
+            s if s.starts_with('-') => return Err("unknown option".into()),
+            s if a.plan_id.is_none() => a.plan_id = Some(s.to_string()),
+            _ => return Err("too many arguments".into()),
+        }
+    }
+    if a.command == "status" && (a.key.is_some() || a.reason.is_some() || a.dangerous || a.cancel) {
+        return Err("status takes only a plan_id, --json and --socket".into());
+    }
+    if a.command == "list" {
+        if a.plan_id.is_some()
+            || a.key.is_some()
+            || a.reason.is_some()
+            || a.dangerous
+            || a.cancel
+            || a.out.is_some()
+        {
+            return Err("list takes only --state, --json and --socket".into());
+        }
+    } else if a.state.is_some() {
+        return Err("--state is an option of list".into());
+    }
+    if a.command == "integrity"
+        && (a.plan_id.is_some() || a.key.is_some() || a.reason.is_some() || a.dangerous || a.cancel)
+    {
+        return Err("integrity takes only --json".into());
+    }
+    if a.command == "check"
+        && (a.plan_id.is_some()
+            || a.key.is_some()
+            || a.reason.is_some()
+            || a.dangerous
+            || a.cancel
+            || a.out.is_some())
+    {
+        return Err("check takes only --json and --socket".into());
+    }
+    if a.command == "hand-off" {
+        if a.key.is_some() || a.reason.is_some() || a.dangerous || a.cancel || a.json {
+            return Err("hand-off takes only a plan_id, --out and --socket".into());
+        }
+    } else if a.out.is_some() {
+        return Err("--out is an option of hand-off".into());
+    }
+    if a.command == "rollback" {
+        if a.reason.is_some() || a.dangerous {
+            return Err("rollback takes a plan_id, --key or --json, and --socket".into());
+        }
+        if a.json && a.key.is_some() {
+            return Err("rollback --json only shows the record; leave out --key".into());
+        }
+    } else if a.cancel {
+        return Err("--cancel is an option of rollback".into());
+    }
+    if a.command == "keep" {
+        if a.dangerous || a.json {
+            return Err("keep takes a plan_id, --key, --reason and --socket".into());
+        }
+        if a.reason
+            .as_deref()
+            .is_some_and(|r| !pezate_approval::keep::is_person_reason(r))
+        {
+            return Err(KEEP_REASON_USAGE.into());
+        }
+    }
+    Ok(a)
+}
+
+/// The error for a `keep --reason` that is not one of the fixed values.
+const KEEP_REASON_USAGE: &str = "keep --reason is fixed_by_hand or accepted_as_is";
+
+/// How long to wait for the executor's answer to any request but a
+/// signed rollback. Longer, with a margin to spare, than the
+/// longest the executor may take over a `check`
+/// (`pezate_exec_host::systemd_actions::FIXED_CHECK_WORST_CASE`): a test
+/// keeps it so. The executor's deadlines are shortened to fit, never this
+/// lengthened: one admin connection is not to be held longer.
+const READ_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long the executor waits for the rollback helper's start job
+/// (`pezate_exec_host::systemd_actions::ROLLBACK_DEADLINE`, 16 minutes,
+/// longer than the unit's `TimeoutStartSec=15min`). A copy, because
+/// pezate-exec-host would bring D-Bus into the CLI; a test keeps them
+/// equal.
+const ROLLBACK_HELPER_DEADLINE_SECS: u64 = 16 * 60;
+
+/// How long to wait for the answer to a signed rollback: the executor
+/// first waits up to [`pezate_exec::ROLLBACK_WAIT_SECS`] for the package
+/// manager, then up to [`ROLLBACK_HELPER_DEADLINE_SECS`] for the helper,
+/// and the usual [`READ_TIMEOUT`] is kept on top for the rest (checking
+/// the record, saving the state, reading the helper's result, polls that
+/// run late). 600 + 960 + 120 s = 28 minutes.
+const ROLLBACK_READ_TIMEOUT: Duration = Duration::from_secs(
+    pezate_exec::ROLLBACK_WAIT_SECS + ROLLBACK_HELPER_DEADLINE_SECS + READ_TIMEOUT.as_secs(),
+);
+
+/// The read timeout for one request: only a signed rollback waits longer.
+fn read_timeout(req: &AdminRequest) -> Duration {
+    match req {
+        AdminRequest::Rollback { .. } => ROLLBACK_READ_TIMEOUT,
+        _ => READ_TIMEOUT,
+    }
+}
+
+/// How long a signed rollback's answer is awaited before
+/// [`ROLLBACK_NOTICE`] is printed.
+const ROLLBACK_NOTICE_AFTER: Duration = Duration::from_secs(10);
+
+/// The one line printed to stderr while a signed rollback's answer takes
+/// longer than [`ROLLBACK_NOTICE_AFTER`]: the executor may be waiting up
+/// to [`pezate_exec::ROLLBACK_WAIT_SECS`] for the package manager. A test
+/// keeps the minutes equal to that constant.
+const ROLLBACK_NOTICE: &str =
+    "waiting for the package manager to finish before rolling back (up to 10 minutes)";
+
+/// When and what to print while waiting for one request's answer: only a
+/// signed rollback announces its wait.
+fn wait_notice(req: &AdminRequest) -> Option<(Duration, &'static str)> {
+    match req {
+        AdminRequest::Rollback { .. } => Some((ROLLBACK_NOTICE_AFTER, ROLLBACK_NOTICE)),
+        _ => None,
+    }
+}
+
+/// Read the executor's answer from `s`, waiting at most `timeout` for
+/// each read. With a notice, the line is written to `err` once, if no
+/// answer has finished arriving after its delay; the reading then goes
+/// on, on the same thread, for the rest of `timeout`.
+fn read_reply(
+    s: &UnixStream,
+    timeout: Duration,
+    notice: Option<(Duration, &str)>,
+    err: &mut impl Write,
+) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    let mut r = s.take(pezate_ipc::MAX_RESPONSE as u64 + 1);
+    let first = match notice {
+        Some((after, _)) if !after.is_zero() && after < timeout => after,
+        _ => timeout,
+    };
+    let _ = s.set_read_timeout(Some(first));
+    match r.read_to_end(&mut buf) {
+        Ok(_) => return Ok(buf),
+        Err(e) if whole_before_reset(&e, &buf) => return Ok(buf),
+        Err(e)
+            if first < timeout
+                && matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+        Err(_) => return Err("read failed".into()),
+    }
+    if let Some((_, line)) = notice {
+        let _ = writeln!(err, "{line}");
+        let _ = err.flush();
+    }
+    // What arrived before the notice stays in `buf`.
+    let _ = s.set_read_timeout(Some(timeout.saturating_sub(first)));
+    match r.read_to_end(&mut buf) {
+        Ok(_) => Ok(buf),
+        Err(e) if whole_before_reset(&e, &buf) => Ok(buf),
+        Err(_) => Err("read failed".into()),
+    }
+}
+
+/// Whether a read that ended with a reset still gave a whole answer (one
+/// line, its newline included). The executor answers a connection it
+/// will not serve (`executor_busy`, `peer_not_allowed`) with one line and
+/// closes it without reading the request, and the kernel then reports
+/// the unread request as a reset after the line: the line is the answer.
+fn whole_before_reset(e: &std::io::Error, buf: &[u8]) -> bool {
+    e.kind() == std::io::ErrorKind::ConnectionReset && buf.ends_with(b"\n")
+}
+
+/// One request, one response.
+fn call<T>(socket: &std::path::Path, req: &AdminRequest) -> Result<T, String>
+where
+    T: for<'de> serde::Deserialize<'de>,
+{
+    call_peer(socket, req).map(|(v, _)| v)
+}
+
+/// [`call`], also giving the uid that served the socket (`SO_PEERCRED`
+/// at connect time; `None` when it cannot be told).
+fn call_peer<T>(socket: &std::path::Path, req: &AdminRequest) -> Result<(T, Option<u32>), String>
+where
+    T: for<'de> serde::Deserialize<'de>,
+{
+    let line = pezate_ipc::encode_request(req).map_err(|e| e.code().to_string())?;
+    let mut s = UnixStream::connect(socket).map_err(|e| connect_error(socket, &e))?;
+    let peer = pezate_cli::audit::peer_uid(&s);
+    // A connection the executor will not serve is answered with one
+    // line and closed before the request is read, so the write may fail
+    // (a broken pipe) with that line waiting to be read: it is read all
+    // the same, and only no answer at all is a failed write.
+    let wrote = s.write_all(&line);
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let read = read_reply(
+        &s,
+        read_timeout(req),
+        wait_notice(req),
+        &mut std::io::stderr(),
+    );
+    let buf = match (wrote, read) {
+        (Ok(()), r) => r?,
+        (Err(_), Ok(b)) if !b.is_empty() => b,
+        (Err(_), _) => return Err("write failed".into()),
+    };
+    let r: Response<T> = pezate_ipc::parse_response(&buf).map_err(|e| e.code().to_string())?;
+    match (r.result, r.error) {
+        (Some(v), _) => Ok((v, peer)),
+        (None, Some(e)) => Err(pezate_cli::refusal::refusal_line(&e)),
+        (None, None) => Err("empty response".into()),
+    }
+}
+
+/// Read a file step's current content with this user's permissions, for the
+/// diff only.
+fn current_file(
+    proc: &pezate_plan_model::Procedure,
+    i: usize,
+) -> Option<pezate_cli::diff::Current> {
+    let pezate_plan_model::Step::File(f) = proc.steps.get(i)? else {
+        return None;
+    };
+    Some(pezate_cli::diff::classify(
+        f.before_sha256.as_deref(),
+        read_regular(&f.path),
+    ))
+}
+
+/// Read a regular file without following a link at the last component and
+/// without opening anything else (a FIFO would block): look first with
+/// lstat, then check that what was opened is the same file.
+fn read_regular(path: &str) -> Result<Option<Vec<u8>>, ()> {
+    use std::os::unix::fs::MetadataExt;
+    let before = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    if !before.file_type().is_file() {
+        return Err(());
+    }
+    let file = std::fs::File::open(path).map_err(|_| ())?;
+    let now = file.metadata().map_err(|_| ())?;
+    if !now.is_file() || now.dev() != before.dev() || now.ino() != before.ino() {
+        return Err(());
+    }
+    let max = pezate_plan_model::MAX_FILE_CONTENT as u64 + 1;
+    let mut buf = Vec::new();
+    file.take(max).read_to_end(&mut buf).map_err(|_| ())?;
+    Ok(Some(buf))
+}
+
+/// A yes/no question on the terminal ([`pezate_cli::prompt::ask`]):
+/// input already waiting on it is discarded first.
+fn ask(question: &str) -> bool {
+    pezate_cli::prompt::ask(
+        question,
+        &mut pezate_cli::prompt::Stdin,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout(),
+    )
+}
+
+fn stop(s: Stop) -> String {
+    format!("refusing to continue: {s}")
+}
+
+/// The key to sign with: `--key` as given, or else the default approval
+/// key ([`pezate_cli::default_key`]): below the `pw_dir` of the caller's
+/// uid in `/etc/passwd`, checked, and found in the configured
+/// `signers.d` (owned by root); a `--key` whose public key can be read
+/// must be in that `signers.d` too (`unknown_signer` otherwise, the
+/// executor's code). Either way not a security key, and with a
+/// passphrase ([`key_has_passphrase`]). A refusal is the `refusing to
+/// continue` line with its code, then the fixed sentence with the way
+/// out. Every command that signs takes its key from here.
+fn approval_key(a: &Args) -> Result<PathBuf, String> {
+    use pezate_cli::default_key as dk;
+    let p = &a.key_places;
+    let signers = || match &p.signers {
+        Some(s) => s.clone(),
+        None => dk::configured_signers(status::config::read_current(&p.config).as_deref()),
+    };
+    let key = dk::choose(a.key.as_deref(), || {
+        dk::find(&dk::Places {
+            passwd: &p.passwd,
+            signers: &signers(),
+            uid: p.uid.unwrap_or_else(|| rustix::process::getuid().as_raw()),
+            root: p.root,
+        })
+    })
+    .and_then(|k| match &a.key {
+        // Not a security key, and in signers.d, before any screen.
+        Some(_) => dk::given_kind(&k)
+            .and_then(|()| dk::given_in_signers(&k, &signers(), p.root))
+            .map(|()| k),
+        None => Ok(k),
+    })
+    .map_err(key_refusal)?;
+    key_has_passphrase(a, &key)?;
+    Ok(key)
+}
+
+/// Refuse `key` when it opens with an empty passphrase
+/// ([`pezate_cli::sign::require_passphrase`], run as the caller). Called
+/// when the key is chosen, and again right before each signature, so a
+/// key replaced while the screen was read is checked too.
+fn key_has_passphrase(a: &Args, key: &std::path::Path) -> Result<(), String> {
+    sign::require_passphrase(a.ssh_keygen(), key).map_err(|s| key_refusal(s.code))
+}
+
+/// The `refusing to continue` line of `code`, then its fixed sentence
+/// when it has one.
+fn key_refusal(code: &'static str) -> String {
+    match pezate_cli::default_key::advice(code) {
+        "" => stop(Stop { code }),
+        advice => format!("{}\n{advice}", stop(Stop { code })),
+    }
+}
+
+/// The start of the executor's refusal of a hand-off
+/// (`pezate_ipc::hand_off::HAND_OFF_NOT_APPROVABLE`), as [`call_peer`]
+/// gives it.
+fn is_hand_off_refusal(e: &str) -> bool {
+    e.starts_with(&format!(
+        "executor refused: {} (",
+        pezate_ipc::hand_off::HAND_OFF_NOT_APPROVABLE
+    ))
+}
+
+/// The exit status of `pezate show` and `pezate approve` (with or
+/// without `--dangerous`) given a hand-off: pezate does not apply it, so
+/// not 0, and not 1 (any other failure) or 2 (usage), so that scripts can
+/// tell a procedure to hand to a person from an error.
+const EXIT_HAND_OFF: u8 = 3;
+
+/// The exit status of any command the executor did not serve because one
+/// of its connection limits was full ([`pezate_ipc::EXECUTOR_BUSY`]):
+/// the executor runs and may be asked again, unlike a socket that could
+/// not be reached (1).
+const EXIT_EXECUTOR_BUSY: u8 = 4;
+
+/// The start of the executor's refusal of a connection by a limit, as
+/// [`call_peer`] gives it.
+fn is_executor_busy(e: &str) -> bool {
+    e.starts_with(&format!(
+        "executor refused: {} (",
+        pezate_ipc::EXECUTOR_BUSY
+    ))
+}
+
+/// The exit status for a failed command: [`EXIT_EXECUTOR_BUSY`] when the
+/// executor refused the connection by a limit; [`EXIT_HAND_OFF`] when
+/// `show` or `approve` was refused because the plan is a hand-off; 1
+/// otherwise. `rollback` keeps 1: there is nothing of a hand-off to roll
+/// back.
+fn exit_status(a: &Args, e: &str) -> u8 {
+    if is_executor_busy(e) {
+        EXIT_EXECUTOR_BUSY
+    } else if (a.command == "show" || a.command == "approve") && is_hand_off_refusal(e) {
+        EXIT_HAND_OFF
+    } else {
+        1
+    }
+}
+
+/// `pezate show` for a hand-off, which the executor refuses to show:
+/// the stage, the stored hand-off's reasons from `status`, and the
+/// commands to see it and write it out, on standard output. The
+/// executor's refusal is returned as it is (standard error, exit status
+/// [`EXIT_HAND_OFF`]).
+fn show_hand_off(a: &Args, socket: &std::path::Path, id: &str, refusal: String) -> String {
+    let s: Option<ExecStatus> = call(socket, &AdminRequest::Status {}).ok();
+    let x = s.as_ref().and_then(|s| status::find_hand_off(s, id));
+    if a.json {
+        if let Some(x) = x {
+            println!("{}", status::hand_off_json(x));
+        }
+    } else {
+        print!("{}", status::show_hand_off(id, x));
+    }
+    refusal
+}
+
+fn show(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let id = a.plan_id.clone().ok_or("plan_id needed")?;
+    let shown: Shown = match call(
+        socket,
+        &AdminRequest::Show {
+            plan_id: id.clone(),
+        },
+    ) {
+        Ok(v) => v,
+        Err(e) if is_hand_off_refusal(&e) => return Err(show_hand_off(a, socket, &id, e)),
+        Err(e) if !a.json && e.starts_with("executor refused: not_pending (") => {
+            // A procedure past approval: a person's keep is said with the
+            // refusal, so that it never reads as one pezate applied.
+            let s: Option<ExecStatus> = call(socket, &AdminRequest::Status {}).ok();
+            let p = s.as_ref().and_then(|s| status::find(s, &id).ok());
+            if let Some(l) = p.and_then(status::kept_line) {
+                println!("{l}");
+            }
+            // A plan that failed and was rolled back: what to do next.
+            if let Some(t) = p.and_then(status::failed_rolled_back_text) {
+                println!("{t}");
+            }
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
+    let c = check::stage1(&shown).map_err(stop)?;
+    let current = current_config();
+    let collector = status::collector::load();
+    if a.json {
+        let mut v = screen::show_json_with_config(&c, current.as_deref());
+        screen::add_first_fill(&mut v, &c.proc, &collector);
+        if let (Some(d), Some(o)) = (
+            status::collector::debian_source_json(&collector),
+            v.as_object_mut(),
+        ) {
+            o.insert("debian_tracker".into(), d);
+        }
+        println!("{v}");
+    } else {
+        print!("{}", screen::protection_header(&c));
+        print!("{}", screen::restore_lines(&c));
+        print!("{}", screen::config_header(&c, current.as_deref()));
+        print!(
+            "{}",
+            screen::stage1_checked(&c, &|i| current_file(&c.proc, i), terminal_width())
+        );
+        if let Some(t) = &c.trial {
+            print!("{}", screen::trial_lines(t));
+        }
+        print!("{}", screen::show_warnings(&c));
+        print!("{}", screen::first_fill_lines(&c.proc, &collector));
+        print!("{}", status::collector::debian_source_lines(&collector));
+        println!("{} {}", pezate_render::heading::PLAN_HASH, c.plan_hash);
+    }
+    Ok(())
+}
+
+/// The width of the terminal on standard output, for text written by the
+/// AI model ([`pezate_render::ai::ai_lines_text`]);
+/// [`pezate_render::ai::FRAME_WIDTH_DEFAULT`] when it is not a terminal
+/// or does not tell.
+fn terminal_width() -> usize {
+    rustix::termios::tcgetwinsize(std::io::stdout())
+        .ok()
+        .map(|w| usize::from(w.ws_col))
+        .filter(|c| *c > 0)
+        .unwrap_or(pezate_render::ai::FRAME_WIDTH_DEFAULT)
+}
+
+/// The sentence for the plan `id` when it failed and pezate rolled it
+/// back, and the reboot that finishes the rollback is awaited
+/// ([`status::failed_rolled_back_text`]), from one `status` answer;
+/// `None` otherwise, also when the executor does not answer.
+fn failed_rolled_back_note(socket: &std::path::Path, id: &str) -> Option<String> {
+    let s: ExecStatus = call(socket, &AdminRequest::Status {}).ok()?;
+    status::find(&s, id)
+        .ok()
+        .and_then(status::failed_rolled_back_text)
+}
+
+/// The end of `pezate approve` (both stages): when the plan's run has
+/// already ended in a rollback after a failure, say so and what to do
+/// next.
+fn print_run_result(socket: &std::path::Path, id: &str) {
+    if let Some(t) = failed_rolled_back_note(socket, id) {
+        println!("{t}");
+    }
+}
+
+fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let id = a.plan_id.clone().ok_or("plan_id needed")?;
+    let key = approval_key(a)?;
+    let shown: Shown = match call(
+        socket,
+        &AdminRequest::Show {
+            plan_id: id.clone(),
+        },
+    ) {
+        Ok(v) => v,
+        Err(e) if e.starts_with("executor refused: not_pending (") => {
+            // Approved and run already: a failure and its rollback are
+            // said with the refusal.
+            print_run_result(socket, &id);
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
+    // The trial record the answer carries is checked against the record
+    // here, and shown before the question.
+    let c = check::stage1(&shown).map_err(stop)?;
+    print!(
+        "{}",
+        screen::approve_screen_at(
+            &c,
+            current_config().as_deref(),
+            &status::collector::load(),
+            &|i| current_file(&c.proc, i),
+            terminal_width(),
+        )
+    );
+    if !std::io::stdin().is_terminal() {
+        return Err("approval needs a terminal".into());
+    }
+    if !ask("Approve this procedure?") {
+        return Err("not approved".into());
+    }
+    key_has_passphrase(a, &key)?;
+    let sig = sign::sign(a.ssh_keygen(), &key, &c.record_bytes).map_err(stop)?;
+    let state: State = call(
+        socket,
+        &AdminRequest::Approve {
+            plan_id: id,
+            plan_hash: c.plan_hash,
+            txn_hash: c.txn_hash,
+            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+        },
+    )?;
+    match state {
+        State::AwaitingSecond => println!(
+            "Approved (stage 1). The second stage is needed: pezate approve --dangerous {}",
+            pezate_render::ident(&c.proc.plan_id)
+        ),
+        _ => {
+            println!("Approved.");
+            print_run_result(socket, &c.proc.plan_id);
+        }
+    }
+    Ok(())
+}
+
+fn approve_dangerous(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let id = a.plan_id.clone().ok_or("plan_id needed")?;
+    let key = approval_key(a)?;
+    if !std::io::stdin().is_terminal() {
+        return Err("the second stage needs a terminal".into());
+    }
+    let shown: ShownSecond = call(
+        socket,
+        &AdminRequest::ShowSecond {
+            plan_id: id.clone(),
+        },
+    )?;
+    let c = check::stage2(&shown).map_err(stop)?;
+    // The whole procedure first, when the auditor did not review it.
+    let whole = match &c.not_reviewed {
+        Some(reason) => {
+            println!("{}", screen::not_reviewed_line(reason));
+            ask("Approve this procedure although the auditor did not review it?")
+        }
+        None => true,
+    };
+    let all = whole
+        && check::confirm_each(&c.steps, |i| {
+            // The step, with this step's part of the bound trial record.
+            let Some(text) = screen::second_step_screen(&c, i) else {
+                return false;
+            };
+            print!("{text}");
+            ask(&format!("Approve step {i}?"))
+        });
+    if !all {
+        // One no rejects the whole procedure: steps depend on each other.
+        let _: Empty = call(
+            socket,
+            &AdminRequest::Reject {
+                plan_id: id,
+                reason: "second stage declined".into(),
+            },
+        )?;
+        return Err("declined; the procedure was rejected".into());
+    }
+    key_has_passphrase(a, &key)?;
+    let sig = sign::sign(a.ssh_keygen(), &key, &c.second_bytes).map_err(stop)?;
+    let _: State = call(
+        socket,
+        &AdminRequest::ApproveDangerous {
+            plan_id: id,
+            plan_hash: c.plan_hash,
+            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+        },
+    )?;
+    println!("Approved (stage 2).");
+    print_run_result(socket, &c.proc.plan_id);
+    Ok(())
+}
+
+/// A manual rollback: fetch the record, check it, show the procedure, the
+/// snapshot and the fixed warnings, ask, sign and send.
+fn rollback(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let id = a.plan_id.clone().ok_or("plan_id needed")?;
+    if a.cancel {
+        // Not offered in v1; nothing is sent.
+        return Err(format!(
+            "{}: {}",
+            pezate_exec::ROLLBACK_CANCEL_NOT_SUPPORTED,
+            pezate_exec::ROLLBACK_CANCEL_ADVICE
+        ));
+    }
+    // The key is chosen and checked before anything is asked.
+    let key = if a.json { None } else { Some(approval_key(a)?) };
+    let shown: ShownRollback = call(
+        socket,
+        &AdminRequest::ShowRollback {
+            plan_id: id.clone(),
+        },
+    )
+    .map_err(with_rollback_advice)?;
+    let c = check::rollback(&shown).map_err(stop)?;
+    if a.json {
+        println!("{}", screen::rollback_json(&c));
+        return Ok(());
+    }
+    let key = key.ok_or("--key needed")?;
+    print!("{}", screen::rollback(&c));
+    if !std::io::stdin().is_terminal() {
+        return Err("a rollback needs a terminal".into());
+    }
+    if !ask("Roll back this procedure?") {
+        return Err("not rolled back".into());
+    }
+    key_has_passphrase(a, &key)?;
+    let sig = sign::sign_rollback(a.ssh_keygen(), &key, &c.record_bytes).map_err(stop)?;
+    let got: RolledBackByHand = call(
+        socket,
+        &AdminRequest::Rollback {
+            plan_id: id,
+            cancel: false,
+            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+        },
+    )
+    .map_err(with_rollback_advice)?;
+    print!("{}", screen_rollback_result(&got));
+    if got.state == State::NeedsAttention {
+        return Err("the rollback did not complete; a person must check".into());
+    }
+    Ok(())
+}
+
+/// Keep a stuck procedure as it is: fetch the record for the reason
+/// asked, check it, show the procedure and the fixed lead, ask, sign and
+/// send. With two signers configured, the first person's signature is
+/// kept by the executor until a second person runs the same command.
+fn keep(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let id = a.plan_id.clone().ok_or("plan_id needed")?;
+    let key = approval_key(a)?;
+    let reason = a.reason.clone().ok_or("--reason needed")?;
+    if !pezate_approval::keep::is_person_reason(&reason) {
+        return Err(KEEP_REASON_USAGE.into());
+    }
+    let shown: ShownKeep = call(
+        socket,
+        &AdminRequest::ShowKeep {
+            plan_id: id.clone(),
+            person_reason: reason.clone(),
+        },
+    )?;
+    let c = check::keep(&shown, &reason).map_err(stop)?;
+    print!("{}", screen::keep(&c));
+    if !std::io::stdin().is_terminal() {
+        return Err("a keep needs a terminal".into());
+    }
+    if !ask("Keep this procedure as it is?") {
+        return Err("not kept".into());
+    }
+    key_has_passphrase(a, &key)?;
+    let sig = sign::sign_keep(a.ssh_keygen(), &key, &c.record_bytes).map_err(stop)?;
+    let got: KeptByHand = call(
+        socket,
+        &AdminRequest::Keep {
+            plan_id: id,
+            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+        },
+    )?;
+    if got.second_needed {
+        println!(
+            "{}",
+            pezate_render::heading::KEEP_SECOND_NEEDED
+                .replace("{plan}", &pezate_render::ident(&c.proc.plan_id).to_string())
+                .replace("{reason}", &pezate_render::ident(&reason).to_string())
+        );
+    } else {
+        println!("{}", pezate_render::heading::KEPT);
+    }
+    Ok(())
+}
+
+/// The error when the socket cannot be connected to: [`CONNECT_FAILED`],
+/// followed by a hint about the group when permission was denied (EACCES
+/// or EPERM), the usual cause right after install. Other causes give
+/// [`CONNECT_FAILED`] alone.
+fn connect_error(socket: &std::path::Path, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "{CONNECT_FAILED}: permission denied on {}; is this user in the \
+             {ADMIN_GROUP} group? (log in again after adding it)",
+            socket.display()
+        )
+    } else {
+        CONNECT_FAILED.to_string()
+    }
+}
+
+/// A refused `show_rollback` or `rollback` whose code has a fixed
+/// sentence ([`pezate_render::heading::ROLLBACK_REFUSALS`]): the sentence
+/// follows the refusal. Any other error is returned as it is.
+fn with_rollback_advice(e: String) -> String {
+    for (code, text) in pezate_render::heading::ROLLBACK_REFUSALS {
+        if e.starts_with(&format!("executor refused: {code} (")) {
+            return format!("{e}\n{code}: {text}");
+        }
+    }
+    e
+}
+
+/// A `resume` refused because the host holds: what remains, one per
+/// line (the executor's detail lists them separated by `; `), then the
+/// fixed sentence ([`pezate_render::heading::RESUME_BLOCKED`]). Any other
+/// error is returned as it is.
+fn with_resume_advice(e: String) -> String {
+    let code = pezate_exec::HOST_BLOCKED;
+    let Some(rest) = e.strip_prefix(&format!("executor refused: {code} (")) else {
+        return e;
+    };
+    let rest = rest.strip_suffix(')').unwrap_or(rest);
+    let list = rest
+        .split_once("remain: ")
+        .map_or(rest, |(_, l)| l)
+        .split("; ")
+        .map(|p| format!("  {p}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "executor refused: {code}: nothing can start while these remain:\n{list}\n{}",
+        pezate_render::heading::RESUME_BLOCKED
+    )
+}
+
+/// What `pezate rollback` prints after the executor answered.
+fn screen_rollback_result(got: &RolledBackByHand) -> String {
+    use pezate_render::heading as h;
+    use std::fmt::Write as _;
+    let state = serde_json::to_value(got.state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default();
+    let mut o = String::new();
+    let _ = writeln!(o, "{}: {}", h::STATE, pezate_render::ident(&state));
+    if let Some(r) = &got.reason {
+        let _ = writeln!(o, "{}: {}", h::REASON, pezate_render::ident(r));
+    }
+    if got.state == State::AwaitingReboot {
+        let _ = writeln!(o, "{}", h::REBOOT_WARNING);
+    }
+    o
+}
+
+/// The sha256 of `/etc/pezate/pezate.toml` now, to compare with the one
+/// the executor loaded at start (`executor_config_stale`).
+fn current_config() -> Option<String> {
+    status::config::current_sha256(std::path::Path::new(status::config::CONFIG_PATH))
+}
+
+/// What systemd says about the executor's unit, asked only when the
+/// default socket could not be connected to: another `--socket`
+/// names an executor whose unit is not known. Read only.
+fn service_state<T>(
+    socket: &std::path::Path,
+    s: &Result<T, String>,
+) -> Option<status::service::ServiceState> {
+    match s {
+        Err(e)
+            if e.starts_with(CONNECT_FAILED) && socket == std::path::Path::new(DEFAULT_SOCKET) =>
+        {
+            status::service::query()
+        }
+        _ => None,
+    }
+}
+
+/// Read only: one `list` request, optionally for one state
+/// ([`pezate_cli::list`]). The state is checked before anything is sent.
+fn show_list(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let state = a
+        .state
+        .as_deref()
+        .map(pezate_cli::list::parse_state)
+        .transpose()?;
+    // Every procedure is asked for: the state shown may be `expired` for
+    // one the executor still has as waiting (pezate_cli::list::select).
+    let plans: Vec<pezate_ipc::PlanStatus> = call(socket, &AdminRequest::List { state: None })?;
+    let plans = match state {
+        Some(st) => pezate_cli::list::select(plans, st, status::now()),
+        None => plans,
+    };
+    if a.json {
+        println!("{}", pezate_cli::list::json(&plans));
+    } else if state.is_none() {
+        // Without --state, the superseded procedures are only counted.
+        print!("{}", pezate_cli::list::human_default(&plans));
+    } else {
+        print!("{}", pezate_cli::list::human(&plans));
+    }
+    Ok(())
+}
+
+/// `pezate check`: ask the executor to start the fetcher and the
+/// scanner once now ([`pezate_cli::check_now`]); their runs are not
+/// waited for. A refused start gets its fixed advice.
+fn start_check(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    use pezate_cli::check_now;
+    let got: pezate_ipc::CheckStarted =
+        call(socket, &AdminRequest::Check {}).map_err(check_now::with_refusal_advice)?;
+    if a.json {
+        println!("{}", check_now::json(&got).map_err(stop)?);
+    } else {
+        print!("{}", check_now::human(&got).map_err(stop)?);
+    }
+    Ok(())
+}
+
+/// Read only: one `status` request, whatever is shown.
+fn show_status(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let target = status::target(a.plan_id.as_deref()).map_err(|s| s.to_string())?;
+    let Some(id) = target else {
+        // The collector's state is read directly, so it shows even when
+        // the executor is down; the command still fails then.
+        let c = status::collector::load();
+        let mut s: Result<ExecStatus, String> = call(socket, &AdminRequest::Status {});
+        if let Ok(s) = &mut s {
+            status::config::add_warning(s, current_config().as_deref());
+        }
+        let svc = service_state(socket, &s);
+        let i = pezate_cli::integrity::load();
+        // The planner's part, read by this command (never the key).
+        let ai = status::planner::load();
+        let ai_warnings = status::planner::warnings(&ai);
+        // The notifier's status file: whether it runs on its defaults.
+        let notify_warnings = status::notifier::load();
+        // The fetcher's and the scanner's last runs, read only; a unit
+        // not read is unknown and never fails the command.
+        let mut runs = status::units::query();
+        // A run that succeeded with no source due fetched nothing: the
+        // fetcher's record of it, from the collector's status file.
+        runs.fetch_idle = status::units::fetch_idle(
+            runs.fetch.as_ref(),
+            c.status.as_ref().and_then(|s| s.fetch_last_run.as_ref()),
+        );
+        if a.json {
+            let mut v = status::json_report_with(
+                s.as_ref().ok(),
+                matches!(&s, Err(e) if is_executor_busy(e)),
+                &c,
+            );
+            if let Some(o) = v.as_object_mut() {
+                o.insert("integrity".into(), pezate_cli::integrity::status_json(&i));
+                o.insert(
+                    "executor_service".into(),
+                    status::service::json(svc.as_ref()),
+                );
+                o.insert(
+                    "planner_warnings".into(),
+                    status::planner::json_warnings(&ai_warnings),
+                );
+                o.insert(
+                    "notifier_warnings".into(),
+                    status::notifier::json_warnings(&notify_warnings),
+                );
+                o.insert(
+                    "planner_service".into(),
+                    status::service::planner_json(&ai.unit),
+                );
+                o.insert("units".into(), status::units::json(&runs));
+                o.insert(
+                    "audit_path".into(),
+                    status::audit_path::json(runs.audit_path.as_ref()),
+                );
+            }
+            println!("{v}");
+        } else {
+            print!(
+                "{}",
+                status::human_status_with(
+                    s.as_ref().ok(),
+                    matches!(&s, Err(e) if is_executor_busy(e)),
+                    &c,
+                    svc.as_ref(),
+                    &runs,
+                    &ai_warnings,
+                    &notify_warnings,
+                    &i,
+                )
+            );
+        }
+        return s.map(|_| ());
+    };
+    // The preview heading comes first for one procedure too, also when
+    // the executor cannot be reached (the error then goes to stderr).
+    if !a.json {
+        print!("{}", status::preview_heading());
+    }
+    let s: Result<ExecStatus, String> = call(socket, &AdminRequest::Status {});
+    match &s {
+        Err(e) if is_executor_busy(e) => eprint!("{}", status::service::busy_lines()),
+        Err(_) => {
+            let svc = service_state(socket, &s);
+            eprint!("{}", status::service::down_lines(svc.as_ref()));
+            eprint!("{}", status::service::human(svc.as_ref()));
+        }
+        Ok(_) => {}
+    }
+    let s = s?;
+    // A stored hand-off: its summary from the same answer, never the
+    // procedure (`pezate hand-off` writes that out).
+    if let (Err(_), Some(x)) = (status::find(&s, id), status::find_hand_off(&s, id)) {
+        if a.json {
+            println!("{}", status::hand_off_json(x));
+        } else {
+            print!("{}", status::human_hand_off(x));
+        }
+        return Ok(());
+    }
+    let p = status::find(&s, id)
+        .map_err(|_| format!("no such procedure: {}", pezate_render::ident(id)))?;
+    if a.json {
+        println!("{}", status::json_one(p));
+    } else {
+        print!("{}", status::human_one(p));
+    }
+    Ok(())
+}
+
+/// `pezate hand-off`: fetch a stored hand-off, check it, and write it out
+/// as files for a person to read and run ([`pezate_cli::hand_off`]).
+/// Nothing is written unless every check passed.
+fn hand_off(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    use pezate_cli::hand_off as ho;
+    let id = a.plan_id.clone().ok_or("plan_id needed")?;
+    let out = a.out.clone().ok_or("--out needed")?;
+    // Every check of the destination that needs nothing fetched comes
+    // first (its characters, its owner and mode, no `<dir>/<plan_id>`
+    // yet): a fetch is an audit event, so a refused export makes none.
+    // `write` checks all of it again.
+    let uid = ho::process_uid().map_err(stop)?;
+    ho::check_before_fetch(&out, &id, uid).map_err(stop)?;
+    let fetched: pezate_ipc::HandOffFetched = call(
+        socket,
+        &AdminRequest::HandOff {
+            plan_id: id.clone(),
+        },
+    )?;
+    // The configuration now, for the file steps' allow list (readable by
+    // every user: root:root 0644).
+    let config = pezate_cli::status::config::read_current(std::path::Path::new(
+        pezate_cli::status::config::CONFIG_PATH,
+    ));
+    let files = ho::build(&fetched, &id, config.as_deref()).map_err(stop)?;
+    let folder = ho::write(&out, &files, uid).map_err(stop)?;
+    print!("{}", ho::screen(&folder, &files));
+    Ok(())
+}
+
+/// Read only: the discovery scanner's facts file, which only an
+/// administrator can read. Nothing is sent to the executor.
+fn show_integrity(a: &Args) -> Result<(), String> {
+    use pezate_cli::integrity;
+    let f = integrity::load_facts()?;
+    if a.json {
+        println!("{}", f.raw);
+    } else {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok());
+        print!("{}", integrity::screen(&f, now));
+    }
+    Ok(())
+}
+
+fn run(a: &Args) -> Result<(), String> {
+    // Only the listed commands (the manual page is checked against it).
+    if !pezate_cli::COMMANDS.contains(&a.command.as_str()) {
+        return Err(USAGE.into());
+    }
+    let socket = a
+        .socket
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET));
+    match a.command.as_str() {
+        "show" => show(a, &socket).map_err(|e| refusal_advice(a, &socket, e)),
+        "status" => show_status(a, &socket),
+        "list" => show_list(a, &socket),
+        "integrity" => show_integrity(a),
+        "hand-off" => hand_off(a, &socket),
+        "approve" if a.dangerous => {
+            approve_dangerous(a, &socket).map_err(|e| refusal_advice(a, &socket, e))
+        }
+        "approve" => approve(a, &socket).map_err(|e| refusal_advice(a, &socket, e)),
+        "rollback" => rollback(a, &socket),
+        "keep" => keep(a, &socket),
+        "reject" => {
+            let id = a.plan_id.clone().ok_or("plan_id needed")?;
+            let reason = a.reason.clone().ok_or("--reason needed")?;
+            let _: Empty = call(
+                &socket,
+                &AdminRequest::Reject {
+                    plan_id: id,
+                    reason,
+                },
+            )?;
+            println!("Rejected.");
+            Ok(())
+        }
+        "check" => start_check(a, &socket),
+        // `main` takes `pezate setup` alone before the parser; with
+        // anything after it, it is refused there.
+        "setup" => Err("setup takes no arguments".into()),
+        // Likewise `pezate help`.
+        "help" => Err("help takes no arguments".into()),
+        "pause" => call::<Empty>(&socket, &AdminRequest::Pause {}).map(|_| println!("Paused.")),
+        "resume" => call::<Empty>(&socket, &AdminRequest::Resume {})
+            .map(|_| println!("Resumed."))
+            .map_err(with_resume_advice),
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// The executor's refusal to `show` or `approve`, followed by its fixed
+/// sentence for the plan asked about when it has one
+/// ([`pezate_cli::refusal`]). For `expired`, the procedure's expiry is
+/// read from one more `status` answer.
+fn refusal_advice(a: &Args, socket: &std::path::Path, e: String) -> String {
+    let Some(id) = &a.plan_id else {
+        return e;
+    };
+    let expires_at = || {
+        let s: ExecStatus = call(socket, &AdminRequest::Status {}).ok()?;
+        status::find(&s, id).ok()?.expires_at.clone()
+    };
+    pezate_cli::refusal::with_advice(e, id, &expires_at)
+}
+
+/// Read only: check the executor's audit log chain (`pezate audit`), or
+/// with `--planner` show the planner's records for one plan
+/// ([`pezate_cli::audit::planner`]).
+/// Exit status 0 (`ok`), 3 (`incomplete`), 2 (`broken`), 1 (a wrong
+/// argument), as [`pezate_cli::audit`] describes. It has its own parser:
+/// its exit status for a wrong argument is 1, not 2.
+fn audit(rest: Vec<String>) -> ExitCode {
+    use pezate_cli::audit;
+    let a = match audit::parse_args(rest.into_iter()) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("pezate: {e}\n{}", audit::USAGE);
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(sel) = &a.planner {
+        // Only the planner's log is read; the executor is not asked.
+        let uid = pezate_plan_model::collect_status::passwd_uid(
+            std::path::Path::new("/etc/passwd"),
+            pezate_plan_model::plan_status::PLANNER_USER,
+        )
+        .ok_or(audit::planner::PLANNER_USER_UNKNOWN);
+        let out = audit::planner::read(std::path::Path::new(audit::planner::LOG_DIR), uid, sel);
+        if a.json {
+            println!("{}", audit::planner::json(&out));
+        } else {
+            print!("{}", audit::planner::human(&out));
+        }
+        return ExitCode::from(out.exit_code());
+    }
+    let socket = a
+        .socket
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET));
+    // The executor's head first, then the files: lines written in
+    // between are after the head, which the check accepts.
+    let owners = audit::owners_from(
+        std::path::Path::new("/etc/passwd"),
+        std::path::Path::new("/etc/group"),
+    );
+    // The uid that served the answer is compared, in the check, with the
+    // owner of the log directory it opens.
+    let facts = match call_peer::<serde_json::Value>(&socket, &AdminRequest::Status {}) {
+        Ok((v, peer)) => audit::ExecutorFacts::from_status(&v).with_peer(peer),
+        Err(_) => audit::ExecutorFacts::unavailable(),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok());
+    let r = audit::report(
+        std::path::Path::new(audit::LOG_DIR),
+        owners,
+        facts,
+        a.prev_head.as_ref(),
+        now,
+    );
+    if a.json {
+        println!("{}", audit::json(&r));
+    } else {
+        print!("{}", audit::human(&r));
+    }
+    ExitCode::from(r.exit_code())
+}
+
+/// `pezate` with no arguments (`typed_setup` false) or `pezate setup`:
+/// the entry of the first-time setup ([`pezate_cli::setup`]). Returns
+/// only when it does not execute sudo.
+fn setup_entry(typed_setup: bool) -> ExitCode {
+    use pezate_cli::setup::{self as s, Entry};
+    let paths = s::Paths::production();
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    match s::decide(typed_setup, s::marker(&paths.marker, paths.owner), terminal) {
+        Entry::Usage => {
+            eprintln!("pezate: no command\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Entry::AlreadyDone => {
+            println!("{}", s::ALREADY_DONE_LINE);
+            ExitCode::from(s::EXIT_SETUP_ALREADY_DONE)
+        }
+        Entry::NotATerminal => {
+            eprintln!("{}", s::NOT_A_TERMINAL_LINE);
+            ExitCode::from(s::EXIT_SETUP_NEEDED)
+        }
+        Entry::Setup => {
+            let mut out = std::io::stdout();
+            pezate_cli::prompt::discard_pending_input(&mut pezate_cli::prompt::Stdin);
+            let Some(lang) = s::choose_language(std::io::stdin().lock(), &mut out) else {
+                eprintln!("{}", s::not_started_line("no_language"));
+                return ExitCode::from(s::EXIT_SETUP_NEEDED);
+            };
+            let root = rustix::process::geteuid().is_root();
+            let shown = s::lang_of(lang);
+            if !root {
+                let columns = rustix::termios::tcgetwinsize(std::io::stdout())
+                    .ok()
+                    .map(|w| usize::from(w.ws_col))
+                    .filter(|c| *c > 0);
+                for line in s::notice_lines(shown, columns) {
+                    let _ = writeln!(out, "{line}");
+                }
+            }
+            let _ = out.flush();
+            // Best effort: drop what was typed ahead, so it does not reach
+            // sudo's password prompt. A failure (not a terminal after all,
+            // a revoked one) is ignored: sudo reads the password itself.
+            // The terminal settings were not changed, so there is nothing
+            // to restore.
+            let _ =
+                rustix::termios::tcflush(std::io::stdin(), rustix::termios::QueueSelector::IFlush);
+            let var = std::env::var_os;
+            // SUDO_* matter only when this already runs as root (`sudo
+            // pezate`). The person they name ends up only as an
+            // informational "who" line in pezate-config-apply's record;
+            // it grants nothing, and the launcher checks it first.
+            let caller = s::Caller {
+                root,
+                term: var("TERM"),
+                sudo: [var("SUDO_UID"), var("SUDO_GID"), var("SUDO_USER")],
+            };
+            let code = s::launch(lang, &caller, &paths, &mut pezate_cli::setup_exec::RealExec);
+            eprintln!("{}", s::not_started_line_in(shown, code));
+            ExitCode::from(s::EXIT_SETUP_NEEDED)
+        }
+    }
+}
+
+/// `setup` after an option (`pezate --socket x setup`): the command
+/// must come first and `setup` takes no options, so this is a wrong
+/// command line (exit 2), not an unknown command.
+fn setup_after_option(first: Option<&str>, rest: &[String]) -> bool {
+    first.is_some_and(|f| f.starts_with('-')) && rest.iter().any(|a| a == "setup")
+}
+
+/// `pezate install-message <lang>`: the three paragraphs of
+/// [`pezate_cli::install_message`]; exactly one argument, else exit 2.
+fn install_message(args: Vec<String>) -> ExitCode {
+    use pezate_cli::install_message as im;
+    let [tag] = args.as_slice() else {
+        return ExitCode::from(2);
+    };
+    let mut out = std::io::stdout().lock();
+    for line in im::screen(im::lang_of(tag), env!("CARGO_PKG_VERSION")) {
+        if writeln!(out, "{line}").is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+    if out.flush().is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn main() -> ExitCode {
+    let mut all = std::env::args().skip(1);
+    let first = all.next();
+    if first.as_deref() == Some("audit") {
+        return audit(all.collect());
+    }
+    // Not in the help: install_pezate.sh's next steps in a language.
+    if first.as_deref() == Some("install-message") {
+        return install_message(all.collect());
+    }
+    match first.as_deref() {
+        None => return setup_entry(false),
+        Some("setup") if all.len() == 0 => return setup_entry(true),
+        Some("setup") => {
+            eprintln!("pezate: setup takes no arguments\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        // The usage and how to set up, upgrade and remove pezate; no root,
+        // no socket.
+        Some("help") if all.len() == 0 => {
+            let mut out = std::io::stdout().lock();
+            if out
+                .write_all(pezate_cli::help::text(USAGE).as_bytes())
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::SUCCESS;
+        }
+        Some("help") => {
+            eprintln!("pezate: help takes no arguments\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        _ => {}
+    }
+    let rest: Vec<String> = all.collect();
+    if setup_after_option(first.as_deref(), &rest) {
+        eprintln!("pezate: setup takes no arguments\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let all = rest.into_iter();
+    // Alone only, before any command.
+    if first.as_deref() == Some("--version") && all.len() == 0 {
+        println!("{}", pezate_cli::version());
+        return ExitCode::SUCCESS;
+    }
+    let args = match parse_args(first.into_iter().chain(all)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("pezate: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("pezate: {e}");
+            ExitCode::from(exit_status(&args, &e))
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::{parse_args, read_regular};
+
+    /// `install-message` is for install_pezate.sh only: not in the help.
+    #[test]
+    fn install_message_is_hidden() {
+        assert!(!super::USAGE.contains("install-message"));
+    }
+
+    #[test]
+    fn setup_after_an_option_is_a_wrong_command_line() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(super::setup_after_option(
+            Some("--socket"),
+            &v(&["x", "setup"])
+        ));
+        assert!(super::setup_after_option(Some("--json"), &v(&["setup"])));
+        assert!(!super::setup_after_option(Some("show"), &v(&["setup"])));
+        assert!(!super::setup_after_option(Some("--socket"), &v(&["x"])));
+        assert!(!super::setup_after_option(None, &[]));
+    }
+
+    /// The command line `v`, with `/bin/false` for ssh-keygen: every key
+    /// passes the passphrase check (any end but 0), and no real key of
+    /// the user running the tests is opened.
+    fn args(v: &[&str]) -> Result<super::Args, String> {
+        parse_args(v.iter().map(|s| s.to_string())).map(|mut a| {
+            a.ssh_keygen = Some("/bin/false".into());
+            a
+        })
+    }
+
+    #[test]
+    fn default_socket_is_where_the_daemon_listens() {
+        assert_eq!(super::DEFAULT_SOCKET, pezate_ipc::ADMIN_SOCKET);
+        assert_eq!(
+            std::path::Path::new(pezate_ipc::RUNTIME_DIR).join("admin/admin.sock"),
+            std::path::Path::new(super::DEFAULT_SOCKET)
+        );
+    }
+
+    #[test]
+    fn every_listed_option_and_command_is_handled() {
+        // The lists gate the parser; each entry must also have its own
+        // branch, or the manual page would name something refused.
+        for opt in pezate_cli::OPTIONS {
+            for cmd in pezate_cli::COMMANDS {
+                for v in [&[*cmd, opt][..], &[*cmd, opt, "x"][..]] {
+                    if let Err(e) = args(v) {
+                        assert_ne!(e, "unknown option", "{v:?}");
+                    }
+                }
+            }
+        }
+        for cmd in pezate_cli::COMMANDS {
+            let a = args(&[cmd, "--socket", "/nonexistent/x.sock"]).unwrap();
+            assert_ne!(super::run(&a).unwrap_err(), super::USAGE, "{cmd}");
+        }
+        let a = args(&["frobnicate", "--socket", "/nonexistent/x.sock"]).unwrap();
+        assert_eq!(super::run(&a).unwrap_err(), super::USAGE);
+        assert_eq!(args(&["show", "--yes"]).unwrap_err(), "unknown option");
+    }
+
+    #[test]
+    fn list_takes_a_state_json_and_a_socket_only() {
+        let a = args(&["list", "--state", "pending", "--json"]).unwrap();
+        assert_eq!((a.state.as_deref(), a.json), (Some("pending"), true));
+        assert!(args(&["list"]).unwrap().state.is_none());
+        for bad in [
+            &["list", "pp-1"][..],
+            &["list", "--key", "k"][..],
+            &["list", "--reason", "r"][..],
+            &["list", "--dangerous"][..],
+            &["list", "--out", "d"][..],
+        ] {
+            assert_eq!(
+                args(bad).unwrap_err(),
+                "list takes only --state, --json and --socket",
+                "{bad:?}"
+            );
+        }
+        for cmd in ["status", "show", "approve"] {
+            assert_eq!(
+                args(&[cmd, "--state", "pending"]).unwrap_err(),
+                "--state is an option of list"
+            );
+        }
+        assert_eq!(
+            args(&["list", "--state"]).unwrap_err(),
+            "--state needs a value"
+        );
+        // A wrong state is refused before connecting.
+        let a = args(&[
+            "list",
+            "--state",
+            "bogus",
+            "--socket",
+            "/nonexistent/x.sock",
+        ])
+        .unwrap();
+        let e = super::run(&a).unwrap_err();
+        assert!(e.starts_with("--state is one of: "), "{e}");
+        // Not reachable: the same error as the other admin commands.
+        let a = args(&["list", "--socket", "/nonexistent/x.sock"]).unwrap();
+        assert_eq!(super::run(&a).unwrap_err(), super::CONNECT_FAILED);
+        assert!(super::USAGE.contains("pezate list [--state <state>] [--json]"));
+    }
+
+    #[test]
+    fn check_takes_json_and_a_socket_only() {
+        let a = args(&["check", "--json"]).unwrap();
+        assert_eq!((a.command.as_str(), a.json), ("check", true));
+        assert!(!args(&["check"]).unwrap().json);
+        for bad in [
+            &["check", "pp-1"][..],
+            &["check", "pezate-collect.service"][..],
+            &["check", "--key", "k"][..],
+            &["check", "--reason", "r"][..],
+            &["check", "--dangerous"][..],
+            &["check", "--cancel"][..],
+            &["check", "--out", "d"][..],
+        ] {
+            let e = args(bad).unwrap_err();
+            assert!(
+                e == "check takes only --json and --socket"
+                    || e.ends_with("is an option of rollback"),
+                "{bad:?}: {e}"
+            );
+        }
+        assert_eq!(
+            args(&["check", "--state", "pending"]).unwrap_err(),
+            "--state is an option of list"
+        );
+        let a = args(&["check", "--socket", "/nonexistent/x.sock"]).unwrap();
+        assert_eq!(super::run(&a).unwrap_err(), super::CONNECT_FAILED);
+        assert!(super::USAGE.contains("pezate check [--json]"));
+        assert!(pezate_cli::COMMANDS.contains(&"check"));
+    }
+
+    /// `show` and `approve` given a hand-off exit with their own status,
+    /// 3; the same refusal for `rollback`, and any other error, stays 1.
+    #[test]
+    fn show_and_approve_of_a_hand_off_have_their_own_exit_status() {
+        let refusal = format!(
+            "executor refused: hand_off_not_approvable ({})",
+            pezate_ipc::hand_off::HAND_OFF_NOT_APPROVABLE_DETAIL
+        );
+        assert_eq!(
+            refusal,
+            "executor refused: hand_off_not_approvable (pezate does not apply this procedure; write it out with pezate hand-off)"
+        );
+        assert_eq!(super::EXIT_HAND_OFF, 3);
+        for cmd in [
+            &["show", "pp-1"][..],
+            &["approve", "pp-1", "--key", "k"][..],
+            &["approve", "--dangerous", "pp-1", "--key", "k"][..],
+        ] {
+            let a = args(cmd).unwrap();
+            assert_eq!(super::exit_status(&a, &refusal), 3, "{cmd:?}");
+            for e in [
+                "executor refused: unknown_plan (no such plan)",
+                "executor refused: hand_off_not_approvablex (x)",
+                "executor refused: approval_does_not_match (x)",
+                "cannot connect to the executor",
+            ] {
+                assert_eq!(super::exit_status(&a, e), 1, "{cmd:?} {e}");
+            }
+        }
+        let rollback = args(&["rollback", "pp-1", "--json"]).unwrap();
+        assert_eq!(super::exit_status(&rollback, &refusal), 1);
+    }
+
+    /// A connection refused by one of the executor's limits: every
+    /// command exits 4, not 1 (not reached) nor 3 (a hand-off).
+    #[test]
+    fn executor_busy_has_its_own_exit_status() {
+        let busy = format!(
+            "executor refused: {} ({})",
+            pezate_ipc::EXECUTOR_BUSY,
+            pezate_ipc::EXECUTOR_BUSY_DETAIL
+        );
+        assert_eq!(super::EXIT_EXECUTOR_BUSY, 4);
+        for cmd in [
+            &["status"][..],
+            &["status", "pp-1"][..],
+            &["show", "pp-1"][..],
+            &["pause"][..],
+            &["rollback", "pp-1", "--key", "k"][..],
+        ] {
+            let a = args(cmd).unwrap();
+            assert_eq!(super::exit_status(&a, &busy), 4, "{cmd:?}");
+            for e in [
+                "cannot connect to the executor",
+                "executor refused: busy (the executor is running a procedure; try again later)",
+                "executor refused: executor_busyx (x)",
+            ] {
+                assert_ne!(super::exit_status(&a, e), 4, "{cmd:?} {e}");
+            }
+        }
+    }
+
+    /// Live, over a real socket that answers like a full executor: the
+    /// command fails with the refusal, exit status 4.
+    #[test]
+    fn a_full_executor_is_told_apart_from_one_not_reached() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("pezate-cli-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("admin.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            s.set_write_timeout(Some(std::time::Duration::from_secs(30)))
+                .unwrap();
+            let line = br#"{"v":1,"ok":false,"error":{"code":"executor_busy","detail":"too many connections; try again later"}}"#;
+            let _ = s.write_all(line);
+            let _ = s.write_all(b"\n");
+        });
+        let a = args(&["pause", "--socket", sock.to_str().unwrap()]).unwrap();
+        let e = super::run(&a).unwrap_err();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            e,
+            "executor refused: executor_busy (too many connections; try again later)"
+        );
+        assert_eq!(super::exit_status(&a, &e), 4);
+    }
+
+    /// `target_not_available` to `show`, live over a socket, and to
+    /// `approve` (with or without `--dangerous`): the refusal, then the
+    /// fixed sentence with the plan id.
+    #[test]
+    fn target_not_available_is_explained_in_show_and_approve() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("pezate-cli-tna-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("admin.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut req = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut s, &mut req);
+            let line = br#"{"v":1,"ok":false,"error":{"code":"target_not_available","detail":"refused by the executor"}}"#;
+            let _ = s.write_all(line);
+            let _ = s.write_all(b"\n");
+        });
+        let a = args(&["show", "pp-7", "--socket", sock.to_str().unwrap()]).unwrap();
+        let e = super::run(&a).unwrap_err();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let want = "executor refused: target_not_available (refused by the executor)\n\
+                    The version this plan updates to is no longer offered by apt on this host";
+        assert!(e.starts_with(want), "{e}");
+        assert!(
+            e.ends_with("you can reject this one with pezate reject pp-7 --reason <text>."),
+            "{e}"
+        );
+        let refused = "executor refused: target_not_available (refused by the executor)";
+        let none = std::path::Path::new("/nonexistent/x.sock");
+        for cmd in [
+            &["approve", "pp-7"][..],
+            &["approve", "--dangerous", "pp-7"][..],
+        ] {
+            let a = args(cmd).unwrap();
+            assert_eq!(
+                super::refusal_advice(&a, none, refused.to_string()),
+                pezate_cli::refusal::with_advice(refused.to_string(), "pp-7", &|| None),
+                "{cmd:?}"
+            );
+            assert!(
+                super::refusal_advice(&a, none, refused.to_string()).contains("pezate reject pp-7")
+            );
+        }
+    }
+
+    /// A `target_not_available` answer that names packages, live over a
+    /// socket: `show` prints the refusal, the line with the packages,
+    /// then the fixed sentence. `approve` and `approve --dangerous` get
+    /// the same answer from the same call ([`super::call`], the first
+    /// thing each sends) and print it the same way.
+    #[test]
+    fn the_packages_not_offered_are_named_in_show_and_approve() {
+        use std::io::Write;
+        let want = "executor refused: target_not_available (refused by the executor)\n\
+                    Not offered by apt on this host: libfoo 1.2-3, bar 2.0 and 2 more\n\
+                    The version this plan updates to is no longer offered by apt on this host";
+        let check = |cmd: &[&str], e: &str| {
+            assert!(e.starts_with(want), "{cmd:?}: {e}");
+            assert!(
+                e.ends_with("you can reject this one with pezate reject pp-7 --reason <text>."),
+                "{cmd:?}: {e}"
+            );
+            assert_eq!(e.lines().count(), 3, "{cmd:?}: {e}");
+        };
+        let dir = std::env::temp_dir().join(format!("pezate-cli-tnan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("admin.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut s, _) = l.accept().unwrap();
+                let mut req = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut s, &mut req);
+                let line = br#"{"v":1,"ok":false,"error":{"code":"target_not_available","detail":"refused by the executor","not_offered":{"packages":[{"step":1,"name":"libfoo","version":"1.2-3"},{"step":4,"name":"bar","version":"2.0"}],"more":2}}}"#;
+                let _ = s.write_all(line);
+                let _ = s.write_all(b"\n");
+            }
+        });
+        let show = ["show", "pp-7", "--socket", sock.to_str().unwrap()];
+        let a = args(&show).unwrap();
+        check(&show, &super::run(&a).unwrap_err());
+        for cmd in [
+            &["approve", "pp-7"][..],
+            &["approve", "--dangerous", "pp-7"][..],
+        ] {
+            let a = args(cmd).unwrap();
+            // What the command's first request gets from the executor.
+            let plan_id = "pp-7".to_string();
+            let refused = if cmd.contains(&"--dangerous") {
+                let req = pezate_ipc::AdminRequest::ShowSecond { plan_id };
+                super::call::<pezate_exec::ShownSecond>(&sock, &req).map(|_| ())
+            } else {
+                let req = pezate_ipc::AdminRequest::Show { plan_id };
+                super::call::<pezate_exec::Shown>(&sock, &req).map(|_| ())
+            }
+            .unwrap_err();
+            check(cmd, &super::refusal_advice(&a, &sock, refused));
+        }
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `expired` to `show`, live over a socket: the refusal, then the
+    /// fixed sentence with the expiry read from one `status` answer; the
+    /// same for `approve` (with or without `--dangerous`).
+    #[test]
+    fn expired_is_explained_in_show_and_approve() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("pezate-cli-exp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("admin.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let hash = format!("sha256:{}", "0".repeat(64));
+        let status = format!(
+            r#"{{"v":1,"ok":true,"result":{{"version":"0.5.1","host_id":"{}","paused":false,"log":{{"file":"audit.jsonl","seq":1,"hash":"{hash}"}},"plans":[{{"plan_id":"pp-7","plan_hash":"{hash}","state":"expired","expires_at":"2026-12-18T03:00:00Z"}}]}}}}"#,
+            "0".repeat(32)
+        );
+        let server = std::thread::spawn(move || {
+            let answers = [
+                br#"{"v":1,"ok":false,"error":{"code":"expired","detail":"refused by the executor"}}"#.to_vec(),
+                status.into_bytes(),
+            ];
+            for answer in answers {
+                let (mut s, _) = l.accept().unwrap();
+                let mut req = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut s, &mut req);
+                let _ = s.write_all(&answer);
+                let _ = s.write_all(b"\n");
+            }
+        });
+        let a = args(&["show", "pp-7", "--socket", sock.to_str().unwrap()]).unwrap();
+        let e = super::run(&a).unwrap_err();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            e,
+            "executor refused: expired (refused by the executor)\n\
+             This plan expired at 2026-12-18T03:00:00Z, so it can no longer be approved; plans \
+             expire so that an old plan is not applied to a host that has changed since. pezate \
+             makes a new plan at a later collection if an update is still needed."
+        );
+        // approve: the same sentence; the executor not reached for the
+        // time, `(unreadable)`.
+        let none = std::path::Path::new("/nonexistent/x.sock");
+        let refused = "executor refused: expired (refused by the executor)";
+        for cmd in [
+            &["approve", "pp-7"][..],
+            &["approve", "--dangerous", "pp-7"][..],
+        ] {
+            let a = args(cmd).unwrap();
+            let t = super::refusal_advice(&a, none, refused.to_string());
+            assert!(
+                t.starts_with(&format!("{refused}\nThis plan expired at (unreadable), so")),
+                "{cmd:?}: {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_arguments() {
+        let a = args(&["status"]).unwrap();
+        assert_eq!(
+            (a.command.as_str(), a.plan_id, a.json),
+            ("status", None, false)
+        );
+        for v in [
+            &["status", "pp-1", "--json"][..],
+            &["status", "--json", "pp-1"][..],
+        ] {
+            let a = args(v).unwrap();
+            assert_eq!(a.plan_id.as_deref(), Some("pp-1"));
+            assert!(a.json);
+        }
+        let a = args(&["status", "--json"]).unwrap();
+        assert!(a.json && a.plan_id.is_none());
+        assert_eq!(
+            args(&["status", "pp-1", "pp-2"]).unwrap_err(),
+            "too many arguments"
+        );
+        assert_eq!(args(&["status", "--all"]).unwrap_err(), "unknown option");
+        for extra in [
+            &["status", "--dangerous"][..],
+            &["status", "pp-1", "--key", "k"][..],
+            &["status", "--reason", "r"][..],
+        ] {
+            assert!(args(extra).is_err(), "{extra:?}");
+        }
+        // A bad plan id parses but is refused before anything is sent.
+        let a = args(&["status", "PP 1"]).unwrap();
+        assert!(pezate_cli::status::target(a.plan_id.as_deref()).is_err());
+    }
+
+    #[test]
+    fn status_of_an_unknown_plan_fails_without_a_daemon_answering_it() {
+        // No socket: a bad plan id is refused first, before connecting.
+        let a = args(&["status", "bad id", "--socket", "/nonexistent/x.sock"]).unwrap();
+        let e = super::run(&a).unwrap_err();
+        assert_eq!(e, "bad_plan_id");
+        let a = args(&["status", "pp-1", "--socket", "/nonexistent/x.sock"]).unwrap();
+        assert_eq!(
+            super::run(&a).unwrap_err(),
+            "cannot connect to the executor"
+        );
+    }
+
+    #[test]
+    fn keep_arguments() {
+        let a = args(&["keep", "pp-1", "--key", "k", "--reason", "fixed_by_hand"]).unwrap();
+        assert_eq!(
+            (
+                a.command.as_str(),
+                a.plan_id.as_deref(),
+                a.reason.as_deref()
+            ),
+            ("keep", Some("pp-1"), Some("fixed_by_hand"))
+        );
+        assert!(args(&["keep", "pp-1", "--key", "k", "--reason", "accepted_as_is"]).is_ok());
+        for bad in [
+            &["keep", "pp-1", "--key", "k", "--reason", "it is fine"][..],
+            &["keep", "pp-1", "--key", "k", "--reason", "fixed"][..],
+            &["keep", "pp-1", "--json"][..],
+            &["keep", "pp-1", "--cancel"][..],
+            &["keep", "--dangerous", "pp-1"][..],
+        ] {
+            assert!(args(bad).is_err(), "{bad:?}");
+        }
+        // Each needed part is asked for before anything is sent.
+        let sock = "/nonexistent/x.sock";
+        for (v, e) in [
+            (&["keep", "--socket", sock][..], "plan_id needed"),
+            (
+                &["keep", "pp-1", "--key", "k", "--socket", sock][..],
+                "--reason needed",
+            ),
+        ] {
+            assert_eq!(super::run(&args(v).unwrap()).unwrap_err(), e, "{v:?}");
+        }
+        let a = args(&[
+            "keep",
+            "pp-1",
+            "--key",
+            "k",
+            "--reason",
+            "fixed_by_hand",
+            "--socket",
+            sock,
+        ])
+        .unwrap();
+        assert_eq!(
+            super::run(&a).unwrap_err(),
+            "cannot connect to the executor"
+        );
+        // No --key: the default key is looked for before anything is
+        // sent: refused when there is none, used when it is good.
+        let mut a = args(&["keep", "pp-1", "--socket", sock]).unwrap();
+        let t = KeyTree::new("keep");
+        a.key_places = t.places();
+        assert_eq!(super::run(&a).unwrap_err(), missing_key());
+        t.add_good_key();
+        a.reason = Some("fixed_by_hand".into());
+        assert_eq!(
+            super::run(&a).unwrap_err(),
+            "cannot connect to the executor"
+        );
+    }
+
+    /// The refusal for a missing default key, as printed.
+    fn missing_key() -> String {
+        use pezate_cli::default_key as dk;
+        format!(
+            "refusing to continue: {}\n{}",
+            dk::MISSING,
+            dk::advice(dk::MISSING)
+        )
+    }
+
+    /// A passwd file naming the test user with an empty home directory,
+    /// and an empty `signers.d`, in a temporary directory removed on drop.
+    struct KeyTree(std::path::PathBuf, u32);
+
+    impl Drop for KeyTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl KeyTree {
+        fn new(tag: &str) -> KeyTree {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let root = std::env::temp_dir()
+                .join(format!("pezate-cli-main-key-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for d in ["home", "signers.d"] {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+                std::fs::set_permissions(root.join(d), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+            let uid = std::fs::metadata(&root).unwrap().uid();
+            std::fs::write(
+                root.join("passwd"),
+                format!("t:x:{uid}:{uid}::{}:/bin/sh\n", root.join("home").display()),
+            )
+            .unwrap();
+            KeyTree(root, uid)
+        }
+
+        fn places(&self) -> super::KeyPlaces {
+            super::KeyPlaces {
+                passwd: self.0.join("passwd"),
+                config: self.0.join("no-config.toml"),
+                signers: Some(self.0.join("signers.d")),
+                uid: Some(self.1),
+                // The test user stands for root.
+                root: self.1,
+            }
+        }
+
+        /// A key pair in the home directory, its public key in `signers.d`.
+        fn add_good_key(&self) {
+            use ssh_key::{private::Ed25519Keypair, PrivateKey};
+            use std::os::unix::fs::PermissionsExt;
+            let dir = self.0.join("home/.config/pezate");
+            std::fs::create_dir_all(&dir).unwrap();
+            for d in ["home/.config", "home/.config/pezate"] {
+                std::fs::set_permissions(self.0.join(d), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+            let k = PrivateKey::from(Ed25519Keypair::from_seed(&[5; 32]));
+            let line = format!("{}\n", k.public_key().to_openssh().unwrap());
+            let private = dir.join("approval_ed25519");
+            std::fs::write(&private, "not read").unwrap();
+            std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::fs::write(dir.join("approval_ed25519.pub"), &line).unwrap();
+            std::fs::write(self.0.join("signers.d/p.pub"), &line).unwrap();
+        }
+
+        /// The private key of [`KeyTree::add_good_key`].
+        fn key(&self) -> std::path::PathBuf {
+            self.0.join("home/.config/pezate/approval_ed25519")
+        }
+
+        /// A security key's public key as the `.pub` of the key and in
+        /// `signers.d`.
+        fn make_security_key(&self) {
+            use ssh_key::private::Ed25519Keypair;
+            use ssh_key::public::{Ed25519PublicKey, KeyData, SkEd25519};
+            let k = Ed25519Keypair::from_seed(&[6; 32]);
+            let data = KeyData::SkEd25519(SkEd25519::new(Ed25519PublicKey(k.public.0), "ssh:"));
+            let line = format!(
+                "{}\n",
+                ssh_key::PublicKey::new(data, "sk").to_openssh().unwrap()
+            );
+            assert!(line.starts_with("sk-ssh-ed25519@openssh.com "));
+            std::fs::write(
+                self.0.join("home/.config/pezate/approval_ed25519.pub"),
+                &line,
+            )
+            .unwrap();
+            std::fs::write(self.0.join("signers.d/p.pub"), &line).unwrap();
+        }
+
+        /// A fake ssh-keygen that appends its arguments to `calls` and
+        /// exits with `exit`. Written from a child `sh`, so that no write
+        /// descriptor of it is open in this process (ETXTBSY).
+        fn fake_ssh_keygen(&self, exit: u8) -> String {
+            use std::io::Write;
+            let p = self.0.join(format!("ssh-keygen-{exit}"));
+            let text = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit {exit}\n",
+                self.calls_file().display()
+            );
+            let mut c = std::process::Command::new("/bin/sh")
+                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(&p)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            assert!(c.wait().unwrap().success());
+            p.to_str().unwrap().to_string()
+        }
+
+        fn calls_file(&self) -> std::path::PathBuf {
+            self.0.join("calls")
+        }
+
+        /// What the fake ssh-keygen was called with, and forget it.
+        fn take_calls(&self) -> String {
+            let c = std::fs::read_to_string(self.calls_file()).unwrap_or_default();
+            let _ = std::fs::remove_file(self.calls_file());
+            c
+        }
+    }
+
+    /// The command lines of every command that signs with the approval
+    /// key, without `--key` (the default key) and with it.
+    fn signing_commands(t: &KeyTree) -> Vec<super::Args> {
+        let sock = "/nonexistent/x.sock";
+        let key = t.key();
+        let key = key.to_str().unwrap();
+        let mut out = Vec::new();
+        for given in [false, true] {
+            for v in [
+                &["approve", "pp-1"][..],
+                &["approve", "--dangerous", "pp-1"][..],
+                &["rollback", "pp-1"][..],
+                &["keep", "pp-1", "--reason", "fixed_by_hand"][..],
+            ] {
+                let mut v = v.to_vec();
+                v.extend(["--socket", sock]);
+                if given {
+                    v.extend(["--key", key]);
+                }
+                let mut a = args(&v).unwrap();
+                a.key_places = t.places();
+                out.push(a);
+            }
+        }
+        out
+    }
+
+    fn refusal(code: &str) -> String {
+        format!(
+            "refusing to continue: {code}\n{}",
+            pezate_cli::default_key::advice(code)
+        )
+    }
+
+    /// Every command that signs checks the key's passphrase right after
+    /// choosing it, before anything is shown or sent: a key that opens
+    /// with the empty passphrase is refused with the same code and
+    /// sentence, and ssh-keygen is run once, with `-y -P ''` only (it
+    /// never signs). With a passphrase, the command goes on (here to the
+    /// executor that is not there, or to the terminal it needs).
+    #[test]
+    fn every_signing_command_refuses_a_key_without_a_passphrase() {
+        let t = KeyTree::new("nopass");
+        t.add_good_key();
+        let no = t.fake_ssh_keygen(0);
+        let yes = t.fake_ssh_keygen(255);
+        let want = format!("-y -P  -f {}\n", t.key().display());
+        let all = signing_commands(&t);
+        assert_eq!(all.len(), 8);
+        for mut a in all {
+            let what = format!("{} {:?} {}", a.command, a.key, a.dangerous);
+            a.ssh_keygen = Some(no.clone());
+            assert_eq!(
+                super::run(&a).unwrap_err(),
+                refusal(pezate_cli::default_key::NO_PASSPHRASE),
+                "{what}"
+            );
+            assert_eq!(t.take_calls(), want, "{what}");
+            a.ssh_keygen = Some(yes.clone());
+            let e = super::run(&a).unwrap_err();
+            assert!(!e.contains("approval_key_"), "{what}: {e}");
+            assert!(
+                e == "cannot connect to the executor" || e.ends_with("needs a terminal"),
+                "{what}: {e}"
+            );
+            assert_eq!(t.take_calls(), want, "{what}");
+        }
+        // rollback --json signs nothing and chooses no key.
+        let mut a = args(&[
+            "rollback",
+            "pp-1",
+            "--json",
+            "--socket",
+            "/nonexistent/x.sock",
+        ])
+        .unwrap();
+        a.ssh_keygen = Some(no);
+        assert_eq!(
+            super::run(&a).unwrap_err(),
+            "cannot connect to the executor"
+        );
+        assert_eq!(t.take_calls(), "");
+    }
+
+    #[test]
+    fn a_missing_ssh_keygen_refuses_every_signing_command() {
+        let t = KeyTree::new("nokeygen");
+        t.add_good_key();
+        for mut a in signing_commands(&t) {
+            a.ssh_keygen = Some(t.0.join("no-such").to_str().unwrap().into());
+            assert_eq!(
+                super::run(&a).unwrap_err(),
+                "refusing to continue: ssh_keygen_not_found"
+            );
+        }
+    }
+
+    /// A security key is refused by its public key's type, before
+    /// ssh-keygen is run at all: the default key's `.pub`, or the `.pub`
+    /// next to `--key`, or `--key` naming a `.pub` file.
+    #[test]
+    fn every_signing_command_refuses_a_security_key() {
+        let t = KeyTree::new("sk");
+        t.add_good_key();
+        t.make_security_key();
+        let no = t.fake_ssh_keygen(0);
+        let want = refusal(pezate_cli::default_key::KIND_NOT_SUPPORTED);
+        for mut a in signing_commands(&t) {
+            a.ssh_keygen = Some(no.clone());
+            assert_eq!(super::run(&a).unwrap_err(), want, "{}", a.command);
+            assert_eq!(t.take_calls(), "", "{}", a.command);
+        }
+        let mut a = args(&["approve", "pp-1", "--socket", "/nonexistent/x.sock"]).unwrap();
+        a.key = Some(t.key().with_extension("pub"));
+        assert_eq!(super::run(&a).unwrap_err(), want);
+    }
+
+    /// A key given with `--key` whose public key is not in `signers.d`
+    /// is refused with the executor's `unknown_signer` before anything
+    /// is fetched, shown or signed, by every command that signs (here
+    /// before connecting to the executor, which is not there, and before
+    /// ssh-keygen is run). A listed key goes on as before.
+    #[test]
+    fn every_signing_command_refuses_a_given_key_not_in_signers_d() {
+        let t = KeyTree::new("unlisted");
+        t.add_good_key();
+        let yes = t.fake_ssh_keygen(255);
+        // Listed: on to the executor or the terminal, as before.
+        for mut a in signing_commands(&t) {
+            let what = format!("{} {:?} {}", a.command, a.key, a.dangerous);
+            a.ssh_keygen = Some(yes.clone());
+            let e = super::run(&a).unwrap_err();
+            assert!(
+                e == "cannot connect to the executor" || e.ends_with("needs a terminal"),
+                "{what}: {e}"
+            );
+            assert_ne!(t.take_calls(), "", "{what}");
+        }
+        // The same key no longer in signers.d.
+        std::fs::remove_file(t.0.join("signers.d/p.pub")).unwrap();
+        for mut a in signing_commands(&t).into_iter().filter(|a| a.key.is_some()) {
+            let what = format!("{} {}", a.command, a.dangerous);
+            a.ssh_keygen = Some(yes.clone());
+            assert_eq!(
+                super::run(&a).unwrap_err(),
+                "refusing to continue: unknown_signer",
+                "{what}"
+            );
+            assert_eq!(t.take_calls(), "", "{what}");
+        }
+    }
+
+    #[test]
+    fn rollback_arguments() {
+        let a = args(&["rollback", "pp-1", "--key", "k"]).unwrap();
+        assert_eq!(
+            (a.command.as_str(), a.plan_id.as_deref(), a.json, a.cancel),
+            ("rollback", Some("pp-1"), false, false)
+        );
+        assert!(a.key.is_some());
+        let a = args(&["rollback", "pp-1", "--json"]).unwrap();
+        assert!(a.json && a.key.is_none());
+        let a = args(&["rollback", "pp-1", "--cancel"]).unwrap();
+        assert!(a.cancel);
+        for bad in [
+            &["rollback", "pp-1", "--json", "--key", "k"][..],
+            &["rollback", "pp-1", "--dangerous"][..],
+            &["rollback", "pp-1", "--reason", "r"][..],
+            &["approve", "pp-1", "--cancel"][..],
+            &["status", "--cancel"][..],
+        ] {
+            assert!(args(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn hand_off_takes_a_plan_id_out_and_socket_only() {
+        let a = args(&["hand-off", "pp-1", "--out", "/tmp/x"]).unwrap();
+        assert_eq!(a.out.as_deref(), Some("/tmp/x"));
+        for bad in [
+            &["hand-off", "pp-1", "--out"][..],
+            &["hand-off", "pp-1", "--out", "/tmp/x", "--json"][..],
+            &["hand-off", "pp-1", "--out", "/tmp/x", "--key", "k"][..],
+            &["show", "pp-1", "--out", "/tmp/x"][..],
+            &["status", "--out", "/tmp/x"][..],
+        ] {
+            assert!(args(bad).is_err(), "{bad:?}");
+        }
+        // A destination that would be refused is refused before connecting.
+        let a = args(&[
+            "hand-off",
+            "pp-1",
+            "--out",
+            "/tmp/a b",
+            "--socket",
+            "/nonexistent/x.sock",
+        ])
+        .unwrap();
+        let e = super::run(&a).unwrap_err();
+        assert!(e.ends_with("hand_off_dest_unsafe"), "{e}");
+        let a = args(&["hand-off", "pp-1", "--socket", "/nonexistent/x.sock"]).unwrap();
+        assert_eq!(super::run(&a).unwrap_err(), "--out needed");
+    }
+
+    #[test]
+    fn an_existing_hand_off_folder_is_refused_before_fetching() {
+        use std::os::unix::fs::PermissionsExt;
+        // The socket does not exist: any fetch would fail to connect, so
+        // the code that comes back tells whether a fetch was tried.
+        let dir = std::env::temp_dir().join(format!("pezate-main-ho-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out = dir.to_str().unwrap().to_string();
+        let run = || {
+            let a = args(&[
+                "hand-off",
+                "pp-1",
+                "--out",
+                &out,
+                "--socket",
+                "/nonexistent/x.sock",
+            ])
+            .unwrap();
+            super::run(&a).unwrap_err()
+        };
+        // Nothing there yet: the checks pass and it goes on to fetch.
+        assert_eq!(run(), "cannot connect to the executor");
+        // Written once already: refused without fetching again.
+        std::fs::create_dir(dir.join("pp-1")).unwrap();
+        let e = run();
+        assert!(e.ends_with("hand_off_dest_exists"), "{e}");
+        // A folder others can write is refused before fetching too.
+        std::fs::remove_dir(dir.join("pp-1")).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let e = run();
+        assert!(e.ends_with("hand_off_dest_unsafe"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rollback_cancel_and_missing_key_are_refused_before_connecting() {
+        let a = args(&[
+            "rollback",
+            "pp-1",
+            "--cancel",
+            "--socket",
+            "/nonexistent/x.sock",
+        ])
+        .unwrap();
+        let e = super::run(&a).unwrap_err();
+        assert!(e.starts_with("rollback_cancel_not_supported: "), "{e}");
+        assert!(e.ends_with(pezate_exec::ROLLBACK_CANCEL_ADVICE));
+        let a = args(&["rollback", "pp-1", "--socket", "/nonexistent/x.sock"]).unwrap();
+        // No --key: the default key is looked for in the places given
+        // (here a temporary passwd and home without a key), and refused
+        // before anything is sent.
+        let t = KeyTree::new("rollback");
+        let mut a = a;
+        a.key_places = t.places();
+        assert_eq!(super::run(&a).unwrap_err(), missing_key());
+        let a = args(&[
+            "rollback",
+            "pp-1",
+            "--json",
+            "--socket",
+            "/nonexistent/x.sock",
+        ])
+        .unwrap();
+        assert_eq!(
+            super::run(&a).unwrap_err(),
+            "cannot connect to the executor"
+        );
+    }
+
+    #[test]
+    fn only_a_signed_rollback_waits_longer() {
+        use pezate_ipc::AdminRequest;
+        use std::time::Duration;
+        let rollback = AdminRequest::Rollback {
+            plan_id: "pp-1".into(),
+            cancel: false,
+            signature: String::new(),
+        };
+        assert_eq!(super::read_timeout(&rollback), super::ROLLBACK_READ_TIMEOUT);
+        assert_eq!(super::ROLLBACK_READ_TIMEOUT, Duration::from_secs(28 * 60));
+        for other in [
+            AdminRequest::ShowRollback {
+                plan_id: "pp-1".into(),
+            },
+            AdminRequest::Show {
+                plan_id: "pp-1".into(),
+            },
+            AdminRequest::Status {},
+        ] {
+            assert_eq!(super::read_timeout(&other), Duration::from_secs(120));
+        }
+    }
+
+    #[test]
+    fn only_a_signed_rollback_announces_its_wait() {
+        use pezate_ipc::AdminRequest;
+        let rollback = AdminRequest::Rollback {
+            plan_id: "pp-1".into(),
+            cancel: false,
+            signature: String::new(),
+        };
+        assert_eq!(
+            super::wait_notice(&rollback),
+            Some((super::ROLLBACK_NOTICE_AFTER, super::ROLLBACK_NOTICE))
+        );
+        for other in [
+            AdminRequest::ShowRollback {
+                plan_id: "pp-1".into(),
+            },
+            AdminRequest::Status {},
+        ] {
+            assert_eq!(super::wait_notice(&other), None);
+        }
+        // The minutes in the line are the executor's own wait.
+        let minutes = pezate_exec::ROLLBACK_WAIT_SECS / 60;
+        assert_eq!(pezate_exec::ROLLBACK_WAIT_SECS % 60, 0);
+        assert!(super::ROLLBACK_NOTICE.ends_with(&format!("(up to {minutes} minutes)")));
+        assert!(super::ROLLBACK_NOTICE
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b)));
+        assert!(super::ROLLBACK_NOTICE_AFTER < super::READ_TIMEOUT);
+    }
+
+    #[test]
+    fn a_slow_answer_is_announced_once_and_still_read() {
+        use std::io::Write as _;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            b.write_all(b"late").unwrap();
+        });
+        let mut err = Vec::new();
+        let got = super::read_reply(
+            &a,
+            Duration::from_secs(20),
+            Some((Duration::from_millis(50), "wait line")),
+            &mut err,
+        );
+        t.join().unwrap();
+        assert_eq!(got.unwrap(), b"late");
+        assert_eq!(err, b"wait line\n");
+    }
+
+    #[test]
+    fn a_quick_answer_is_not_announced() {
+        use std::io::Write as _;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        let (a, mut b) = UnixStream::pair().unwrap();
+        b.write_all(b"soon").unwrap();
+        drop(b);
+        let mut err = Vec::new();
+        let got = super::read_reply(
+            &a,
+            Duration::from_secs(20),
+            Some((Duration::from_secs(10), "wait line")),
+            &mut err,
+        );
+        assert_eq!(got.unwrap(), b"soon");
+        assert!(err.is_empty());
+    }
+
+    #[test]
+    fn the_deadline_still_ends_the_wait() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        // The peer stays open and never answers.
+        let (a, _b) = UnixStream::pair().unwrap();
+        let mut err = Vec::new();
+        let got = super::read_reply(
+            &a,
+            Duration::from_millis(200),
+            Some((Duration::from_millis(50), "wait line")),
+            &mut err,
+        );
+        assert_eq!(got.unwrap_err(), "read failed");
+        assert_eq!(err, b"wait line\n");
+        // Without a notice nothing is printed.
+        let mut err = Vec::new();
+        let got = super::read_reply(&a, Duration::from_millis(100), None, &mut err);
+        assert_eq!(got.unwrap_err(), "read failed");
+        assert!(err.is_empty());
+    }
+
+    #[test]
+    fn the_rollback_timeout_covers_the_executor_waits() {
+        use std::time::Duration;
+        // The copy matches the executor's own deadline for the helper.
+        assert_eq!(
+            Duration::from_secs(super::ROLLBACK_HELPER_DEADLINE_SECS),
+            pezate_exec_host::systemd_actions::ROLLBACK_DEADLINE
+        );
+        // Longer than the package manager wait plus the helper's job,
+        // with the usual timeout left for the rest.
+        let waits = Duration::from_secs(pezate_exec::ROLLBACK_WAIT_SECS)
+            + pezate_exec_host::systemd_actions::ROLLBACK_DEADLINE;
+        assert!(super::ROLLBACK_READ_TIMEOUT >= waits + super::READ_TIMEOUT);
+    }
+
+    #[test]
+    fn the_read_timeout_covers_the_worst_case_of_check_with_a_margin() {
+        use pezate_exec_host::systemd_actions as sa;
+        use std::time::Duration;
+        // The executor's longest check, from its own deadlines: the
+        // connection, then per unit one timer read and one start.
+        let units = u32::try_from(sa::FixedUnit::ALL.len()).unwrap();
+        let worst = sa::FIXED_CONNECT_DEADLINE
+            + (sa::FIXED_TIMER_READ_DEADLINE + sa::FIXED_START_DEADLINE) * units;
+        assert_eq!(worst, sa::FIXED_CHECK_WORST_CASE);
+        // Below what the command waits, with a margin to spare: one
+        // reply timeout of the D-Bus library (25 s), for a call the bus
+        // itself answers late, which the executor's deadlines do not cut.
+        let margin = Duration::from_secs(25);
+        let waits = super::read_timeout(&pezate_ipc::AdminRequest::Check {});
+        assert_eq!(waits, super::READ_TIMEOUT);
+        assert!(worst + margin <= waits, "{worst:?}");
+        // The command's wait is not what was stretched to fit.
+        assert_eq!(super::READ_TIMEOUT, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn a_busy_package_manager_refusal_carries_the_fixed_sentence() {
+        let code = pezate_exec::ROLLBACK_WAITING_PACKAGE_MANAGER_TIMEOUT;
+        let e = super::with_rollback_advice(format!(
+            "executor refused: {code} (refused by the executor)"
+        ));
+        let (_, text) = pezate_render::heading::ROLLBACK_REFUSALS
+            .iter()
+            .find(|(c, _)| *c == code)
+            .unwrap();
+        assert!(e.ends_with(&format!("\n{code}: {text}")), "{e}");
+        assert!(text.contains("nothing was changed"));
+    }
+
+    #[test]
+    fn a_blocked_resume_lists_what_remains() {
+        let e = super::with_resume_advice(
+            "executor refused: host_blocked (not resumed: nothing can start while these \
+             remain: pp-1 awaiting_reboot fake_failure; pp-2 needs_attention \
+             rollback_unverified (class C))"
+                .into(),
+        );
+        let lines: Vec<&str> = e.lines().collect();
+        assert_eq!(
+            lines[..3],
+            [
+                "executor refused: host_blocked: nothing can start while these remain:",
+                "  pp-1 awaiting_reboot fake_failure",
+                "  pp-2 needs_attention rollback_unverified (class C)",
+            ]
+        );
+        assert_eq!(lines[3], pezate_render::heading::RESUME_BLOCKED);
+        // Other errors are left as they are.
+        let other = "executor refused: persist_failed (refused by the executor)";
+        assert_eq!(super::with_resume_advice(other.into()), other);
+    }
+
+    #[test]
+    fn a_newer_plan_refusal_carries_the_fixed_sentence() {
+        let code = pezate_exec::NEWER_PLAN_APPLIED;
+        let e = super::with_rollback_advice(format!(
+            "executor refused: {code} (refused by the executor)"
+        ));
+        let (_, text) = pezate_render::heading::ROLLBACK_REFUSALS
+            .iter()
+            .find(|(c, _)| *c == code)
+            .unwrap();
+        assert!(e.ends_with(&format!("\n{code}: {text}")), "{e}");
+        // Other errors are left as they are.
+        let other = "executor refused: snapshot_missing (refused by the executor)";
+        assert_eq!(super::with_rollback_advice(other.into()), other);
+        assert_eq!(
+            super::with_rollback_advice("cannot connect to the executor".into()),
+            "cannot connect to the executor"
+        );
+    }
+
+    #[test]
+    fn a_denied_connect_names_the_admin_group() {
+        use std::io::{Error, ErrorKind};
+        let p = std::path::Path::new("/run/pezate-exec/admin/admin.sock");
+        assert_eq!(
+            super::connect_error(p, &Error::from(ErrorKind::PermissionDenied)),
+            "cannot connect to the executor: permission denied on \
+             /run/pezate-exec/admin/admin.sock; is this user in the pezate-admin \
+             group? (log in again after adding it)"
+        );
+        // EACCES and EPERM are both permission denied.
+        for errno in [13, 1] {
+            let e = super::connect_error(p, &Error::from_raw_os_error(errno));
+            assert!(e.starts_with("cannot connect to the executor: permission denied on "));
+            assert!(e.contains("pezate-admin"), "{e}");
+        }
+        // Other causes keep the message as it was.
+        for kind in [ErrorKind::NotFound, ErrorKind::ConnectionRefused] {
+            assert_eq!(
+                super::connect_error(p, &Error::from(kind)),
+                "cannot connect to the executor"
+            );
+        }
+        // The rollback advice leaves it as it is.
+        let e = super::connect_error(p, &Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(super::with_rollback_advice(e.clone()), e);
+    }
+
+    #[test]
+    fn a_denied_socket_gives_the_group_hint() {
+        use std::os::unix::fs::PermissionsExt;
+        // A directory nobody may search: connecting to a socket in it is
+        // refused with EACCES (unless the tests run as root).
+        let dir = std::env::temp_dir().join(format!("pezate-main-deny-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let sock = dir.join("x.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::os::unix::net::UnixStream::connect(&sock)
+            .err()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let a = args(&["status", "pp-1", "--socket", sock.to_str().unwrap()]).unwrap();
+        let e = super::run(&a).unwrap_err();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        if denied {
+            assert!(e.starts_with("cannot connect to the executor: permission denied on "));
+            assert!(e.contains("pezate-admin group"), "{e}");
+        }
+    }
+
+    #[test]
+    fn rollback_result_screen() {
+        use pezate_ipc::State;
+        let got = pezate_exec::RolledBackByHand {
+            state: State::AwaitingReboot,
+            reason: Some("manual_rollback".into()),
+            signer_fingerprint: "SHA256:x".into(),
+        };
+        let out = super::screen_rollback_result(&got);
+        assert_eq!(
+            out,
+            format!(
+                "State: awaiting_reboot\nReason: manual_rollback\n{}\n",
+                pezate_render::heading::REBOOT_WARNING
+            )
+        );
+        let failed = pezate_exec::RolledBackByHand {
+            state: State::NeedsAttention,
+            reason: Some("rollback\u{1b}[31m".into()),
+            signer_fingerprint: "SHA256:x".into(),
+        };
+        let out = super::screen_rollback_result(&failed);
+        assert!(!out.contains('\u{1b}'));
+        assert!(!out.contains(pezate_render::heading::REBOOT_WARNING));
+    }
+
+    #[test]
+    fn only_regular_files_are_read() {
+        let dir = std::env::temp_dir().join(format!("pezate-cli-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let link = dir.join("l");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let fifo = dir.join("p");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success());
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        assert_eq!(read_regular(&s(&file)), Ok(Some(b"x".to_vec())));
+        assert_eq!(read_regular(&s(&dir.join("missing"))), Ok(None));
+        assert_eq!(read_regular(&s(&link)), Err(()), "links are not followed");
+        assert_eq!(read_regular(&s(&dir)), Err(()));
+        if made {
+            assert_eq!(read_regular(&s(&fifo)), Err(()), "a FIFO is not opened");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

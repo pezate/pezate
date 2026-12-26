@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-config-diff"
+description = "Structural diff of two pezate.toml configurations, with fixed marks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Root links this crate (pezate-config-apply builds the root screen's diff
+# with it), so it stays small: no I/O, no network, no AI code.
+[dependencies]
+# The parsed configuration; read only.
+pezate-config = { path = "../pezate-config" }
+# Escaping of every value before it is shown.
+pezate-render = { path = "../pezate-render" }
+# The JSON form.
+serde_json = "1.0.111"
+
+[lints]
+workspace = true

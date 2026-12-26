@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool false
+tool grep
+tool systemctl
+tool touch
+tool true
+builtin exit
+write exact touch "/run/app.reload"
+write exact touch "/run/app.restart"
+read grep "/etc/app/app.conf"
+unit is-active "app"
+unit reload "app"
+unit restart "app"
+unit start "app"

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-i18n"
+description = "Built-in translation tables for the setup screens, and terminal widths of their texts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# src/ucd.rs holds ranges taken from the Unicode Character Database,
+# under the Unicode License v3; the rest is the workspace's Apache-2.0.
+license = "Apache-2.0 AND Unicode-3.0"
+repository.workspace = true
+publish.workspace = true
+
+# Standard library only: the tables are linked into programs that run as
+# root.
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool cat
+tool mkdir
+tool tee
+write exact > "/etc/app/app.conf"
+write exact tee "/etc/apt/sources.list.d/app.list"
+write exact > "/etc/cron.d/app-cleanup"
+write exact mkdir "/etc/systemd/system/app.service.d"
+write exact tee "/etc/systemd/system/app.service.d/override.conf"
+data d1
+data d2
+data d3
+data d4
+data_write d1 tee "/etc/systemd/system/app.service.d/override.conf"
+data_write d2 > "/etc/cron.d/app-cleanup"
+data_write d3 tee "/etc/apt/sources.list.d/app.list"
+data_write d4 > "/etc/app/app.conf"
+flag loop
+flag data_to_file
+flag data_to_code_path
+flag write_to_code_path

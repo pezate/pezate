@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Synthetic configuration for scenario tests (k42, proposal: the bundle sets the diff backup itself).
+[allow]
+packages = ["nginx", "nginx-common"]
+packages_all_security = false
+units = ["nginx.service"]
+file_paths = []
+
+[ai]
+model = "test-model"
+
+[healthcheck]
+# Short, so the scenario does not wait the default five minutes.
+second_check_after = "30s"
+
+[repositories]
+# The test repositories stand in for the official archive in these
+# scenarios.
+official = ["_srv_pezate-test_"]
+
+[host]
+protection_level = "PL0"
+
+[snapshot]
+backend = "diff-backup"

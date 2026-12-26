@@ -1,0 +1,25 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_polkit_stop_probe": {
+      "state": "checked",
+      "paths_present": [
+        "polkit-stop:subject:pezate-exec",
+        "polkit-stop:control-stop:authorized",
+        "polkit-stop:ssh-restart:authorized",
+        "polkit-stop:ssh-reload:authorized",
+        "polkit-stop:ssh-stop:refused",
+        "polkit-stop:getty-stop:refused",
+        "polkit-stop:ssh-upper-stop:refused",
+        "polkit-stop:notallowed-stop:refused"
+      ],
+      "paths_absent": [
+        "polkit-stop:*:error",
+        "polkit-stop:*:bad-reply"
+      ],
+      "units_active": [
+        "scenario-stop.service"
+      ]
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "collect-on-success:kept",
+        "ai-key:placed",
+        "plan-on-collect:started",
+        "plan-on-collect:condition=yes",
+        "plan-on-collect:exec-started",
+        "plan-on-collect:active=inactive",
+        "plan-on-collect:result=success",
+        "plan-on-collect:exit=0",
+        "plan-on-collect:nothing-to-plan-lines=1",
+        "status-json:protection_level=PL1",
+        "status-text:protection-level=PL1"
+      ],
+      "paths_absent": [
+        "collect-on-success:cleared",
+        "plan-on-collect:not-started",
+        "plan-on-collect:plan-audit-new-lines=0",
+        "status-warning:protection_level_not_preview"
+      ]
+    }
+  },
+  "plan_audit_in_order": [
+    "feed_read"
+  ],
+  "plan_audit_absent": [
+    "model_backend",
+    "model_setup_failed",
+    "model_request",
+    "model_response",
+    "model_error",
+    "plan_made",
+    "plan_submitted",
+    "submit_failed",
+    "submit_withheld",
+    "planning_skipped",
+    "plan_status_written",
+    "plan_status_failed"
+  ],
+  "audit_chains": true
+}

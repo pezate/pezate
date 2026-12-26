@@ -1,0 +1,94 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_first_fill": {
+      "state": "checked",
+      "paths_present": [
+        "fetch-timer:stopped",
+        "usn-db:off",
+        "osv-staged:listed=1000",
+        "osv-staged:index_ids=1000",
+        "osv-staged:complete=yes",
+        "osv-staged:match=yes",
+        "collect-status:ubuntu-usn:osv_first_fill:absent",
+        "feed:present",
+        "collect-start-rc=0",
+        "collect-exit-status=0",
+        "collect-unit:not-failed"
+      ],
+      "paths_absent": [
+        "status-collector-warning:feed_first_fill_in_progress:*",
+        "status-first-fill:*",
+        "status-text:first-fill-line",
+        "status-text:not-all-read",
+        "collect-unit:failed"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_first_fill_check": {
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "plan:exists",
+        "planner-said:request-written",
+        "collect-status:ubuntu-usn:osv_first_fill:absent",
+        "show-first-fill:key-absent"
+      ],
+      "paths_absent": [
+        "status-collector-warning:feed_first_fill_in_progress:*",
+        "status-text:not-all-read",
+        "planner-said:first-fill-warning",
+        "planner-said:not-all-read",
+        "planner-said:feeds-stale=*feed_first_fill_in_progress*",
+        "plan-audit:feeds_stale:feed_first_fill_in_progress:*",
+        "show:first-fill-warning-line",
+        "show:first-fill-collector-line",
+        "show:not-all-read",
+        "show-warning:feed_first_fill_in_progress",
+        "show-first-fill:empty",
+        "show-first-fill:fetched=*",
+        "show:collector-first-fill-any"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    }
+  },
+  "collect_audit_in_order": [
+    "source_read[source=ubuntu-usn,input=ubuntu-osv,files=1000]",
+    "feed_written[source=ubuntu-usn,input=ubuntu-osv]",
+    "collect_status_written"
+  ],
+  "collect_audit_absent": [
+    "osv_fallback_to_usn"
+  ],
+  "plan_audit_in_order": [
+    "feed_read[source=ubuntu-usn]",
+    "request_written",
+    "plan_made",
+    "plan_submitted"
+  ],
+  "approve_screen_absent": [
+    "feed_first_fill_in_progress",
+    "not all notices have been read yet"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "snapshot_recorded",
+    "state_changed[to=done]"
+  ],
+  "audit_absent": [
+    "plan_refused",
+    "state_changed[to=rolling_back]"
+  ],
+  "audit_chains": true
+}

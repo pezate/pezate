@@ -1,0 +1,61 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_slots_filled": {
+      "state": "checked",
+      "paths_present": [
+        "pre:admin-ok",
+        "r1:a-held=3",
+        "r1:a-4th=executor_busy",
+        "r1:b-held=3",
+        "r1:c-held=1",
+        "r1:c-2nd=executor_busy",
+        "r1:a-status-rc=4",
+        "r1:a-status-busy-line",
+        "r1:a-status-refusal",
+        "r1:c-status-rc=4",
+        "r1:c-status-busy-line",
+        "r1:root-status-rc=0",
+        "r1:root-status-running",
+        "r1:a-json-rc=4",
+        "r1:a-json-parses",
+        "r1:window-ok",
+        "r1:closed=7",
+        "r1:open-left=0",
+        "r1:close-in-window",
+        "free:a-raw-ok",
+        "free:root-status-rc=0",
+        "free:root-status-running",
+        "j1:refused-a-uid=1",
+        "j1:refused-c-socket=1",
+        "j1:refused-b=0",
+        "j1:refused-other=0",
+        "j1:closed-a=1",
+        "j1:closed-b=1",
+        "j1:closed-c=1",
+        "r2:a-held=3",
+        "r2:a-4th=executor_busy",
+        "r2:closed=3",
+        "r2:close-in-window",
+        "j2:refused-a-uid-suppressed=2",
+        "j2:closed-a-suppressed=2",
+        "p:plan-held=4",
+        "p:plan-5th=executor_busy",
+        "p:audit-held=4",
+        "p:audit-5th=executor_busy",
+        "j3:refused-plan-uid=1",
+        "j3:refused-audit-uid=1",
+        "big:answered",
+        "big:in-deadline",
+        "j4:closed-plan=0",
+        "planner-path=not-measured",
+        "slots:done"
+      ],
+      "paths_absent": [
+        "r1:a-status-not-reached",
+        "r1:answer-on-held",
+        "j1:suppressed-seen"
+      ]
+    }
+  }
+}

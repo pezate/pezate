@@ -1,0 +1,94 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_prepare": {
+      "paths_present": [
+        "synth-from:other-repo"
+      ]
+    },
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_approve": {
+      "paths_present": [
+        "screen:found-in=*(not+official)"
+      ],
+      "paths_absent": [
+        "screen:found-in=not+measured*",
+        "screen:found-in=none*"
+      ]
+    },
+    "after_none_approved": {
+      "state": "approved",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "none:approve-said:second-stage",
+        "none:approve-said:stage-2",
+        "none:second-stage-steps=1",
+        "none:status-hint:exact"
+      ],
+      "paths_absent": [
+        "none:approve-said:approved",
+        "none:second-stage-mentions-restore",
+        "none:status-hint:other"
+      ]
+    },
+    "after_run": {
+      "state": "invalid",
+      "reason_in": [
+        "backend_none_not_ready"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "audit-count:snapshot_recorded=0"
+      ]
+    },
+    "after_none_reapprove": {
+      "state": "invalid",
+      "reason_in": [
+        "backend_none_not_ready"
+      ],
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "none:reapprove:exit=1",
+        "none:reapprove:refused:not_pending"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[restore_backend=none]",
+    "plan_accepted",
+    "paused",
+    "state_changed[to=awaiting_second]",
+    "state_changed[from=awaiting_second,to=approved]",
+    "resumed",
+    "state_changed[from=approved,to=invalid,reason=backend_none_not_ready]"
+  ],
+  "audit_absent": [
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result",
+    "state_changed[to=running]",
+    "state_changed[to=rolling_back]",
+    "state_changed[from=invalid]",
+    "rollback_result",
+    "plan_refused",
+    "restore_backend_changed",
+    "daemon_start[restore_backend=snapper]"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "replaces a build found only in a repository that is not official"
+  ],
+  "approve_screen_absent": [
+    "installed versions found only in the dpkg status"
+  ]
+}

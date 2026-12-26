@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# pezate level-b-effects/1
+tool apt-get
+tool dpkg
+tool systemctl
+builtin exit
+builtin export
+write exact > "/var/lib/app/openssl-status"
+unit is-active "nginx.service"
+unit is-active "postfix.service"
+unit try-restart "nginx.service"
+unit try-restart "postfix.service"
+package status "openssl"
+package update all
+package upgrade "libssl3"
+package upgrade "openssl"
+flag loop

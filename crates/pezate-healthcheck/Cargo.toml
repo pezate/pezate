@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-healthcheck"
+description = "The health-check profile rules: name, file and contents, shared by the launcher and its checkers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process"] }
+serde = { version = "1.0.195", features = ["derive"] }
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true

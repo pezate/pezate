@@ -1,0 +1,37 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_snapper_rollback_sandbox_probe": {
+      "state": "checked",
+      "paths_present": [
+        "probe:srb:ran"
+      ]
+    },
+    "after_strict_facts_1": {
+      "state": "checked",
+      "paths_present": [
+        "probe:strict:ran",
+        "strict:unit:prop=ProtectSystem=strict",
+        "strict:host:root-line=*",
+        "strict:host:snapshots-lines=*",
+        "strict:sandbox:systemd-run-rc=0",
+        "strict:sandbox:mountinfo-read=yes",
+        "strict:sandbox:root-line=*",
+        "strict:sandbox:snapshots-line=*",
+        "strict:sandbox:statx-mnt-id-fd=*",
+        "strict:sandbox:fdinfo-mnt-id=*",
+        "strict:sandbox:fdinfo-matches-statx=*",
+        "strict:sandbox:snapshots-mnt-id-match=*",
+        "strict:sandbox:sysfs-btrfs-fsid-readable=*",
+        "strict:sandbox:proc-self-mountinfo-readable=*",
+        "strict:test-subvolumes=*",
+        "strict:sandbox:access:test-ro-snapshot=*",
+        "strict:host:access:test-ro-snapshot=*",
+        "strict:boot:root-subvolid=*",
+        "strict:boot:default-id=*",
+        "strict:boot:root-is-default=*",
+        "strict:cleanup=ok"
+      ]
+    }
+  }
+}
