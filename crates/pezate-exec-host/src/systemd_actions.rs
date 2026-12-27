@@ -28,6 +28,13 @@
 //! a unit that ends `failed` may be released at once, and the job still
 //! ends `done`. This only reports ([`ActionOutcome::stop_end`]); the
 //! stop's verdict is the job's.
+//! The start of a health-check unit adds the same match rules before
+//! `StartUnit` and reads how the run ended from the unit's
+//! `PropertiesChanged` between our job's `JobNew` and its `JobRemoved`
+//! ([`RunWatch`]): a one-shot unit that ended well is inactive and
+//! unreferenced, so systemd unloads it at once and forgets how it ran
+//! (systemd.unit(5), "Unit Garbage Collection"); a read after the job
+//! would load it anew and find no run at all.
 //! The start of a [`FixedUnit`] (mode `replace`) subscribes and adds the
 //! same match rules first, then looks for its `JobRemoved` for
 //! [`FIXED_JOB_LOOK`] only: a job systemd fails at once (a unit at its
@@ -54,7 +61,10 @@
 //! runtime) -> a(sss) changes`; `Reload()`; `Subscribe()`; signal
 //! `JobRemoved(u id, o job, s unit, s result)`, `JobNew(u id, o job, s
 //! unit)`; the unit properties `ActiveState` (`s`) and the service
-//! property `Result` (`s`); and `org.freedesktop.DBus.Properties`
+//! properties `Result` (`s`), `ExecMainStartTimestampMonotonic` (`t`),
+//! `ExecMainCode` (`i`) and `ExecMainStatus` (`i`), none of which is
+//! annotated as not emitting a change signal; and
+//! `org.freedesktop.DBus.Properties`
 //! `PropertiesChanged(s interface, a{sv} changed, as invalidated)`. The D-Bus error names
 //! matched below (`org.freedesktop.systemd1.NoSuchUnit`,
 //! `AlreadySubscribed` and the others, and the
@@ -65,7 +75,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use dbus::arg::{AppendAll, ReadAll};
+use dbus::arg::{prop_cast, AppendAll, ReadAll};
 use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
 use dbus::blocking::Connection;
 use dbus::channel::{MatchingReceiver, Token};
@@ -105,6 +115,12 @@ pub const MAX_PROFILE_LEN: usize = pezate_plan_model::MAX_PROFILE_LEN;
 /// (`packaging/systemd/pezate-healthcheck*@.service`), so that systemd
 /// ends a hung check first and reports `Result=timeout`.
 pub const HEALTHCHECK_DEADLINE: Duration = Duration::from_secs(90);
+/// How long the start of a health-check unit goes on reading the unit's
+/// signals after its job ended `done`, when they have not yet said how
+/// the new run ended ([`RunWatch`]). Short: the signals were only ever
+/// seen before `JobRemoved`, and a start that was a no-op waits this
+/// long for nothing.
+pub const RUN_END_LOOK: Duration = Duration::from_secs(2);
 /// The first exit status systemd itself uses for a service whose process
 /// failed before the program ran (`EXIT_CHDIR`, 200, and up; see
 /// systemd.exec(5), "Process Exit Codes").
@@ -815,6 +831,201 @@ impl StopWatch {
     }
 }
 
+/// What one `PropertiesChanged` of a health-check unit's
+/// `org.freedesktop.systemd1.Service` interface carried of the four
+/// properties a run is judged by; `None` for one it did not carry, or
+/// carried with another type than org.freedesktop.systemd1(5) gives.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunChange {
+    /// `ExecMainStartTimestampMonotonic` (`t`).
+    pub main_start: Option<u64>,
+    /// `Result` (`s`), through [`service_result`].
+    pub result: Option<&'static str>,
+    /// `ExecMainCode` (`i`).
+    pub exit_code: Option<i32>,
+    /// `ExecMainStatus` (`i`).
+    pub exit_status: Option<i32>,
+}
+
+/// One signal the watch of a health-check run reads ([`RunWatch`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunSignal {
+    /// `JobNew(u id, o job, s unit)` from systemd's owner: the job path.
+    JobNew(String),
+    /// `PropertiesChanged` of the health-check unit, from systemd's owner
+    /// on the unit's path, for `org.freedesktop.systemd1.Service`.
+    Changed(RunChange),
+}
+
+/// A `PropertiesChanged(s interface, a{sv} changed, as invalidated)`
+/// signal as a [`RunSignal::Changed`], under the same conditions as
+/// [`unit_change`]: sent by `owner` on exactly `unit_path`, with the
+/// interface `org.freedesktop.DBus.Properties`; here only for the changed
+/// interface `org.freedesktop.systemd1.Service`, and only when it carries
+/// at least one of the four properties. Anything else is `None`.
+pub fn run_change(
+    from: &SignalFrom<'_>,
+    owner: &str,
+    unit_path: &str,
+    changed_iface: &str,
+    change: RunChange,
+) -> Option<RunSignal> {
+    if from.sender != Some(owner)
+        || from.path != unit_path
+        || from.interface != PROPERTIES_IFACE
+        || from.member != "PropertiesChanged"
+        || changed_iface != SERVICE_IFACE
+        || change == RunChange::default()
+    {
+        return None;
+    }
+    Some(RunSignal::Changed(change))
+}
+
+/// How a health-check run ended, as the unit's own signals said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunEnd {
+    /// The last `Result` seen (see [`service_result`]).
+    pub service_result: &'static str,
+    /// The last `ExecMainCode` seen; never 0 (0: no process has ended).
+    pub exit_code: i32,
+    /// The last `ExecMainStatus` seen.
+    pub exit_status: i32,
+}
+
+impl RunEnd {
+    /// The outcome of the start whose job ended as `job`: a new run.
+    pub fn outcome(&self, job: JobResult) -> ConfigTestOutcome {
+        ConfigTestOutcome {
+            job,
+            service_result: self.service_result,
+            exit_code: self.exit_code,
+            exit_status: self.exit_status,
+            ran: true,
+        }
+    }
+}
+
+/// The watch of a health-check unit's signals between our start job's
+/// `JobNew` and its `JobRemoved`: how the new run ended, read while
+/// systemd still has the unit loaded.
+///
+/// Why: the unit is `Type=oneshot` without `RemainAfterExit=`, so after a
+/// run that ended well it is inactive, not failed, and referenced by
+/// nothing, and systemd unloads it; "all execution results, such as exit
+/// codes, exit signals, resource consumption and other statistics are
+/// lost" then (systemd.unit(5), "Unit Garbage Collection"). A property
+/// read after the job loads the unit anew and finds
+/// `ExecMainStartTimestampMonotonic` 0, as if it never ran. A run that
+/// failed leaves the unit `failed`, which keeps it loaded (the same
+/// section, and `CollectMode=`, whose default is `inactive`), so a read
+/// still finds it; [`Systemd::config_test`] keeps that read for when the
+/// signals did not say how the run ended.
+///
+/// A signal counts only when all of this holds:
+///
+/// * it came after `JobNew` of our job (anything before is another change
+///   of the unit) and, but for [`RUN_END_LOOK`], before our `JobRemoved`;
+/// * it carries an `ExecMainStartTimestampMonotonic` later than the one
+///   read before the start, or follows one that did: what a signal says
+///   before the new main process started is about an earlier run, and is
+///   dropped. A start that was a no-op starts no process, moves no
+///   timestamp, and so is never seen as a run.
+///
+/// The run has ended ([`RunWatch::end`]) when `Result`, `ExecMainCode`
+/// and `ExecMainStatus` were all seen for it and `ExecMainCode` is not 0.
+/// That the unit sends these signals, with these properties, before
+/// `JobRemoved` is not stated in org.freedesktop.systemd1(5), which gives
+/// the signal and the properties only; the like was observed for a stop
+/// on a test VM (systemd 255, see [`StopWatch`]). So a signal missed,
+/// late or never sent can only lose a run (`healthcheck_not_run` when
+/// the later read finds none either), never make one up, and a pass
+/// still needs the job's own `done`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunWatch {
+    before: u64,
+    started: bool,
+    main_start: Option<u64>,
+    result: Option<&'static str>,
+    exit_code: Option<i32>,
+    exit_status: Option<i32>,
+}
+
+impl RunWatch {
+    /// A watch for a start sent after `before` was read as the unit's
+    /// `ExecMainStartTimestampMonotonic`.
+    pub fn new(before: u64) -> RunWatch {
+        RunWatch {
+            before,
+            ..RunWatch::default()
+        }
+    }
+
+    /// Take one signal of the start of job `job` (its path).
+    pub fn see(&mut self, sig: &RunSignal, job: &str) {
+        match sig {
+            RunSignal::JobNew(path) => {
+                if path == job {
+                    self.started = true;
+                }
+            }
+            RunSignal::Changed(change) => self.see_change(change),
+        }
+    }
+
+    /// Take one change of the unit's service properties; nothing before
+    /// our `JobNew`, and nothing of a run that is not new.
+    pub fn see_change(&mut self, change: &RunChange) {
+        if !self.started {
+            return;
+        }
+        match change.main_start {
+            Some(t) if t <= self.before => return,
+            Some(t) if self.main_start != Some(t) => {
+                // Another main process: what was seen was the one before.
+                *self = RunWatch {
+                    before: self.before,
+                    started: true,
+                    main_start: Some(t),
+                    ..RunWatch::default()
+                };
+            }
+            Some(_) => {}
+            None if self.main_start.is_none() => return,
+            None => {}
+        }
+        if change.result.is_some() {
+            self.result = change.result;
+        }
+        if change.exit_code.is_some() {
+            self.exit_code = change.exit_code;
+        }
+        if change.exit_status.is_some() {
+            self.exit_status = change.exit_status;
+        }
+    }
+
+    /// How the new run ended: `None` while no new run was seen, or its
+    /// main process was not seen to end with all three values.
+    pub fn end(&self) -> Option<RunEnd> {
+        self.main_start?;
+        let exit_code = self.exit_code.filter(|c| *c != 0)?;
+        Some(RunEnd {
+            service_result: self.result?,
+            exit_code,
+            exit_status: self.exit_status?,
+        })
+    }
+}
+
+/// The watch a job's wait feeds with its unit's signals.
+enum UnitWatch<'a> {
+    /// A stop ([`StopWatch`]).
+    Stop(&'a mut StopWatch),
+    /// The start of a health-check unit ([`RunWatch`]).
+    Run(&'a mut RunWatch),
+}
+
 /// Check a job path returned by a job call.
 fn check_job_path(job: &str) -> Result<(), SystemdError> {
     if !job.starts_with(JOB_PATH_PREFIX) || job.len() > 512 {
@@ -1006,6 +1217,13 @@ impl Systemd {
     /// (for example, the unit was still active and the start was a no-op),
     /// and `ran` is false otherwise. [`ConfigTestOutcome::verdict`] reads
     /// the outcome.
+    ///
+    /// How the run ended is taken from the unit's signals during the job
+    /// when they told it whole ([`RunWatch`]): after a run that ended
+    /// well systemd unloads the unit, and the reads below would then find
+    /// a unit that never ran. Without that (the signals were not seen, or
+    /// not whole), the properties are read after the job as before, which
+    /// finds a unit still loaded: one that failed, for example.
     pub fn config_test(
         &mut self,
         profile: &str,
@@ -1015,7 +1233,10 @@ impl Systemd {
         let unit = healthcheck_unit(profile, net)?;
         let end = Instant::now() + deadline;
         let before: u64 = self.read_service(&unit, "ExecMainStartTimestampMonotonic", end)?;
-        let job = self.run_job("StartUnit", MODE_OWN, &unit, end)?;
+        let (job, seen) = self.run_check(&unit, before, end)?;
+        if let Some(run) = seen {
+            return Ok(run.outcome(job));
+        }
         let after: u64 = self.read_service(&unit, "ExecMainStartTimestampMonotonic", end)?;
         if job == JobResult::Done && after <= before {
             return Err(err("healthcheck_not_run"));
@@ -1481,7 +1702,7 @@ impl Systemd {
                 unit,
                 end,
                 &rx,
-                Some((&path, &mut stop)),
+                Some((&path, UnitWatch::Stop(&mut stop))),
             );
             self.unwatch(subs);
             match got {
@@ -1490,6 +1711,82 @@ impl Systemd {
                     *self = Systemd::connect()?;
                 }
                 other => return other.map(|r| (r, stop.end())),
+            }
+        }
+    }
+
+    /// [`Systemd::run_job`] for `StartUnit` (mode `replace`) of a
+    /// health-check unit, also watching the unit's `PropertiesChanged`
+    /// ([`RunWatch`]), as [`Systemd::run_stop`] does: the path is the one
+    /// `LoadUnit` gave for `unit`, the sender systemd's unique owner, and
+    /// the match rules are added before `StartUnit` is sent. `before` is
+    /// the unit's `ExecMainStartTimestampMonotonic` read before this.
+    /// Only signals are read; nothing more is asked of systemd.
+    fn run_check(
+        &mut self,
+        unit: &str,
+        before: u64,
+        end: Instant,
+    ) -> Result<(JobResult, Option<RunEnd>), SystemdError> {
+        let mut sent_once = false;
+        loop {
+            let path = self.read_retry(end, |s| {
+                let path = s.resolve_once(unit, end)?;
+                s.subscribe(end)?;
+                Ok(path)
+            })?;
+            let (rx, subs) = self.watch_unit(Some(&path))?;
+            let mut run = RunWatch::new(before);
+            let got = self.queue_and_wait_with(
+                "StartUnit",
+                MODE_OWN,
+                unit,
+                end,
+                &rx,
+                Some((&path, UnitWatch::Run(&mut run))),
+            );
+            if matches!(got, Ok(JobResult::Done)) && run.end().is_none() {
+                self.look_on(&rx, &path, &mut run, end);
+            }
+            self.unwatch(subs);
+            match got {
+                Err(e) if e.code == "owner_gone" && !sent_once => {
+                    sent_once = true;
+                    *self = Systemd::connect()?;
+                }
+                other => return other.map(|r| (r, run.end())),
+            }
+        }
+    }
+
+    /// After a start job that ended `done` while `run` has not seen how
+    /// the new run ended: go on reading the unit's signals, for
+    /// [`RUN_END_LOOK`] at most and never past `end`, until it has. Any
+    /// failure of the connection just ends the look.
+    fn look_on(
+        &self,
+        rx: &mpsc::Receiver<Message>,
+        unit_path: &str,
+        run: &mut RunWatch,
+        end: Instant,
+    ) {
+        let until = (Instant::now() + RUN_END_LOOK).min(end);
+        loop {
+            while let Ok(msg) = rx.try_recv() {
+                if let Some(RunSignal::Changed(change)) = self.classify_run(&msg, unit_path) {
+                    run.see_change(&change);
+                }
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if run.end().is_some() || left.is_zero() {
+                return;
+            }
+            if self
+                .conn
+                .process(left.min(Duration::from_millis(100)))
+                .is_err()
+            {
+                return;
             }
         }
     }
@@ -1514,7 +1811,8 @@ impl Systemd {
         self.watch_unit(None)
     }
 
-    /// [`Systemd::watch`], and with `unit_path` (a stop) also `JobNew`
+    /// [`Systemd::watch`], and with `unit_path` (a stop, or the start of a
+    /// health-check unit) also `JobNew`
     /// from the owner on the manager path and `PropertiesChanged` from the
     /// owner on exactly `unit_path`, all on one channel, in the order they
     /// arrive.
@@ -1631,9 +1929,10 @@ impl Systemd {
         self.queue_and_wait_with(method, mode, unit, end, rx, None)
     }
 
-    /// [`Systemd::queue_and_wait`]; with `stop`, the unit's path and the
+    /// [`Systemd::queue_and_wait`]; with `watch`, the unit's path and the
     /// watch fed with the signals of that path and with `JobNew`, in the
-    /// order they arrive, until our `JobRemoved` (none after it is read).
+    /// order they arrive, until our `JobRemoved` (none after it is read
+    /// here).
     fn queue_and_wait_with(
         &self,
         method: &str,
@@ -1641,16 +1940,25 @@ impl Systemd {
         unit: &str,
         end: Instant,
         rx: &mpsc::Receiver<Message>,
-        mut stop: Option<(&Path<'static>, &mut StopWatch)>,
+        mut watch: Option<(&Path<'static>, UnitWatch<'_>)>,
     ) -> Result<JobResult, SystemdError> {
         let job = self.queue_job(method, mode, unit, end)?;
         loop {
             // Signals that came in while the call was waiting for its reply
             // are queued on the connection and delivered by `process`.
             while let Ok(msg) = rx.try_recv() {
-                if let Some((path, watch)) = stop.as_mut() {
-                    if let Some(sig) = self.classify_stop(&msg, path) {
-                        watch.see(&sig, &job);
+                if let Some((path, watch)) = watch.as_mut() {
+                    let taken = match watch {
+                        UnitWatch::Stop(stop) => self
+                            .classify_stop(&msg, path)
+                            .map(|sig| stop.see(&sig, &job))
+                            .is_some(),
+                        UnitWatch::Run(run) => self
+                            .classify_run(&msg, path)
+                            .map(|sig| run.see(&sig, &job))
+                            .is_some(),
+                    };
+                    if taken {
                         continue;
                     }
                 }
@@ -1775,6 +2083,51 @@ impl Systemd {
             ("Result", read("Result")),
         ];
         unit_change(&from, &self.owner, unit_path, changed_iface, &values)
+    }
+
+    /// One incoming message as a signal of a health-check run's watch:
+    /// `JobNew` from systemd's unique owner on the manager path, or
+    /// `PropertiesChanged` from that owner on exactly `unit_path`
+    /// ([`run_change`]), each property taken only with its documented
+    /// type. Anything else, or a body that cannot be read, is `None`
+    /// (then [`Systemd::handle`] looks at it).
+    fn classify_run(&self, msg: &Message, unit_path: &str) -> Option<RunSignal> {
+        if msg.msg_type() != MessageType::Signal {
+            return None;
+        }
+        let sender = msg.sender();
+        let member = msg.member();
+        let member = member.as_deref().unwrap_or("");
+        let interface = msg.interface();
+        let interface = interface.as_deref().unwrap_or("");
+        let msg_path = msg.path();
+        let msg_path = msg_path.as_deref().unwrap_or("");
+        let from = SignalFrom {
+            sender: sender.as_deref(),
+            path: msg_path,
+            interface,
+            member,
+        };
+        if from.sender == Some(self.owner.as_str())
+            && from.path == MANAGER
+            && from.interface == MANAGER_IFACE
+            && from.member == "JobNew"
+        {
+            let (_id, job, _unit) = msg.read3::<u32, Path, &str>().ok()?;
+            return Some(RunSignal::JobNew(job.to_string()));
+        }
+        if from.member != "PropertiesChanged" {
+            return None;
+        }
+        let (changed_iface, props, _invalidated) =
+            msg.read3::<&str, dbus::arg::PropMap, Vec<String>>().ok()?;
+        let change = RunChange {
+            main_start: prop_cast::<u64>(&props, "ExecMainStartTimestampMonotonic").copied(),
+            result: prop_cast::<String>(&props, "Result").map(|s| service_result(s)),
+            exit_code: prop_cast::<i32>(&props, "ExecMainCode").copied(),
+            exit_status: prop_cast::<i32>(&props, "ExecMainStatus").copied(),
+        };
+        run_change(&from, &self.owner, unit_path, changed_iface, change)
     }
 
     fn unit_files(
@@ -2313,6 +2666,362 @@ mod tests {
         let body = &src[start..start + src[start..].find("\n    }\n").unwrap()];
         assert!(body.contains(".with_path(path.clone())"));
         assert_eq!(body.matches(".with_strict_sender(owner)").count(), 2);
+    }
+
+    /// One `PropertiesChanged` of the health-check unit's service
+    /// interface, from systemd's owner on the unit's path.
+    fn ran(
+        main_start: Option<u64>,
+        result: Option<&'static str>,
+        exit_code: Option<i32>,
+        exit_status: Option<i32>,
+    ) -> Option<RunSignal> {
+        run_change(
+            &props_from(OWNER, UNIT_PATH),
+            OWNER,
+            UNIT_PATH,
+            SERVICE_IFACE,
+            RunChange {
+                main_start,
+                result,
+                exit_code,
+                exit_status,
+            },
+        )
+    }
+
+    /// Feed `sigs` to a watch whose start was sent after `before` was
+    /// read, in order up to our `JobRemoved` (`None` in the list).
+    fn run_watched(before: u64, sigs: Vec<Option<RunSignal>>) -> Option<RunEnd> {
+        let mut w = RunWatch::new(before);
+        for sig in sigs {
+            match sig {
+                Some(sig) => w.see(&sig, JOB),
+                None => break,
+            }
+        }
+        w.end()
+    }
+
+    fn new_job() -> Option<RunSignal> {
+        Some(RunSignal::JobNew(JOB.into()))
+    }
+
+    /// The case that was read as `healthcheck_not_run`: the check ran and
+    /// passed, and systemd unloaded the unit, so that both reads of
+    /// `ExecMainStartTimestampMonotonic` (before, and after on a unit
+    /// loaded anew) gave 0. The unit's signals during the job tell it.
+    #[test]
+    fn a_passing_run_is_read_from_the_units_signals() {
+        for before in [0, 41] {
+            let end = run_watched(
+                before,
+                vec![
+                    new_job(),
+                    // The main process started: nothing has ended yet.
+                    ran(Some(42), Some("success"), Some(0), Some(0)),
+                    // It exited with 0.
+                    ran(Some(42), Some("success"), Some(CLD_EXITED), Some(0)),
+                    None,
+                ],
+            )
+            .unwrap();
+            let out = end.outcome(JobResult::Done);
+            assert!(out.ran && out.passed(), "{out:?}");
+            assert_eq!(out.verdict(), Ok(()));
+            // The job's own result still counts.
+            assert!(!end.outcome(JobResult::Failed).passed());
+            assert!(!end.outcome(JobResult::Canceled).passed());
+        }
+        // Properties sent only when they changed are put together, once
+        // the new start was seen.
+        let end = run_watched(
+            0,
+            vec![
+                new_job(),
+                ran(Some(42), Some("success"), None, None),
+                ran(None, None, Some(CLD_EXITED), None),
+                ran(None, None, None, Some(0)),
+                None,
+            ],
+        )
+        .unwrap();
+        assert!(end.outcome(JobResult::Done).passed());
+    }
+
+    #[test]
+    fn a_failing_run_is_read_from_the_units_signals_too() {
+        let v = |sigs| run_watched(7, sigs).map(|e| e.outcome(JobResult::Failed).verdict());
+        assert_eq!(
+            v(vec![
+                new_job(),
+                ran(Some(9), Some("success"), Some(0), Some(0)),
+                ran(Some(9), Some("exit-code"), Some(CLD_EXITED), Some(1)),
+                None,
+            ]),
+            Some(Err("check_failed"))
+        );
+        assert_eq!(
+            v(vec![
+                new_job(),
+                ran(Some(9), Some("timeout"), Some(2), Some(15)),
+                None,
+            ]),
+            Some(Err("check_timeout"))
+        );
+        assert_eq!(
+            v(vec![
+                new_job(),
+                ran(
+                    Some(9),
+                    Some("exit-code"),
+                    Some(CLD_EXITED),
+                    Some(LAUNCHER_EXIT_SETUP)
+                ),
+                None,
+            ]),
+            Some(Err("healthcheck_not_started"))
+        );
+        // A failed run seen with exit status 0 is no pass either.
+        let end = run_watched(
+            7,
+            vec![
+                new_job(),
+                ran(Some(9), Some("exit-code"), Some(CLD_EXITED), Some(0)),
+                None,
+            ],
+        )
+        .unwrap();
+        assert!(!end.outcome(JobResult::Done).passed());
+    }
+
+    /// A start that was a no-op must not count as a run: no new main
+    /// process, so no later start timestamp, so nothing is seen, whatever
+    /// the signals say of the earlier run.
+    #[test]
+    fn a_start_that_ran_nothing_new_is_never_seen_as_a_run() {
+        // Only an earlier run's values (its timestamp is not later).
+        for old in [5, 4, 0] {
+            assert_eq!(
+                run_watched(
+                    5,
+                    vec![
+                        new_job(),
+                        ran(Some(old), Some("success"), Some(CLD_EXITED), Some(0)),
+                        None,
+                    ],
+                ),
+                None,
+                "{old}"
+            );
+        }
+        // No timestamp at all: not known to be of a new run.
+        assert_eq!(
+            run_watched(
+                5,
+                vec![
+                    new_job(),
+                    ran(None, Some("success"), Some(CLD_EXITED), Some(0)),
+                    None,
+                ],
+            ),
+            None
+        );
+        // An earlier run's values do not complete a new one that follows.
+        assert_eq!(
+            run_watched(
+                5,
+                vec![
+                    new_job(),
+                    ran(Some(5), Some("success"), Some(CLD_EXITED), Some(0)),
+                    ran(Some(6), None, None, None),
+                    None,
+                ],
+            ),
+            None
+        );
+        // No signal at all, or only the job's.
+        assert_eq!(run_watched(0, vec![None]), None);
+        assert_eq!(run_watched(0, vec![new_job(), None]), None);
+    }
+
+    #[test]
+    fn a_run_is_seen_only_inside_our_job_and_only_whole() {
+        let pass = || ran(Some(42), Some("success"), Some(CLD_EXITED), Some(0));
+        // Before our JobNew, or after the JobNew of another job.
+        assert_eq!(run_watched(0, vec![pass(), new_job(), None]), None);
+        assert_eq!(
+            run_watched(
+                0,
+                vec![
+                    Some(RunSignal::JobNew("/org/freedesktop/systemd1/job/8".into())),
+                    pass(),
+                    None,
+                ],
+            ),
+            None
+        );
+        // After our JobRemoved: never fed here.
+        assert_eq!(run_watched(0, vec![new_job(), None, pass()]), None);
+        // The main process has not ended (ExecMainCode 0).
+        assert_eq!(
+            run_watched(
+                0,
+                vec![
+                    new_job(),
+                    ran(Some(42), Some("success"), Some(0), Some(0)),
+                    None
+                ],
+            ),
+            None
+        );
+        // One of the three values was never seen.
+        for part in [
+            ran(Some(42), None, Some(CLD_EXITED), Some(0)),
+            ran(Some(42), Some("success"), None, Some(0)),
+            ran(Some(42), Some("success"), Some(CLD_EXITED), None),
+        ] {
+            assert_eq!(run_watched(0, vec![new_job(), part, None]), None);
+        }
+        // Another main process starts again from nothing.
+        assert_eq!(
+            run_watched(
+                0,
+                vec![
+                    new_job(),
+                    pass(),
+                    ran(Some(43), Some("success"), Some(0), Some(0)),
+                    None
+                ],
+            ),
+            None
+        );
+        // The last values seen are the ones kept.
+        let end = run_watched(
+            0,
+            vec![
+                new_job(),
+                pass(),
+                ran(Some(42), Some("exit-code"), Some(CLD_EXITED), Some(3)),
+                None,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            end.outcome(JobResult::Failed).verdict(),
+            Err("check_failed")
+        );
+    }
+
+    #[test]
+    fn a_run_change_is_taken_only_from_systemd_on_the_units_path() {
+        let change = RunChange {
+            main_start: Some(42),
+            result: Some("success"),
+            exit_code: Some(CLD_EXITED),
+            exit_status: Some(0),
+        };
+        let from = props_from(OWNER, UNIT_PATH);
+        let got = |from: &SignalFrom<'_>, iface: &str, change: RunChange| {
+            run_change(from, OWNER, UNIT_PATH, iface, change)
+        };
+        assert_eq!(
+            got(&from, SERVICE_IFACE, change),
+            Some(RunSignal::Changed(change))
+        );
+        // Another sender, or none; another path.
+        assert_eq!(
+            got(&props_from(":1.99", UNIT_PATH), SERVICE_IFACE, change),
+            None
+        );
+        let mut anon = from;
+        anon.sender = None;
+        assert_eq!(got(&anon, SERVICE_IFACE, change), None);
+        assert_eq!(
+            got(
+                &props_from(OWNER, "/org/freedesktop/systemd1/unit/other_2eservice"),
+                SERVICE_IFACE,
+                change
+            ),
+            None
+        );
+        // Another signal or interface of the same object.
+        let mut other = from;
+        other.member = "JobRemoved";
+        assert_eq!(got(&other, SERVICE_IFACE, change), None);
+        let mut other = from;
+        other.interface = MANAGER_IFACE;
+        assert_eq!(got(&other, SERVICE_IFACE, change), None);
+        // The unit interface carries none of the four.
+        assert_eq!(got(&from, UNIT_IFACE, change), None);
+        // None of the four was carried.
+        assert_eq!(got(&from, SERVICE_IFACE, RunChange::default()), None);
+    }
+
+    #[test]
+    fn a_health_check_watches_its_unit_before_it_starts_it() {
+        let body = method_body("config_test");
+        // The timestamp is read first, and the watch knows it.
+        let before = body.find("let before: u64 = self.read_service(").unwrap();
+        let run = body
+            .find("let (job, seen) = self.run_check(&unit, before, end)?;")
+            .unwrap();
+        let after = body.find("let after: u64 = self.read_service(").unwrap();
+        assert!(before < run && run < after);
+        // What the signals told whole is returned before any later read.
+        let seen = body.find("return Ok(run.outcome(job));").unwrap();
+        assert!(run < seen && seen < after);
+        // Without it, a job that ended well with no new run is still
+        // healthcheck_not_run.
+        assert!(body.contains("if job == JobResult::Done && after <= before {"));
+        assert!(body.contains("return Err(err(\"healthcheck_not_run\"));"));
+
+        let body = private_body("run_check(");
+        let resolve = body.find("s.resolve_once(unit, end)?").unwrap();
+        let sub = body.find("s.subscribe(end)?").unwrap();
+        let watch = body.find("self.watch_unit(Some(&path))").unwrap();
+        let start = body.find("\"StartUnit\"").unwrap();
+        assert!(resolve < watch && sub < watch && watch < start);
+        assert!(body.contains("RunWatch::new(before)"));
+        // The longer look only after a job that ended well, and the
+        // rules are removed after it.
+        let look = body
+            .find("if matches!(got, Ok(JobResult::Done)) && run.end().is_none() {")
+            .unwrap();
+        let unwatch = body.find("self.unwatch(subs);").unwrap();
+        assert!(start < look && look < unwatch);
+        // Nothing but the start is sent: no other method, no reference
+        // taken on the unit, nothing reset.
+        for body in [
+            body,
+            private_body("look_on("),
+            private_body("classify_run("),
+        ] {
+            for never in [
+                "Ref",
+                "ResetFailed",
+                "RestartUnit",
+                "StopUnit",
+                "SetUnitProperties",
+                "method_call",
+                "self.call(",
+            ] {
+                assert!(!body.contains(never), "{never}");
+            }
+        }
+        let look = private_body("look_on(");
+        assert!(look.contains("(Instant::now() + RUN_END_LOOK).min(end)"));
+        assert!(RUN_END_LOOK <= Duration::from_secs(5));
+        assert!(RUN_END_LOOK < HEALTHCHECK_DEADLINE);
+        // Each property only with the type the interface gives it.
+        let classify = private_body("classify_run(");
+        assert!(classify.contains("prop_cast::<u64>(&props, \"ExecMainStartTimestampMonotonic\")"));
+        assert!(classify.contains("prop_cast::<String>(&props, \"Result\")"));
+        assert!(classify.contains("prop_cast::<i32>(&props, \"ExecMainCode\")"));
+        assert!(classify.contains("prop_cast::<i32>(&props, \"ExecMainStatus\")"));
+        assert!(
+            classify.contains("run_change(&from, &self.owner, unit_path, changed_iface, change)")
+        );
     }
 
     #[test]
