@@ -810,6 +810,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pezate-term"
+version = "0.5.2"
+dependencies = [
+ "pezate-i18n",
+ "pezate-render",
+ "rustix",
+ "toml",
+]
+
+[[package]]
 name = "pezate-unit-policy"
 version = "0.5.2"
 

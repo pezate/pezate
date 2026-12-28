@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-term"
+description = "The terminal under pezate's full-screen views: alternate screen and raw mode with a sure way back, a strict key reader on the terminal's own descriptor, and plain rows of escaped text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Linked only into programs that run as an ordinary user and talk to a
+# person on a terminal. No AI client, no network crate, no executor, IPC
+# or root crate.
+[dependencies]
+# Terminal columns of a text and the breaking of a line (no width table
+# of its own here).
+pezate-i18n = { path = "../pezate-i18n" }
+# Escaping of every text before it reaches the terminal.
+pezate-render = { path = "../pezate-render" }
+# termios (tcgetattr, tcsetattr, tcflush, TIOCGWINSZ), poll(2) and
+# read(2)/write(2) on the terminal's descriptor.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "termios", "event"] }
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true
