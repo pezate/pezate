@@ -669,6 +669,13 @@ name = "pezate-render"
 version = "0.5.2"
 
 [[package]]
+name = "pezate-review"
+version = "0.5.2"
+dependencies = [
+ "pezate-render",
+]
+
+[[package]]
 name = "pezate-rollback"
 version = "0.5.2"
 dependencies = [

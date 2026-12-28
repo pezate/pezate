@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-review"
+description = "What a person is shown before confirming, and the answer: the types and their frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# A program that runs as root may link this crate, so it stays small: the
+# types and the frames only. No I/O beyond the reader and writer it is
+# handed, no terminal, no network, no AI code. The paging state is another
+# crate (pezate-review-read), which root never links.
+[dependencies]
+# is_unsafe and the AI line prefix only. Standard library only itself.
+pezate-render = { path = "../pezate-render" }
+
+[lints]
+workspace = true

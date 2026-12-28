@@ -49,6 +49,7 @@ members = [
     "crates/pezate-lvm-core",
     "crates/pezate-i18n",
     "crates/pezate-term",
+    "crates/pezate-review",
 ]
 
 [workspace.package]
