@@ -676,6 +676,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pezate-review-read"
+version = "0.5.2"
+dependencies = [
+ "pezate-render",
+ "pezate-review",
+]
+
+[[package]]
 name = "pezate-rollback"
 version = "0.5.2"
 dependencies = [

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-review-read"
+description = "The paging state of a review: wrap without cutting, and know when the last line was shown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Pure arithmetic: no terminal, no I/O. Linked by the programs that draw a
+# review; never by a program that runs as root
+# (crates/pezate-config-apply/tests/linked_crates.rs).
+[dependencies]
+pezate-review = { path = "../pezate-review" }
+# ident for the values of a row, and the AI line prefix.
+pezate-render = { path = "../pezate-render" }
+
+[lints]
+workspace = true

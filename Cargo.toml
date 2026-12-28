@@ -50,6 +50,7 @@ members = [
     "crates/pezate-i18n",
     "crates/pezate-term",
     "crates/pezate-review",
+    "crates/pezate-review-read",
 ]
 
 [workspace.package]
