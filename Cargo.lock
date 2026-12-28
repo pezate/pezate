@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-ai-client"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-config",
  "pezate-model",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-approval"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "ed25519-dalek",
  "pezate-plan-model",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-apt-index"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-pkgver",
  "pezate-safe-open",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-auditlog"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-plan-model",
  "pezate-safe-open",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-auditlog",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-config"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-pkgver",
  "pezate-plan-model",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-config-apply"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-config",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-config-diff"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-config",
  "pezate-render",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-diffbackup"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-apt-index",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-exec"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-ipc",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-exec-host"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dbus",
  "pezate-apt-index",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-fetch"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "openssl",
  "pezate-auditlog",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-healthcheck"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "rustix",
  "serde",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-healthcheck-launcher"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "openssl",
  "pezate-healthcheck",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-hold"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-config",
@@ -555,11 +555,11 @@ dependencies = [
 
 [[package]]
 name = "pezate-i18n"
-version = "0.5.1"
+version = "0.5.2"
 
 [[package]]
 name = "pezate-ipc"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-plan-model",
  "pezate-render",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-l3-parse"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-plan-model",
  "pezate-unit-policy",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-lvm-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-plan-model",
  "serde",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-model"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-plan-model",
  "pezate-safe-open",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-notify"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "openssl",
  "pezate-auditlog",
@@ -615,11 +615,11 @@ dependencies = [
 
 [[package]]
 name = "pezate-path-policy"
-version = "0.5.1"
+version = "0.5.2"
 
 [[package]]
 name = "pezate-pkgdb"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-pkgver",
  "sha2",
@@ -627,11 +627,11 @@ dependencies = [
 
 [[package]]
 name = "pezate-pkgver"
-version = "0.5.1"
+version = "0.5.2"
 
 [[package]]
 name = "pezate-pkgverify"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-pkgdb",
  "pezate-safe-open",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-plan-input"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-plan-model",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-plan-model"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-path-policy",
  "pezate-pkgver",
@@ -666,11 +666,11 @@ dependencies = [
 
 [[package]]
 name = "pezate-render"
-version = "0.5.1"
+version = "0.5.2"
 
 [[package]]
 name = "pezate-rollback"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-config",
  "pezate-exec",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-rollback-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-plan-model",
  "serde",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-rollback-host"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dbus",
  "pezate-apt-index",
@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-runner"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-config",
@@ -733,14 +733,14 @@ dependencies = [
 
 [[package]]
 name = "pezate-safe-open"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "pezate-setup-ai"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "openssl",
  "pezate-ai-client",
@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-setup-front"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-ai-client",
  "pezate-config",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-setup-inspect"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-pkgdb",
  "pezate-setup-root",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-setup-proposal"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-config",
  "pezate-pkgver",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "pezate-setup-root"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-config",
@@ -811,11 +811,11 @@ dependencies = [
 
 [[package]]
 name = "pezate-unit-policy"
-version = "0.5.1"
+version = "0.5.2"
 
 [[package]]
 name = "pezated-audit"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-auditlog",
  "pezate-ipc",
@@ -828,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "pezated-collect"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "flate2",
  "pezate-apt-index",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "pezated-exec"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-approval",
  "pezate-apt-index",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "pezated-plan"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "openssl",
  "pezate-ai-client",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "pezated-scan"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "pezate-auditlog",
  "pezate-config",
