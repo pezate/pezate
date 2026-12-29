@@ -291,3 +291,36 @@ fn a_pseudo_terminal_goes_raw_and_comes_back() {
     assert_eq!(after.input_modes, before.input_modes);
     assert_eq!(after.output_modes, before.output_modes);
 }
+
+#[test]
+fn input_and_output_must_be_the_same_device() {
+    let open = |path: &str| -> OwnedFd {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap()
+            .into()
+    };
+    let same = crate::device::same_device_for_test;
+    // One device opened twice, and a duplicate of a descriptor.
+    let null = open("/dev/null");
+    assert!(same(&null, &open("/dev/null")));
+    assert!(same(&null, &null.try_clone().unwrap()));
+    // Two different devices.
+    assert!(!same(&null, &open("/dev/zero")));
+    assert!(!same(&open("/dev/zero"), &null));
+    // What is no character device is never the same, not even as
+    // itself: a socket, a file.
+    let (a, b) = UnixStream::pair().unwrap();
+    let (a, b): (OwnedFd, OwnedFd) = (a.into(), b.into());
+    assert!(!same(&a, &b));
+    assert!(!same(&a, &a.try_clone().unwrap()));
+    assert!(!same(&null, &a));
+    let file: OwnedFd =
+        std::fs::File::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .unwrap()
+            .into();
+    assert!(!same(&file, &file.try_clone().unwrap()));
+    assert!(!same(&file, &null));
+}

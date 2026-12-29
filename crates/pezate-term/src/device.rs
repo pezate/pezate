@@ -90,18 +90,27 @@ pub struct Tty {
 
 impl Tty {
     /// The terminal on standard input and standard output. An error
-    /// when either is not a terminal. The descriptors are duplicated:
-    /// the standard library's `Stdin` and its buffer are not used.
+    /// when either is not a terminal, or when they are not the same
+    /// terminal (keys would be read from one and the screen drawn on
+    /// another). The descriptors are duplicated: the standard
+    /// library's `Stdin` and its buffer are not used.
     pub fn stdio() -> io::Result<Tty> {
         let stdin = io::stdin();
         let stdout = io::stdout();
         if !rustix::termios::isatty(&stdin) || !rustix::termios::isatty(&stdout) {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "not a terminal"));
         }
-        Ok(Tty {
+        let tty = Tty {
             input: stdin.as_fd().try_clone_to_owned()?,
             output: stdout.as_fd().try_clone_to_owned()?,
-        })
+        };
+        if !same_device(&tty.input, &tty.output) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "input and output are not the same terminal",
+            ));
+        }
+        Ok(tty)
     }
 
     /// A terminal by the descriptor its input is read from and the one
@@ -109,6 +118,23 @@ impl Tty {
     pub fn from_fds(input: OwnedFd, output: OwnedFd) -> Tty {
         Tty { input, output }
     }
+}
+
+/// Whether `a` and `b` are the same character device: both are one,
+/// with the same device number (`st_rdev` of fstat(2); a terminal's
+/// number names the terminal). `false` when either cannot be asked.
+fn same_device(a: &OwnedFd, b: &OwnedFd) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let device = |fd: &OwnedFd| {
+        let meta = std::fs::File::from(fd.try_clone().ok()?).metadata().ok()?;
+        meta.file_type().is_char_device().then(|| meta.rdev())
+    };
+    matches!((device(a), device(b)), (Some(a), Some(b)) if a == b)
+}
+
+#[cfg(test)]
+pub(crate) fn same_device_for_test(a: &OwnedFd, b: &OwnedFd) -> bool {
+    same_device(a, b)
 }
 
 /// write(2) until all of `bytes` is written.
