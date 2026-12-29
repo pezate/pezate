@@ -151,27 +151,83 @@ fn typeahead_in_one_read_does_not_confirm_on_a_real_descriptor() {
         Event::Key(Key::Char('a'))
     );
     let mut lent = term.hand_back().unwrap();
-    // Nothing more is typed: the question sees the end of input.
-    other.shutdown(std::net::Shutdown::Write).unwrap();
+    // Nothing more is typed, and the terminal is quiet: the question
+    // is asked and sees no answer when the input ends.
+    let asked = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 256];
+        while !out.ends_with(b"[y/N] ") {
+            let n = other.read(&mut buf).unwrap();
+            assert!(n > 0, "the question was not asked");
+            out.extend_from_slice(&buf[..n]);
+        }
+        other.shutdown(std::net::Shutdown::Write).unwrap();
+        out
+    });
     assert!(!lent.confirm("Approve this procedure?"));
     // What reached the other end: enter, reset, the question.
     let dev = lent.into_device();
     assert!(dev.discards >= 2);
     drop(dev);
-    let mut out = Vec::new();
-    other.read_to_end(&mut out).unwrap();
     let mut want = TERMINAL_ENTER.to_vec();
     want.extend_from_slice(TERMINAL_RESET);
     want.extend_from_slice(b"Approve this procedure? [y/N] ");
-    assert_eq!(out, want);
+    assert_eq!(asked.join().unwrap(), want);
 
     // The same descriptor does answer when `y` is typed after the
-    // question.
+    // question is on the screen.
+    let (dev, mut other) = over_socket();
+    let term = Term::enter(dev).unwrap();
+    let mut lent = term.hand_back().unwrap();
+    let typist = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 256];
+        while !out.ends_with(b"[y/N] ") {
+            let n = other.read(&mut buf).unwrap();
+            assert!(n > 0, "the question was not asked");
+            out.extend_from_slice(&buf[..n]);
+        }
+        other.write_all(b"y\n").unwrap();
+        other
+    });
+    assert!(lent.confirm("Approve this procedure?"));
+    drop(typist.join().unwrap());
+}
+
+#[test]
+fn input_that_stays_readable_does_not_confirm_on_a_real_descriptor() {
+    // `y` and Enter are there before the question and nothing can drop
+    // them (a socket has no tcflush): the terminal never gets quiet,
+    // so the question is not asked and the answer is no, without a
+    // long wait.
     let (dev, mut other) = over_socket();
     let term = Term::enter(dev).unwrap();
     let mut lent = term.hand_back().unwrap();
     other.write_all(b"y\n").unwrap();
-    assert!(lent.confirm("Approve this procedure?"));
+    let began = std::time::Instant::now();
+    assert!(!lent.confirm("Approve this procedure?"));
+    assert!(!lent.wait_enter());
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let dev = lent.into_device();
+    assert!(dev.discards >= 4);
+    // What reached the other end: enter and reset, and no question.
+    let mut want = TERMINAL_ENTER.to_vec();
+    want.extend_from_slice(TERMINAL_RESET);
+    let mut out = vec![0u8; want.len()];
+    other.read_exact(&mut out).unwrap();
+    assert_eq!(out, want);
+    other
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    assert!(other.read(&mut [0u8; 1]).is_err());
+    drop(dev);
+    // The same at the end of input: the descriptor is ready for ever.
+    let (dev, other) = over_socket();
+    let term = Term::enter(dev).unwrap();
+    let mut lent = term.hand_back().unwrap();
+    other.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(!lent.confirm("Approve this procedure?"));
+    assert!(!lent.wait_enter());
 }
 
 #[test]

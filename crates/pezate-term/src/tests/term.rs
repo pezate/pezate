@@ -5,8 +5,11 @@
 
 use std::time::Duration;
 
-use super::{drain, fake, written, Op, COOKED, RAW};
-use crate::{can_full_screen, Event, Key, Size, Term, Text, TERMINAL_ENTER, TERMINAL_RESET};
+use super::{arrive, drain, fake, written, Op, COOKED, RAW};
+use crate::{
+    can_full_screen, Event, Key, Size, Term, Text, QUIET_MAX, QUIET_WAIT, TERMINAL_ENTER,
+    TERMINAL_RESET,
+};
 
 fn has(bytes: &[u8], part: &[u8]) -> bool {
     bytes.windows(part.len()).any(|w| w == part)
@@ -250,6 +253,7 @@ fn typeahead_in_one_read_does_not_confirm() {
         // The question read the descriptor itself and found nothing:
         // the bytes after `a` were the reader's and went with it.
         assert_eq!(reads(&shared), reads_before + 1);
+        assert!(written(&shared).ends_with(b"Approve this procedure? [y/N] "));
         assert!(shared.borrow().queue.is_empty());
     }
 }
@@ -284,16 +288,134 @@ fn typeahead_still_in_the_terminal_does_not_confirm() {
     assert!(!lent.confirm("Approve this procedure?"));
 }
 
-/// The answer to a question when `typed` arrives after it was asked.
+/// The answer to a question when `typed` arrives after it was asked:
+/// a second after the terminal was found quiet.
 fn answer(typed: &[&[u8]]) -> bool {
     let (dev, shared) = fake(&[]);
     let term = Term::enter(dev).unwrap();
     let mut lent = term.hand_back().unwrap();
-    shared
-        .borrow_mut()
-        .after_discard
-        .push_back(typed.iter().map(|c| c.to_vec()).collect());
+    for chunk in typed {
+        arrive(&shared, Duration::from_secs(1), chunk);
+    }
     lent.confirm("Approve this procedure?")
+}
+
+fn count(shared: &std::rc::Rc<std::cell::RefCell<super::Shared>>, what: &Op) -> usize {
+    shared.borrow().log.iter().filter(|op| *op == what).count()
+}
+
+#[test]
+fn a_paste_still_streaming_in_does_not_confirm() {
+    let ms = Duration::from_millis;
+    // Text keeps arriving while the question is about to be asked: a
+    // paste on a terminal that does not mark it. Each piece would be
+    // a yes if it were read as the answer.
+    let (dev, shared) = fake(&[]);
+    let term = Term::enter(dev).unwrap();
+    let mut lent = term.hand_back().unwrap();
+    shared.borrow_mut().queue.push_back(b"y\n".to_vec());
+    for n in 1..=100 {
+        arrive(&shared, ms(n * 100), b"y\n");
+    }
+    shared.borrow_mut().log.clear();
+    let before = shared.borrow().now;
+    assert!(!lent.confirm("Approve this procedure?"));
+    // It never got quiet: the question was not asked, nothing was
+    // read, and the waiting had an end.
+    assert_eq!(written(&shared), b"");
+    assert_eq!(reads(&shared), 0);
+    let took = shared.borrow().now - before;
+    assert!(
+        took >= QUIET_MAX && took <= QUIET_MAX + QUIET_WAIT,
+        "{took:?}"
+    );
+    let discards = count(&shared, &Op::Discard);
+    assert!((2..=32).contains(&discards), "{discards}");
+    assert_eq!(count(&shared, &Op::Wait(Some(QUIET_WAIT))), discards);
+    // The same for the wait for an Enter.
+    assert!(!lent.wait_enter());
+    assert_eq!(reads(&shared), 0);
+
+    // A stream that ends: every piece of it is dropped, and only what
+    // is typed after the terminal was quiet is the answer.
+    for (tail, typed, want) in [
+        (&b"y\n"[..], &b"n\n"[..], false),
+        (b"n\n", b"y\n", true),
+        (b"y\n", b"\n", false),
+    ] {
+        let (dev, shared) = fake(&[]);
+        let term = Term::enter(dev).unwrap();
+        let mut lent = term.hand_back().unwrap();
+        shared.borrow_mut().queue.push_back(tail.to_vec());
+        arrive(&shared, ms(60), tail);
+        arrive(&shared, ms(250), tail);
+        arrive(&shared, ms(440), tail);
+        arrive(&shared, ms(5000), typed);
+        shared.borrow_mut().log.clear();
+        assert_eq!(lent.confirm("Approve this procedure?"), want);
+        assert_eq!(count(&shared, &Op::Discard), 4);
+        assert_eq!(reads(&shared), 1);
+        // The question came after the last drop and the quiet wait.
+        let log = shared.borrow().log.clone();
+        let asked = log
+            .iter()
+            .position(|op| matches!(op, Op::Write(_)))
+            .unwrap();
+        assert_eq!(
+            log[asked - 2..asked],
+            [Op::Discard, Op::Wait(Some(QUIET_WAIT))]
+        );
+    }
+
+    // A descriptor that is always ready (no drop empties it): no, and
+    // not a wait without end.
+    let (dev, shared) = fake(&[]);
+    let term = Term::enter(dev).unwrap();
+    let mut lent = term.hand_back().unwrap();
+    for _ in 0..1000 {
+        shared
+            .borrow_mut()
+            .after_discard
+            .push_back(vec![b"y\n".to_vec()]);
+    }
+    shared.borrow_mut().log.clear();
+    assert!(!lent.confirm("Approve this procedure?"));
+    assert_eq!(count(&shared, &Op::Discard), 32);
+    assert_eq!(written(&shared), b"");
+}
+
+#[test]
+fn input_that_cannot_be_dropped_is_no() {
+    // tcflush fails: what the terminal holds may be typed-ahead text.
+    let (dev, shared) = fake(&[]);
+    let term = Term::enter(dev).unwrap();
+    let mut lent = term.hand_back().unwrap();
+    shared.borrow_mut().fail_discard = true;
+    shared.borrow_mut().queue.push_back(b"y\n".to_vec());
+    arrive(&shared, Duration::from_secs(1), b"y\n");
+    shared.borrow_mut().log.clear();
+    assert!(!lent.confirm("Approve this procedure?"));
+    assert!(!lent.wait_enter());
+    // Nothing was asked and nothing was read.
+    assert_eq!(shared.borrow().log, [Op::Discard, Op::Discard]);
+    // The full-screen mode is not begun again either, and the terminal
+    // stays as it was.
+    shared.borrow_mut().log.clear();
+    assert!(lent.take_back().is_err());
+    assert_eq!(shared.borrow().log, [Op::Discard]);
+    assert_eq!(shared.borrow().mode, COOKED);
+
+    // The wait fails: no as well.
+    let (dev, shared) = fake(&[]);
+    let term = Term::enter(dev).unwrap();
+    let mut lent = term.hand_back().unwrap();
+    shared.borrow_mut().fail_wait = true;
+    arrive(&shared, Duration::from_secs(1), b"y\n");
+    shared.borrow_mut().log.clear();
+    assert!(!lent.confirm("Approve this procedure?"));
+    assert!(!lent.wait_enter());
+    assert_eq!(written(&shared), b"");
+    assert_eq!(reads(&shared), 0);
 }
 
 #[test]
@@ -333,18 +455,17 @@ fn the_question_is_asked_in_line_form_after_the_reset() {
     let mut lent = term.hand_back().unwrap();
     shared.borrow_mut().log.clear();
     lent.write_line(&Text::value("plan 1234")).unwrap();
-    shared
-        .borrow_mut()
-        .after_discard
-        .push_back(vec![b"y\n".to_vec()]);
+    arrive(&shared, Duration::from_secs(1), b"y\n");
     assert!(lent.confirm("Approve this procedure?"));
     assert_eq!(
         shared.borrow().log,
         [
             Op::Write(b"plan 1234\n".to_vec()),
-            // Input received before the question is dropped, then the
-            // question, then one read of the same descriptor.
+            // Input received before the question is dropped and the
+            // terminal is quiet, then the question, then one read of
+            // the same descriptor.
             Op::Discard,
+            Op::Wait(Some(QUIET_WAIT)),
             Op::Write(b"Approve this procedure? [y/N] ".to_vec()),
             Op::Read,
         ]
@@ -354,10 +475,7 @@ fn the_question_is_asked_in_line_form_after_the_reset() {
     assert!(!lent.confirm("Reject this procedure?"));
     // A terminal that cannot be written is no.
     shared.borrow_mut().fail_write = true;
-    shared
-        .borrow_mut()
-        .after_discard
-        .push_back(vec![b"y\n".to_vec()]);
+    arrive(&shared, Duration::from_secs(1), b"y\n");
     assert!(!lent.confirm("Approve this procedure?"));
 }
 
@@ -372,9 +490,15 @@ fn taking_back_drops_typeahead_and_keeps_the_first_modes() {
     // Typed while it was away, and an Enter right after.
     shared.borrow_mut().queue.push_back(b"a".to_vec());
     shared.borrow_mut().queue.push_back(b"\r".to_vec());
+    arrive(&shared, Duration::from_secs(1), b"\n");
     shared.borrow_mut().log.clear();
-    lent.wait_enter();
-    assert_eq!(shared.borrow().log, [Op::Discard, Op::Read]);
+    assert!(lent.wait_enter());
+    assert_eq!(
+        shared.borrow().log,
+        [Op::Discard, Op::Wait(Some(QUIET_WAIT)), Op::Read]
+    );
+    // At the end of input there is no line.
+    assert!(!lent.wait_enter());
     shared.borrow_mut().queue.push_back(b"a".to_vec());
     shared.borrow_mut().queue.push_back(b"\r".to_vec());
     shared.borrow_mut().log.clear();

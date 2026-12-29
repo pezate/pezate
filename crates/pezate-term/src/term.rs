@@ -66,6 +66,19 @@ pub const PASTE_WAIT: Duration = Duration::from_millis(1500);
 /// at a time comes faster than a person presses two keys.
 pub const ENTER_QUIET: Duration = Duration::from_millis(30);
 
+/// How long the terminal must send nothing, after its input was
+/// dropped, before [`Lent::confirm`] asks its question.
+pub const QUIET_WAIT: Duration = Duration::from_millis(200);
+
+/// The longest [`Lent::confirm`] goes on dropping input that keeps
+/// arriving. A terminal that is not quiet by then is answered no.
+pub const QUIET_MAX: Duration = Duration::from_secs(2);
+
+/// How many times at most the input is dropped while waiting for the
+/// terminal to be quiet (a descriptor that is always ready, like one
+/// at its end of input, would turn the wait into a busy loop).
+const QUIET_TRIES: u32 = 32;
+
 /// The longest answer line [`Lent::confirm`] reads, in bytes.
 pub const LINE_MAX: usize = 256;
 
@@ -397,18 +410,53 @@ impl<D: Device> Lent<D> {
         }
     }
 
+    /// Drop the input the terminal has received until it sends nothing
+    /// more: drop (`tcflush(TCIFLUSH)`), wait [`QUIET_WAIT`], and when
+    /// something arrived in that time, drop again. `true` when a wait
+    /// passed with no input. `false` when the input cannot be dropped,
+    /// the wait fails, or the terminal is not quiet within
+    /// [`QUIET_MAX`]: text is still streaming in (a paste), and what
+    /// comes next was not typed as an answer.
+    fn settle(&mut self) -> bool {
+        let start = self.dev.now();
+        for _ in 0..QUIET_TRIES {
+            if self.dev.discard_input().is_err() {
+                return false;
+            }
+            match self.dev.wait(Some(QUIET_WAIT)) {
+                Ok(Waited::TimedOut) => return true,
+                Ok(Waited::Ready | Waited::Interrupted) => {}
+                Err(_) => return false,
+            }
+            if self.dev.now().saturating_duration_since(start) >= QUIET_MAX {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Ask `question` with ` [y/N] ` after it and read one line from
     /// the terminal's descriptor: yes only for `y`, `Y` or `yes` and
     /// the Enter that ends the line (white space around ignored).
     /// Anything else is no: Enter alone, the end of input, an error.
     ///
-    /// Input received before the question is dropped first
-    /// (`tcflush(TCIFLUSH)`), and the key reader's own bytes were
-    /// dropped when the terminal was given back: nothing typed or
-    /// pasted before the question is its answer. The question is a
+    /// Before the question the input is dropped until the terminal is
+    /// quiet (`tcflush(TCIFLUSH)`, a wait of [`QUIET_WAIT`], and again
+    /// while input keeps arriving, for at most [`QUIET_MAX`]), and the
+    /// key reader's own bytes were dropped when the terminal was given
+    /// back: nothing typed or pasted before the question is its
+    /// answer, also when a paste is still streaming in. When the input
+    /// cannot be dropped, or the terminal does not get quiet, the
+    /// question is not asked and the answer is no. The question is a
     /// fixed text of the program.
+    ///
+    /// A decision that matters is asked only here: not through a key
+    /// of the full-screen reader, and not through another reader of
+    /// standard input, whose buffer may hold bytes typed before.
     pub fn confirm(&mut self, question: &'static str) -> bool {
-        let _ = self.dev.discard_input();
+        if !self.settle() {
+            return false;
+        }
         let asked = Text::own(question);
         if self
             .dev
@@ -424,17 +472,24 @@ impl<D: Device> Lent<D> {
     }
 
     /// Wait for a line (an Enter) typed from now on; what was typed
-    /// before is dropped first, and what the line holds is ignored.
-    pub fn wait_enter(&mut self) {
-        let _ = self.dev.discard_input();
-        let _ = self.read_line();
+    /// before is dropped first, as [`Lent::confirm`] does, and what
+    /// the line holds is ignored. `true` when such a line was read;
+    /// `false`, without waiting for a line, when the input cannot be
+    /// dropped or the terminal does not get quiet, and at the end of
+    /// input.
+    #[must_use]
+    pub fn wait_enter(&mut self) -> bool {
+        self.settle() && self.read_line().is_some()
     }
 
     /// Begin the full-screen mode again: input typed while the terminal
     /// was given back is dropped, and the modes to go back to stay the
     /// ones remembered at the first [`Term::enter`].
+    ///
+    /// An error when the input cannot be dropped: the terminal is left
+    /// as it was, in line form, and the caller ends.
     pub fn take_back(mut self) -> io::Result<Term<D>> {
-        let _ = self.dev.discard_input();
+        self.dev.discard_input()?;
         Term::enter_from(self.dev, self.saved)
     }
 

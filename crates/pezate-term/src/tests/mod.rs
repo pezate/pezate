@@ -56,6 +56,8 @@ pub struct Shared {
     pub sizes: VecDeque<Size>,
     pub fail_write: bool,
     pub fail_set_mode: bool,
+    pub fail_discard: bool,
+    pub fail_wait: bool,
 }
 
 /// A scripted terminal.
@@ -74,6 +76,8 @@ pub fn fake(chunks: &[&[u8]]) -> (Fake, Rc<RefCell<Shared>>) {
         sizes: VecDeque::new(),
         fail_write: false,
         fail_set_mode: false,
+        fail_discard: false,
+        fail_wait: false,
     }));
     (Fake(shared.clone()), shared)
 }
@@ -156,6 +160,9 @@ impl Device for Fake {
     fn discard_input(&mut self) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.log.push(Op::Discard);
+        if s.fail_discard {
+            return Err(io::ErrorKind::Other.into());
+        }
         s.arrived();
         s.queue.clear();
         if let Some(typed) = s.after_discard.pop_front() {
@@ -167,6 +174,9 @@ impl Device for Fake {
     fn wait(&mut self, timeout: Option<Duration>) -> io::Result<Waited> {
         let mut s = self.0.borrow_mut();
         s.log.push(Op::Wait(timeout));
+        if s.fail_wait {
+            return Err(io::ErrorKind::Other.into());
+        }
         // With no input left or on its way in time, a wait with a
         // limit times out (and the clock has moved by the limit), and
         // a wait without one sees the end of input.

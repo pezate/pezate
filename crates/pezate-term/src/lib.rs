@@ -23,7 +23,10 @@
 //!   and is never keys. When the
 //!   terminal is given back the reader and its bytes are gone, and the
 //!   question in line form ([`Lent::confirm`]) reads the same
-//!   descriptor after dropping what the terminal had received.
+//!   descriptor after dropping what the terminal had received, again
+//!   and again until the terminal is quiet; when it cannot drop the
+//!   input, or text keeps streaming in, the answer is no. A decision
+//!   that matters is asked only through [`Lent::confirm`].
 //! - [`Text`] and [`frame`]: rows of text escaped by pezate-render,
 //!   measured and broken by pezate-i18n, with no colour.
 //!
@@ -40,7 +43,7 @@ pub use device::{Device, Size, Tty};
 pub use keys::Key;
 pub use term::{
     can_full_screen, Event, Lent, Term, Waited, ENTER_QUIET, LINE_MAX, MIN_SIZE, PASTE_WAIT,
-    SEQUENCE_WAIT, TERMINAL_ENTER, TERMINAL_RESET,
+    QUIET_MAX, QUIET_WAIT, SEQUENCE_WAIT, TERMINAL_ENTER, TERMINAL_RESET,
 };
 pub use text::{frame, Text};
 
