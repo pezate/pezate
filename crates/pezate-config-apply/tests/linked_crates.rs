@@ -30,6 +30,14 @@ const READ: &str = "pezate-review-read";
 const REVIEW: &str = "pezate-review";
 
 /// The crates of the programs that run as root, and the executor's.
+///
+/// `pezate-rollback-host` is not a program: it is the library of host
+/// facts that the root helpers and the executor share, named here so
+/// that a dependency added to it is seen at its source.
+///
+/// `pezate-healthcheck-launcher` is not in the list: it runs as the
+/// unprivileged dynamic user of `pezate-healthcheck@.service` and refuses
+/// to run as root.
 const MUST_NOT_LINK_READ: &[&str] = &[
     "pezate-config-apply",
     "pezate-setup-root",
@@ -38,6 +46,7 @@ const MUST_NOT_LINK_READ: &[&str] = &[
     "pezate-exec-host",
     "pezate-runner",
     "pezate-rollback",
+    "pezate-rollback-host",
     "pezate-hold",
     "pezate-diffbackup",
     REVIEW,
