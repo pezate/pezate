@@ -54,6 +54,86 @@ fn rejoined(lines: &[Line], row: usize) -> String {
 
 // ---- layout ----
 
+/// Only `layout` puts the continuation mark at the start of a line. A
+/// row of a file that starts with it is drawn with a backslash before
+/// it, so it cannot pose as the wrapped tail of the row above.
+#[test]
+fn a_row_that_starts_with_the_mark_is_not_taken_for_a_continuation() {
+    let fact = format!("  Reboot needed: {}", "no ".repeat(40));
+    let r = review_of(vec![
+        Row::shown(&fact).unwrap(),
+        // Written to look like the end of the fact above.
+        Row::data("  ~ but restart everything").unwrap(),
+        Row::data("~ at the left edge").unwrap(),
+        Row::shown("    ~ ").unwrap(),
+        // Already with backslashes: one more, so the rows stay apart.
+        Row::data("\\~ one").unwrap(),
+        Row::data("  \\\\~ two").unwrap(),
+        // Other white space than the plain space before the mark.
+        Row::data("\u{3000}~ wide space").unwrap(),
+        // A value put at the start of its template.
+        Row::value("{v} is the value", &[("v", "~")]).unwrap(),
+        // Not the mark: left as they are.
+        Row::data("~no space").unwrap(),
+        Row::data("a ~ b").unwrap(),
+        Row::data("\\ ~ c").unwrap(),
+        // AI text has its own prefix on every line.
+        Row::ai("~ from the model").unwrap(),
+    ]);
+    for width in [40, 80, 200] {
+        let lines = layout(&r, width, None);
+        // Every line that starts with the mark after its white space is
+        // a continuation made by the layout, at every width.
+        for l in &lines {
+            let marked = l.text().trim_start().starts_with(CONTINUATION_MARK);
+            assert_eq!(marked, l.continued(), "{width}: {:?}", l.text());
+        }
+        let first = |row: usize| -> &str {
+            let l = lines.iter().find(|l| l.row() == row).unwrap();
+            assert!(!l.continued());
+            l.text()
+        };
+        assert_eq!(first(1), "  \\~ but restart everything");
+        assert_eq!(first(2), "\\~ at the left edge");
+        assert_eq!(first(3), "    \\~ ");
+        assert_eq!(first(4), "\\\\~ one");
+        assert_eq!(first(5), "  \\\\\\~ two");
+        assert_eq!(first(6), "\u{3000}\\~ wide space");
+        assert_eq!(first(7), "\\~ is the value");
+        assert_eq!(first(8), "~no space");
+        assert_eq!(first(9), "a ~ b");
+        assert_eq!(first(10), "\\ ~ c");
+        assert_eq!(first(11), "AI> ~ from the model");
+    }
+    // The fact above does wrap, and its real tail has the mark.
+    let lines = layout(&r, 80, None);
+    let tail: Vec<&Line> = lines.iter().filter(|l| l.row() == 0).collect();
+    assert!(tail.len() > 1);
+    assert!(tail[1].text().starts_with("  ~ no"));
+}
+
+/// A long row that starts with the mark: only its first line is changed,
+/// and every character is still there.
+#[test]
+fn an_escaped_row_is_wrapped_whole() {
+    let text = format!("  ~ {}", "word ".repeat(100));
+    let r = review_of(vec![Row::data(&text).unwrap()]);
+    for width in [40, 80, 200] {
+        let lines = layout(&r, width, None);
+        assert!(lines.len() > 1);
+        for l in &lines {
+            assert!(cols(l.text()) <= width);
+        }
+        assert!(lines[0].text().starts_with("  \\~ word"));
+        for l in &lines[1..] {
+            assert!(l.continued());
+            assert!(l.text().starts_with("  ~ "));
+        }
+        let joined = rejoined(&lines, 0);
+        assert_eq!(joined.replacen(OWN_MARK_ESCAPE, "", 1), text);
+    }
+}
+
 #[test]
 fn short_rows_are_one_line_each_as_they_are() {
     let r = review_of(vec![
@@ -397,6 +477,52 @@ fn a_change_of_size_goes_back_to_the_top_and_drops_the_mark() {
     assert_eq!(reader.position(), (3, 3));
 }
 
+/// On a terminal narrower than the lines were laid out for, the terminal
+/// breaks them itself, and the tail of a line of AI text shows without
+/// the prefix. Nothing counts as shown there, however often it is drawn.
+#[test]
+fn outside_the_width_range_nothing_counts_as_shown() {
+    let low = *FRAME_WIDTH_RANGE.start();
+    let high = *FRAME_WIDTH_RANGE.end();
+    let r = numbered(3);
+    for width in [0, 1, low - 1, high + 1, 10_000] {
+        let mut reader = Reader::new(&r, width, 24);
+        assert!(!reader.width_in_range(), "{width}");
+        assert!(reader.at_end());
+        reader.drawn();
+        reader.end();
+        reader.drawn();
+        assert!(!reader.was_read_to_end(), "{width}");
+        assert!(reader.read_to_end().is_none(), "{width}");
+    }
+    // The ends of the range are inside it.
+    for width in [low, high] {
+        let mut reader = Reader::new(&r, width, 24);
+        assert!(reader.width_in_range());
+        reader.drawn();
+        assert!(reader.read_to_end().is_some(), "{width}");
+    }
+    // Shrinking below the range drops the mark and none is set there;
+    // growing back needs the end to be drawn again.
+    let mut reader = Reader::new(&r, 80, 24);
+    reader.drawn();
+    assert!(reader.was_read_to_end());
+    reader.resize(low - 1, 24);
+    assert!(!reader.width_in_range());
+    reader.drawn();
+    assert!(reader.read_to_end().is_none());
+    reader.resize(low, 24);
+    assert!(reader.width_in_range());
+    assert!(reader.read_to_end().is_none());
+    reader.drawn();
+    assert!(reader.read_to_end().is_some());
+    // The same with translations.
+    let none = |_: &str| -> Option<String> { None };
+    let mut reader = Reader::with_texts(&r, low - 1, 24, Some(&none));
+    reader.drawn();
+    assert!(reader.read_to_end().is_none());
+}
+
 #[test]
 fn one_very_long_row_must_be_paged_to_its_end() {
     // One row that fills many screens, with its point at the very end.
@@ -448,6 +574,25 @@ fn the_mark_answers_only_the_review_that_was_read() {
     let read = reader.read_to_end().unwrap();
     assert_eq!(
         Confirm::new(&longer, read, true),
+        Err(Refused::NotThisReview)
+    );
+    // The same record asked about with another question.
+    let reject = Review::new(QuestionKind::Reject, r.check().clone(), r.rows().to_vec()).unwrap();
+    let read = reader.read_to_end().unwrap();
+    assert_eq!(
+        Confirm::new(&reject, read, true),
+        Err(Refused::NotThisReview)
+    );
+    let mut reject_reader = Reader::new(&reject, 80, 24);
+    reject_reader.drawn();
+    let read = reject_reader.read_to_end().unwrap();
+    assert_eq!(Confirm::new(&r, read, true), Err(Refused::NotThisReview));
+    // The same content built again.
+    let again = numbered(3);
+    assert_eq!(again, r);
+    let read = reader.read_to_end().unwrap();
+    assert_eq!(
+        Confirm::new(&again, read, true),
         Err(Refused::NotThisReview)
     );
 }

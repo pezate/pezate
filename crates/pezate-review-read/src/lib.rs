@@ -15,6 +15,11 @@
 //! - A continuation of any other row starts with the row's own indent and
 //!   then [`CONTINUATION_MARK`], so the wrapped tail of a long line cannot
 //!   pose as a line of its own.
+//! - The mark is put there by [`layout`] alone. A row whose own text
+//!   starts with the mark (after its indent) is drawn with a backslash
+//!   before it, [`OWN_MARK_ESCAPE`], so a row of a file or of a diff
+//!   cannot pose as the wrapped tail of the row above it: a line that
+//!   starts with the mark is always a continuation.
 //! - No line of a row that is not AI text starts with the AI line prefix.
 //!
 //! [`Reader`] is the window over those lines. It touches no terminal: the
@@ -29,6 +34,14 @@
 //! and drops the mark: nobody confirms from a screen that was cut or
 //! reflowed under them.
 //!
+//! The lines are laid out for a width within
+//! `pezate_render::ai::FRAME_WIDTH_RANGE`. While the width the reader was
+//! given is outside that range, nothing counts as shown and there is no
+//! mark: on a narrower terminal the terminal itself would break the
+//! lines, and the tail of a line of AI text would show without the AI
+//! line prefix. ([`Reader::width_in_range`]; the drawing code shows a
+//! notice instead of the window then.)
+//!
 //! This crate is linked by the programs that draw. A program that runs as
 //! root links only the types and frames of `pezate-review`.
 
@@ -38,6 +51,12 @@ use pezate_review::{ReadToEnd, Review, Row, RowKind};
 /// What a continuation line of a row that is not AI text starts with,
 /// after the indent of its row.
 pub const CONTINUATION_MARK: &str = "~ ";
+
+/// What is drawn before the text of a row that is not AI text when that
+/// text itself starts with [`CONTINUATION_MARK`], after its indent. A row
+/// that starts with backslashes and then the mark gets one backslash
+/// more, so two different rows are never drawn the same.
+pub const OWN_MARK_ESCAPE: char = '\\';
 
 /// One line of the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,8 +195,27 @@ fn wrap(text: &str, first: &str, next: &str, width: usize) -> Vec<String> {
     lines
 }
 
+/// The text of a row that is not AI text, with [`OWN_MARK_ESCAPE`] put
+/// in when the text itself would read as a continuation line: after its
+/// leading white space it starts with [`CONTINUATION_MARK`], or with
+/// backslashes and then the mark.
+fn own_mark_escaped(mut text: String) -> String {
+    let lead = text.len() - text.trim_start().len();
+    let body = &text[lead..];
+    let unescaped = body.trim_start_matches(OWN_MARK_ESCAPE);
+    if unescaped.starts_with(CONTINUATION_MARK) {
+        text.insert(lead, OWN_MARK_ESCAPE);
+    }
+    text
+}
+
 fn row_lines(index: usize, row: &Row, width: usize, texts: Option<Texts<'_>>) -> Vec<Line> {
     let text = shown_text(row, texts);
+    let text = if row.kind() == RowKind::Ai {
+        text
+    } else {
+        own_mark_escaped(text)
+    };
     let wrapped = if row.kind() == RowKind::Ai {
         wrap(&text, AI_LINE_PREFIX, AI_LINE_PREFIX, width)
     } else {
@@ -222,13 +260,15 @@ pub struct Reader<'a> {
     lines: Vec<Line>,
     height: usize,
     top: usize,
+    width_in_range: bool,
     end_drawn: bool,
 }
 
 impl<'a> Reader<'a> {
     /// Open `review` at its first line, on a screen of `width` columns
     /// and `height` lines for the text (at least 1). Nothing counts as
-    /// shown until [`Reader::drawn`] is called.
+    /// shown until [`Reader::drawn`] is called, and nothing at all while
+    /// `width` is outside `pezate_render::ai::FRAME_WIDTH_RANGE`.
     pub fn new(review: &'a Review, width: usize, height: usize) -> Reader<'a> {
         Reader::with_texts(review, width, height, None)
     }
@@ -247,6 +287,7 @@ impl<'a> Reader<'a> {
             lines: layout(review, width, texts),
             height: height.max(1),
             top: 0,
+            width_in_range: FRAME_WIDTH_RANGE.contains(&width),
             end_drawn: false,
         }
     }
@@ -257,7 +298,15 @@ impl<'a> Reader<'a> {
         self.lines = layout(self.review, width, self.texts);
         self.height = height.max(1);
         self.top = 0;
+        self.width_in_range = FRAME_WIDTH_RANGE.contains(&width);
         self.end_drawn = false;
+    }
+
+    /// Whether the width given last is one the lines can be drawn at as
+    /// they were laid out. While it is not, the drawing code shows a
+    /// notice and not the window, and [`Reader::drawn`] sets no mark.
+    pub fn width_in_range(&self) -> bool {
+        self.width_in_range
     }
 
     fn max_top(&self) -> usize {
@@ -317,9 +366,11 @@ impl<'a> Reader<'a> {
     /// The drawing code calls this right after it put [`Reader::window`]
     /// on the screen, and not when it drew something else (a notice that
     /// the screen is too small, for one). Moving the window does not
-    /// count by itself.
+    /// count by itself, and neither does a call made while the width is
+    /// outside the range ([`Reader::width_in_range`]): the lines were not
+    /// laid out for that screen.
     pub fn drawn(&mut self) {
-        if self.at_end() {
+        if self.width_in_range && self.at_end() {
             self.end_drawn = true;
         }
     }
