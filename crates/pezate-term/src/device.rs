@@ -14,7 +14,7 @@
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{Mutex, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::term::Waited;
 
@@ -65,6 +65,12 @@ pub trait Device {
     /// The size now (`TIOCGWINSZ`), `None` when the terminal does not
     /// tell or tells zero.
     fn size(&mut self) -> Option<Size>;
+
+    /// The time now, by a clock that never goes back
+    /// (`CLOCK_MONOTONIC`). Tests give a scripted one.
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
 
     /// The full-screen mode is on and `saved` is what to go back to:
     /// from now on a panic gives the terminal back before its message

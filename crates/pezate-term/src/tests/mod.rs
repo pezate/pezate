@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Device, Event, Key, Size, Term, Waited};
 
@@ -43,6 +43,13 @@ pub struct Shared {
     pub queue: VecDeque<Vec<u8>>,
     /// What arrives right after each coming `tcflush`: typed after it.
     pub after_discard: VecDeque<Vec<Vec<u8>>>,
+    /// The scripted clock: the time since `base`. It moves only when a
+    /// wait or a read has to wait for it.
+    pub now: Duration,
+    pub base: Instant,
+    /// Input on its way: what arrives at which time of the clock, in
+    /// order. One item is what one read(2) gives.
+    pub later: VecDeque<(Duration, Vec<u8>)>,
     pub mode: u32,
     pub size: Option<Size>,
     /// Sizes the coming `TIOCGWINSZ` calls give before `size`.
@@ -59,6 +66,9 @@ pub fn fake(chunks: &[&[u8]]) -> (Fake, Rc<RefCell<Shared>>) {
         log: Vec::new(),
         queue: chunks.iter().map(|c| c.to_vec()).collect(),
         after_discard: VecDeque::new(),
+        now: Duration::ZERO,
+        base: Instant::now(),
+        later: VecDeque::new(),
         mode: COOKED,
         size: Some(Size { cols: 80, rows: 24 }),
         sizes: VecDeque::new(),
@@ -66,6 +76,51 @@ pub fn fake(chunks: &[&[u8]]) -> (Fake, Rc<RefCell<Shared>>) {
         fail_set_mode: false,
     }));
     (Fake(shared.clone()), shared)
+}
+
+/// `bytes` arrive `after` from now on the scripted clock. Call in the
+/// order of arrival.
+pub fn arrive(shared: &Rc<RefCell<Shared>>, after: Duration, bytes: &[u8]) {
+    let mut s = shared.borrow_mut();
+    let at = s.now + after;
+    s.later.push_back((at, bytes.to_vec()));
+}
+
+impl Shared {
+    /// What has arrived by now is in the terminal's queue.
+    fn arrived(&mut self) {
+        while self.later.front().is_some_and(|(at, _)| *at <= self.now) {
+            if let Some((_, bytes)) = self.later.pop_front() {
+                self.queue.push_back(bytes);
+            }
+        }
+    }
+
+    /// Wait for the next input on its way, at most `limit`: whether
+    /// something arrived.
+    fn sleep(&mut self, limit: Option<Duration>) -> bool {
+        self.arrived();
+        if !self.queue.is_empty() {
+            return true;
+        }
+        let next = self.later.front().map(|(at, _)| *at);
+        match (next, limit) {
+            (Some(at), Some(t)) if at > self.now + t => {
+                self.now += t;
+                false
+            }
+            (Some(at), _) => {
+                self.now = at;
+                self.arrived();
+                true
+            }
+            (None, Some(t)) => {
+                self.now += t;
+                false
+            }
+            (None, None) => false,
+        }
+    }
 }
 
 impl Device for Fake {
@@ -92,6 +147,7 @@ impl Device for Fake {
         }
         s.mode = *mode;
         if discard {
+            s.arrived();
             s.queue.clear();
         }
         Ok(())
@@ -100,6 +156,7 @@ impl Device for Fake {
     fn discard_input(&mut self) -> io::Result<()> {
         let mut s = self.0.borrow_mut();
         s.log.push(Op::Discard);
+        s.arrived();
         s.queue.clear();
         if let Some(typed) = s.after_discard.pop_front() {
             s.queue.extend(typed);
@@ -110,18 +167,26 @@ impl Device for Fake {
     fn wait(&mut self, timeout: Option<Duration>) -> io::Result<Waited> {
         let mut s = self.0.borrow_mut();
         s.log.push(Op::Wait(timeout));
-        // With no input left, a wait with a limit times out, and a wait
-        // without one sees the end of input.
-        if s.queue.is_empty() && timeout.is_some() {
-            Ok(Waited::TimedOut)
-        } else {
+        // With no input left or on its way in time, a wait with a
+        // limit times out (and the clock has moved by the limit), and
+        // a wait without one sees the end of input.
+        if s.sleep(timeout) || timeout.is_none() {
             Ok(Waited::Ready)
+        } else {
+            Ok(Waited::TimedOut)
         }
+    }
+
+    fn now(&mut self) -> Instant {
+        let s = self.0.borrow();
+        s.base + s.now
     }
 
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut s = self.0.borrow_mut();
         s.log.push(Op::Read);
+        // A read waits for input on its way; with none, it is the end.
+        s.sleep(None);
         let Some(mut chunk) = s.queue.pop_front() else {
             return Ok(0);
         };

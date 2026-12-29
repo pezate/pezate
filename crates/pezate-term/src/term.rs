@@ -55,6 +55,17 @@ pub const TERMINAL_RESET: &[u8] = b"\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1
 /// other beginning is dropped.
 pub const SEQUENCE_WAIT: Duration = Duration::from_millis(50);
 
+/// How long a bracketed paste may be silent before the reader gives it
+/// up. Until then every byte after the mark that begins a paste is
+/// swallowed, however slowly it arrives (a slow line, a large paste);
+/// after this long with no byte, all of the paste is dropped.
+pub const PASTE_WAIT: Duration = Duration::from_millis(1500);
+
+/// A `CR` is the Enter key only when no other input was read for this
+/// long before it. Text that a terminal or a relay passes on one byte
+/// at a time comes faster than a person presses two keys.
+pub const ENTER_QUIET: Duration = Duration::from_millis(30);
+
 /// The longest answer line [`Lent::confirm`] reads, in bytes.
 pub const LINE_MAX: usize = 256;
 
@@ -113,6 +124,11 @@ pub struct Term<D: Device> {
     pos: usize,
     len: usize,
     alone: bool,
+    /// When the last input was read.
+    last_input: Option<Instant>,
+    /// The last read filled the buffer: what the next one gives may be
+    /// the rest of the same input.
+    last_full: bool,
     size: Option<Size>,
 }
 
@@ -142,6 +158,8 @@ impl<D: Device> Term<D> {
             pos: 0,
             len: 0,
             alone: false,
+            last_input: None,
+            last_full: false,
             size,
         })
     }
@@ -167,9 +185,22 @@ impl<D: Device> Term<D> {
     /// Before every wait the size is read again (`TIOCGWINSZ`); a
     /// change is told first. Input is read with read(2) on the
     /// terminal's descriptor, by this call and in this thread only.
+    ///
+    /// A `CR` is [`Key::Enter`] only when it was the single byte of its
+    /// read, the read before it did not fill the buffer (the `CR` may
+    /// be the next byte of the same input), and no other input was
+    /// read within [`ENTER_QUIET`] before it. An Enter pressed that
+    /// close behind another key is lost and has to be pressed again.
+    ///
+    /// Between the paste marks the reader swallows every byte until
+    /// the mark that ends the paste, over as many calls as it takes:
+    /// while a paste is on its way, [`Event::Timeout`] is told when
+    /// `timeout` has passed, and the next call goes on swallowing. A
+    /// paste that is silent for [`PASTE_WAIT`] is dropped whole.
     pub fn next_event(&mut self, timeout: Option<Duration>) -> io::Result<Event> {
-        let deadline = timeout.map(|t| Instant::now() + t);
-        let mut left = timeout;
+        let start = self.inner.as_mut().ok_or_else(Self::gone)?.dev.now();
+        // A time too far away to count is no limit.
+        let deadline = timeout.and_then(|t| start.checked_add(t));
         loop {
             let inner = self.inner.as_mut().ok_or_else(Self::gone)?;
             if let Some(now) = inner.dev.size() {
@@ -187,8 +218,20 @@ impl<D: Device> Term<D> {
                     None => {}
                 }
             }
+            let now = inner.dev.now();
+            let left = deadline.map(|d| d.saturating_duration_since(now));
             let pending = self.parser.pending();
-            let wait = if pending { Some(SEQUENCE_WAIT) } else { left };
+            let in_paste = self.parser.in_paste();
+            let wait = if in_paste {
+                // Up to the end of the long silence, but not past the
+                // caller's time.
+                let rest = PASTE_WAIT.saturating_sub(silent_for(self.last_input, now));
+                Some(left.map_or(rest, |l| l.min(rest)))
+            } else if pending {
+                Some(SEQUENCE_WAIT)
+            } else {
+                left
+            };
             match inner.dev.wait(wait)? {
                 Waited::Ready => {
                     let n = inner.dev.read(&mut self.buf)?;
@@ -196,9 +239,25 @@ impl<D: Device> Term<D> {
                         self.parser.reset();
                         return Ok(Event::Closed);
                     }
+                    let now = inner.dev.now();
+                    let quick = silent_for(self.last_input, now) < ENTER_QUIET;
                     self.pos = 0;
                     self.len = n.min(self.buf.len());
-                    self.alone = n == 1 && !pending;
+                    self.alone = n == 1 && !pending && !self.last_full && !quick;
+                    self.last_full = n >= self.buf.len();
+                    self.last_input = Some(now);
+                }
+                Waited::TimedOut if in_paste => {
+                    let now = inner.dev.now();
+                    if silent_for(self.last_input, now) >= PASTE_WAIT {
+                        // All of the paste is dropped; no key comes of
+                        // it.
+                        let _ = self.parser.expire();
+                    } else if deadline.is_some_and(|d| now >= d) {
+                        // Still inside the paste: the next call goes
+                        // on swallowing.
+                        return Ok(Event::Timeout);
+                    }
                 }
                 Waited::TimedOut if pending => {
                     if let Some(k) = self.parser.expire() {
@@ -208,9 +267,6 @@ impl<D: Device> Term<D> {
                 Waited::TimedOut => return Ok(Event::Timeout),
                 Waited::Interrupted => {}
             }
-            if let Some(d) = deadline {
-                left = Some(d.saturating_duration_since(Instant::now()));
-            }
         }
     }
 
@@ -218,9 +274,13 @@ impl<D: Device> Term<D> {
     /// and what the terminal has received (`tcflush(TCIFLUSH)`). Call
     /// it after drawing a screen that asks for a decision, so that
     /// nothing typed before the screen was there answers it.
+    ///
+    /// A paste that has begun stays a paste: the rest of it, which may
+    /// arrive after this call, is swallowed up to its end mark (or
+    /// [`PASTE_WAIT`] of silence) and gives nothing.
     pub fn discard_input(&mut self) -> io::Result<()> {
         let inner = self.inner.as_mut().ok_or_else(Self::gone)?;
-        self.parser.reset();
+        self.parser.discard();
         self.pos = 0;
         self.len = 0;
         inner.dev.discard_input()
@@ -273,6 +333,12 @@ impl<D: Device> Drop for Term<D> {
             let _ = inner.restore();
         }
     }
+}
+
+/// How long no input was read: from `last` to `now`. Without any input
+/// so far, longer than every wait.
+fn silent_for(last: Option<Instant>, now: Instant) -> Duration {
+    last.map_or(Duration::MAX, |t| now.saturating_duration_since(t))
 }
 
 /// How a wait ended.

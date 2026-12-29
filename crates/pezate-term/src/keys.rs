@@ -26,13 +26,21 @@
 //! - a sequence cut short (nothing more arrives within the wait of the
 //!   reader) gives nothing; only an `ESC` with nothing after it is the
 //!   Esc key;
-//! - `CR` is the Enter key only when it was the single byte of its
-//!   read: a line end inside pasted or typed-ahead text is no Enter.
-//!   `LF` is never Enter;
+//! - `CR` is the Enter key only when the reader says it came alone
+//!   (the single byte of its read, and more, see `Term::next_event`):
+//!   a line end inside pasted or typed-ahead text is no Enter. `LF` is
+//!   never Enter;
 //! - text between the paste marks is one [`Out::Paste`], never keys.
+//!   After the mark that begins a paste, every byte is swallowed up to
+//!   the mark that ends it, however slowly the text arrives: the short
+//!   wait for the rest of a sequence does not end a paste. Only a long
+//!   silence does (the reader's `PASTE_WAIT`), and then all of the
+//!   paste is dropped. Dropping the input on purpose
+//!   ([`Parser::discard`]) does not end a paste either.
 //!
 //! What the parser cannot know: whether bytes that arrive later than
-//! the wait still belong to a sequence that was cut. They are read as
+//! the wait still belong to a sequence that was cut, or to a paste
+//! that was silent for longer than the long wait. They are read as
 //! typed. A screen that asks for a decision therefore drops the input
 //! after it is drawn, and a decision that matters is asked again in
 //! line form (see `Lent::confirm` of this crate).
@@ -172,13 +180,35 @@ impl Parser {
         self.state != State::Ground
     }
 
+    /// Whether the parser is between the paste marks: every byte is
+    /// swallowed until the mark that ends the paste.
+    pub fn in_paste(&self) -> bool {
+        self.state == State::Paste
+    }
+
+    /// The input was dropped on purpose (`tcflush`): forget what was
+    /// read so far. A paste that has begun is not over, since the rest
+    /// of it may still be on its way: the parser stays between the
+    /// paste marks and that paste gives nothing.
+    pub fn discard(&mut self) {
+        if self.state == State::Paste {
+            self.paste.clear();
+            self.paste_too_long = true;
+        } else {
+            self.reset();
+        }
+    }
+
     /// How many sequences, characters and pastes were dropped so far.
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
 
     /// Nothing more arrived within the wait: an `ESC` alone is the Esc
-    /// key, anything else that had begun is dropped.
+    /// key, anything else that had begun is dropped. For a paste the
+    /// caller waits much longer than for a sequence
+    /// ([`Parser::in_paste`]); all of the paste is dropped then, and no
+    /// byte of it is a key.
     pub fn expire(&mut self) -> Option<Key> {
         let state = self.state;
         self.reset();
@@ -203,8 +233,8 @@ impl Parser {
         Some(Out::Key(key))
     }
 
-    /// Take one byte. `alone` tells that the byte was the only one of
-    /// its read.
+    /// Take one byte. `alone` tells that the byte came alone: the only
+    /// one of its read, and not right behind other input.
     pub fn feed(&mut self, b: u8, alone: bool) -> Option<Out> {
         match self.state {
             State::Ground => self.ground(b, alone),

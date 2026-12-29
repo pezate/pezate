@@ -5,9 +5,9 @@
 
 use std::time::Duration;
 
-use super::{drain, fake, keys_of, keys_of_bytewise, Op};
+use super::{arrive, drain, fake, keys_of, keys_of_bytewise, Op};
 use crate::keys::{PASTE_MAX, SEQUENCE_MAX};
-use crate::{Event, Key, Size, Term, SEQUENCE_WAIT};
+use crate::{Event, Key, Size, Term, ENTER_QUIET, PASTE_WAIT, SEQUENCE_WAIT};
 
 #[test]
 fn plain_keys_are_read() {
@@ -363,12 +363,18 @@ fn pasted_text_is_never_keys() {
         drain(&mut term),
         [Event::Key(Key::Char('q')), Event::Timeout]
     );
-    // A paste whose end mark never comes is dropped after the wait.
+    // A paste whose end mark never comes is dropped after the long
+    // wait, whole.
     shared
         .borrow_mut()
         .queue
         .push_back(b"\x1b[200~a\ry\r".to_vec());
-    assert_eq!(drain(&mut term), [Event::Timeout]);
+    let dropped = term.dropped();
+    assert_eq!(
+        term.next_event(Some(Duration::from_secs(10))).unwrap(),
+        Event::Timeout
+    );
+    assert_eq!(term.dropped(), dropped + 1);
     // A terminal that does not mark a paste: the text arrives in one
     // read, so its line ends are no Enter.
     assert_eq!(keys_of(&[b"a\ry\r"]), [Key::Char('a'), Key::Char('y')]);
@@ -463,4 +469,260 @@ fn discarding_drops_the_readers_bytes_too() {
         drain(&mut term),
         [Event::Key(Key::Char('A')), Event::Timeout]
     );
+}
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// The events of input on the scripted clock: each item is the gap
+/// since the item before, in milliseconds, and what one read gives.
+/// The reader is asked with `timeout` until it tells a time-out, which
+/// is the last item.
+fn events_of_timed(script: &[(u64, &[u8])], timeout: Duration) -> Vec<Event> {
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    let mut at = 0;
+    for (gap, bytes) in script {
+        at += gap;
+        arrive(&shared, ms(at), bytes);
+    }
+    let mut out = Vec::new();
+    loop {
+        let e = term.next_event(Some(timeout)).unwrap();
+        let end = e == Event::Timeout;
+        out.push(e);
+        if end {
+            return out;
+        }
+    }
+}
+
+#[test]
+fn a_slow_paste_is_never_keys() {
+    let long = Duration::from_secs(10);
+    // Pieces of one paste with gaps longer than the wait for the rest
+    // of a sequence: `y` and a lone CR in the middle are text of the
+    // paste, not the `y` key and Enter.
+    assert!(ms(60) > SEQUENCE_WAIT);
+    assert_eq!(
+        events_of_timed(
+            &[
+                (0, b"\x1b[200~G"),
+                (80, b"a"),
+                (200, b"y\r"),
+                (60, b"y"),
+                (300, b"\r"),
+                (1400, b"yes\r\n"),
+                (100, b"\x1b[201~"),
+                (100, b"q"),
+            ],
+            long
+        ),
+        [
+            Event::Paste("Gayyyes".to_string()),
+            Event::Key(Key::Char('q')),
+            Event::Timeout
+        ]
+    );
+    // After the mark that begins it: one byte per read, each later
+    // than the wait; the end mark too comes in pieces.
+    let rest = b"ay\ry\r\x1b[201~";
+    let mut script: Vec<(u64, &[u8])> = vec![(0, b"\x1b[200~")];
+    script.extend(rest.chunks(1).map(|b| (60, b)));
+    assert_eq!(
+        events_of_timed(&script, long),
+        [Event::Paste("ayy".to_string()), Event::Timeout]
+    );
+    // A CR that is alone in its read, long after the bytes before it.
+    assert_eq!(
+        events_of_timed(
+            &[(0, b"\x1b[200~y"), (1000, b"\r"), (1000, b"\x1b[201~")],
+            long
+        ),
+        [Event::Paste("y".to_string()), Event::Timeout]
+    );
+    // A paste too long to keep, arriving slowly, is nothing at all.
+    let big = vec![b'y'; PASTE_MAX + 1];
+    assert_eq!(
+        events_of_timed(
+            &[
+                (0, b"\x1b[200~"),
+                (100, &big),
+                (100, b"\ry\r"),
+                (100, b"\x1b[201~")
+            ],
+            long
+        ),
+        [Event::Timeout]
+    );
+}
+
+#[test]
+fn a_paste_silent_for_long_is_dropped_whole() {
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    arrive(&shared, ms(0), b"\x1b[200~Ga");
+    arrive(&shared, ms(700), b"y\r");
+    shared.borrow_mut().log.clear();
+    let before = shared.borrow().now;
+    // Nothing comes of it: not a paste, not one key.
+    assert_eq!(
+        term.next_event(Some(Duration::from_secs(60))).unwrap(),
+        Event::Timeout
+    );
+    assert_eq!(term.dropped(), 1);
+    // The reader never fell back to the short wait while it was in
+    // the paste: it waited for the long silence after the last byte.
+    let waits: Vec<Duration> = shared
+        .borrow()
+        .log
+        .iter()
+        .filter_map(|op| match op {
+            Op::Wait(t) => *t,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits[1..3], [PASTE_WAIT, PASTE_WAIT]);
+    assert!(!waits.contains(&SEQUENCE_WAIT));
+    assert_eq!(shared.borrow().now - before, Duration::from_secs(60));
+    assert!(PASTE_WAIT >= Duration::from_secs(1) && PASTE_WAIT <= Duration::from_secs(2));
+    // Keys typed afterwards are keys again.
+    arrive(&shared, ms(0), b"q");
+    assert_eq!(
+        drain(&mut term),
+        [Event::Key(Key::Char('q')), Event::Timeout]
+    );
+    // Just short of the long silence the paste is still a paste.
+    let almost = PASTE_WAIT.as_millis() as u64 - 1;
+    assert_eq!(
+        events_of_timed(
+            &[(0, b"\x1b[200~a"), (almost, b"y\r"), (almost, b"\x1b[201~")],
+            Duration::from_secs(10)
+        ),
+        [Event::Paste("ay".to_string()), Event::Timeout]
+    );
+}
+
+#[test]
+fn a_paste_goes_on_over_the_callers_timeouts() {
+    // A view that asks with a short time-out (to redraw) gets its
+    // time-outs while a paste is on its way, and no key of the paste.
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    arrive(&shared, ms(0), b"\x1b[200~y");
+    arrive(&shared, ms(500), b"\r");
+    arrive(&shared, ms(1000), b"y\r\x1b[201~");
+    let mut timeouts = 0;
+    let mut events = Vec::new();
+    for _ in 0..200 {
+        match term.next_event(Some(ms(20))).unwrap() {
+            Event::Timeout => timeouts += 1,
+            other => events.push(other),
+        }
+    }
+    assert_eq!(events, [Event::Paste("yy".to_string())]);
+    assert!(timeouts >= 40, "{timeouts}");
+    // Asked without waiting at all, the same.
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    shared.borrow_mut().queue.push_back(b"\x1b[200~y".to_vec());
+    assert_eq!(
+        term.next_event(Some(Duration::ZERO)).unwrap(),
+        Event::Timeout
+    );
+    shared.borrow_mut().queue.push_back(b"\r".to_vec());
+    assert_eq!(
+        term.next_event(Some(Duration::ZERO)).unwrap(),
+        Event::Timeout
+    );
+    shared.borrow_mut().queue.push_back(b"\x1b[201~".to_vec());
+    assert_eq!(
+        term.next_event(Some(Duration::ZERO)).unwrap(),
+        Event::Paste("y".to_string())
+    );
+}
+
+#[test]
+fn discarding_does_not_end_a_paste() {
+    // A screen that asks for a decision is drawn while a paste is on
+    // its way: the input is dropped, and the rest of the paste, which
+    // arrives afterwards, is still no key.
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    arrive(&shared, ms(0), b"\x1b[200~abc");
+    assert_eq!(term.next_event(Some(ms(20))).unwrap(), Event::Timeout);
+    term.discard_input().unwrap();
+    arrive(&shared, ms(100), b"y\r");
+    arrive(&shared, ms(200), b"\r");
+    arrive(&shared, ms(300), b"y\x1b[201~");
+    arrive(&shared, ms(400), b"q");
+    assert_eq!(
+        drain(&mut term),
+        [Event::Key(Key::Char('q')), Event::Timeout]
+    );
+    // And when the end mark was among the dropped input: the long
+    // silence ends the paste, with nothing.
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    arrive(&shared, ms(0), b"\x1b[200~abc");
+    assert_eq!(term.next_event(Some(ms(20))).unwrap(), Event::Timeout);
+    term.discard_input().unwrap();
+    arrive(&shared, ms(100), b"y\r");
+    assert_eq!(
+        term.next_event(Some(Duration::from_secs(10))).unwrap(),
+        Event::Timeout
+    );
+    arrive(&shared, ms(0), b"q");
+    assert_eq!(
+        drain(&mut term),
+        [Event::Key(Key::Char('q')), Event::Timeout]
+    );
+}
+
+#[test]
+fn a_cr_right_behind_other_input_is_no_enter() {
+    let long = Duration::from_secs(10);
+    let quiet = ENTER_QUIET.as_millis() as u64;
+    let a = Event::Key(Key::Char('a'));
+    let y = Event::Key(Key::Char('y'));
+    let enter = Event::Key(Key::Enter);
+    // Text passed on one byte per read (a relay, a terminal that does
+    // not mark a paste): each CR is alone in its read, and no Enter.
+    assert_eq!(
+        events_of_timed(&[(0, b"a"), (1, b"\r"), (1, b"y"), (1, b"\r")], long),
+        [a.clone(), y.clone(), Event::Timeout]
+    );
+    assert_eq!(
+        events_of_timed(&[(0, b"a"), (quiet - 1, b"\r")], long),
+        [a.clone(), Event::Timeout]
+    );
+    assert_eq!(keys_of(&[b"a", b"\r"]), [Key::Char('a')]);
+    assert_eq!(keys_of_bytewise(b"y\r\r"), [Key::Char('y')]);
+    // Pressed a moment after another key, it is Enter.
+    assert_eq!(
+        events_of_timed(&[(0, b"a"), (quiet, b"\r")], long),
+        [a.clone(), enter.clone(), Event::Timeout]
+    );
+    assert_eq!(
+        events_of_timed(&[(0, b"y"), (200, b"\r"), (200, b"\r")], long),
+        [y.clone(), enter.clone(), enter.clone(), Event::Timeout]
+    );
+    assert!(ENTER_QUIET <= ms(50));
+    // A read that filled the buffer: the CR in the next read may be
+    // the next byte of the same input, however late it is read.
+    let full = [b'x'; 256];
+    let events = events_of_timed(&[(0, &full), (1000, b"\r"), (1000, b"\r")], long);
+    assert_eq!(events.len(), 256 + 2);
+    assert_eq!(events[255], Event::Key(Key::Char('x')));
+    assert_eq!(events[256..], [enter.clone(), Event::Timeout]);
+    // The CR at the 257th byte of one input.
+    let mut over = full.to_vec();
+    over.push(b'\r');
+    let events = events_of_timed(&[(0, &over)], long);
+    assert_eq!(events.len(), 256 + 1);
+    assert!(!events.contains(&enter));
+    // A read that did not fill the buffer has no such doubt.
+    let events = events_of_timed(&[(0, &full[..255]), (1000, b"\r")], long);
+    assert_eq!(events[255..], [enter, Event::Timeout]);
 }
