@@ -312,6 +312,70 @@ fn a_confirm_with_a_read_mark_of_another_review_is_refused() {
     assert_eq!(Confirm::new(&r, read, true), Err(Refused::NotThisReview));
 }
 
+/// "Reject this plan?" and "approve this plan?" are asked about the same
+/// record, so their reviews carry the same check value. The answer to one
+/// is not an answer to the other.
+#[test]
+fn a_read_mark_of_a_reject_review_cannot_confirm_an_approval() {
+    let approve = review();
+    let reject = Review::new(QuestionKind::Reject, approval(), rows()).unwrap();
+    assert_eq!(approve.check(), reject.check());
+    assert_eq!(approve.rows(), reject.rows());
+    let read = ReadToEnd::last_row_was_drawn(&reject);
+    assert_eq!(
+        Confirm::new(&approve, read, true),
+        Err(Refused::NotThisReview)
+    );
+    let read = ReadToEnd::last_row_was_drawn(&approve);
+    assert_eq!(
+        Confirm::new(&reject, read, true),
+        Err(Refused::NotThisReview)
+    );
+    // Each with its own mark, and the answer says which question it was.
+    let read = ReadToEnd::last_row_was_drawn(&reject);
+    let c = Confirm::new(&reject, read, true).unwrap();
+    assert_eq!(c.question(), QuestionKind::Reject);
+    let read = ReadToEnd::last_row_was_drawn(&approve);
+    let c = Confirm::new(&approve, read, true).unwrap();
+    assert_eq!(c.question(), QuestionKind::ApproveStage1);
+}
+
+/// The same content built a second time is another review: the person
+/// has not been shown it. Only the serial number tells the two apart,
+/// since the question, the check value and every row are equal.
+#[test]
+fn a_read_mark_does_not_answer_a_review_built_again() {
+    let first = review();
+    let again = review();
+    assert_eq!(first, again, "equal content");
+    let read = ReadToEnd::last_row_was_drawn(&first);
+    assert_eq!(
+        Confirm::new(&again, read, true),
+        Err(Refused::NotThisReview)
+    );
+    let read = ReadToEnd::last_row_was_drawn(&again);
+    assert_eq!(
+        Confirm::new(&first, read, true),
+        Err(Refused::NotThisReview)
+    );
+    assert_ne!(
+        ReadToEnd::last_row_was_drawn(&first),
+        ReadToEnd::last_row_was_drawn(&again)
+    );
+    // A review read back from its bytes is a new one too.
+    let decoded = frame::decode_review(&frame::encode_review(&first)).unwrap();
+    assert_eq!(decoded, first);
+    let read = ReadToEnd::last_row_was_drawn(&first);
+    assert_eq!(
+        Confirm::new(&decoded, read, true),
+        Err(Refused::NotThisReview)
+    );
+    // A clone is the same review, and the review still answers its own
+    // mark after others were made.
+    let read = ReadToEnd::last_row_was_drawn(&first.clone());
+    assert!(Confirm::new(&first, read, true).is_ok());
+}
+
 #[test]
 fn check_values_differ_when_any_part_differs() {
     assert_eq!(approval(), CheckValue::approval(HASH, ID).unwrap());
@@ -441,7 +505,10 @@ fn another_version_or_another_message_is_refused() {
     b[14] = b'2'; // pezate-review/2
     assert_eq!(frame::decode_review(&b), Err(FrameError::Magic));
     assert_eq!(
-        frame::decode_review(&frame::confirm_payload(&approval())),
+        frame::decode_review(&frame::confirm_payload(
+            QuestionKind::ApproveStage1,
+            &approval()
+        )),
         Err(FrameError::Magic)
     );
     assert_eq!(frame::decode_review(b""), Err(FrameError::Magic));
@@ -572,43 +639,95 @@ fn decoded_rows_pass_the_same_rules_as_made_rows() {
 #[test]
 fn the_bytes_of_a_confirm_are_the_written_layout() {
     let mut want = b"pezate-confirm/1\n".to_vec();
+    // The question: setup write.
+    want.push(3);
     want.push(2);
     want.extend_from_slice(&[7; 32]);
     want.extend_from_slice(&[1, 1]);
-    assert_eq!(frame::confirm_payload(&CheckValue::setup([7; 32])), want);
+    assert_eq!(
+        frame::confirm_payload(QuestionKind::SetupWrite, &CheckValue::setup([7; 32])),
+        want
+    );
 
-    let mut want = b"pezate-confirm/1\n".to_vec();
-    want.push(1);
-    want.push(HASH.len() as u8);
-    want.extend_from_slice(HASH.as_bytes());
-    want.push(ID.len() as u8);
-    want.extend_from_slice(ID.as_bytes());
-    want.extend_from_slice(&[1, 1]);
-    assert_eq!(frame::confirm_payload(&approval()), want);
+    // The question (1 approve stage 1, 2 reject) is the one byte after
+    // the first bytes; the rest is the same for both.
+    for (question, byte) in [(QuestionKind::ApproveStage1, 1), (QuestionKind::Reject, 2)] {
+        let mut want = b"pezate-confirm/1\n".to_vec();
+        want.push(byte);
+        want.push(1);
+        want.push(HASH.len() as u8);
+        want.extend_from_slice(HASH.as_bytes());
+        want.push(ID.len() as u8);
+        want.extend_from_slice(ID.as_bytes());
+        want.extend_from_slice(&[1, 1]);
+        assert_eq!(frame::confirm_payload(question, &approval()), want);
+    }
+}
+
+/// A yes to "reject" and a yes to "approve" name the same record, and are
+/// still two different payloads: the deciding part that asked one never
+/// finds the other equal to what it expects.
+#[test]
+fn the_payloads_of_approve_and_reject_differ() {
+    let approve = frame::confirm_payload(QuestionKind::ApproveStage1, &approval());
+    let reject = frame::confirm_payload(QuestionKind::Reject, &approval());
+    assert_ne!(approve, reject);
+    assert_eq!(approve.len(), reject.len());
+    let differing: Vec<usize> = (0..approve.len())
+        .filter(|i| approve[*i] != reject[*i])
+        .collect();
+    assert_eq!(differing, [frame::CONFIRM_MAGIC.len()]);
+    // And as the drawing part sends them, from the types.
+    let a = review();
+    let r = Review::new(QuestionKind::Reject, approval(), rows()).unwrap();
+    let yes_a = Confirm::new(&a, ReadToEnd::last_row_was_drawn(&a), true).unwrap();
+    let yes_r = Confirm::new(&r, ReadToEnd::last_row_was_drawn(&r), true).unwrap();
+    assert_eq!(yes_a.question(), QuestionKind::ApproveStage1);
+    assert_eq!(yes_r.question(), QuestionKind::Reject);
+    assert_eq!(yes_a.check(), yes_r.check());
+    assert_ne!(yes_a, yes_r);
+    assert_eq!(frame::encode_confirm(&yes_a), approve);
+    assert_eq!(frame::encode_confirm(&yes_r), reject);
 }
 
 #[test]
 fn a_confirm_sent_is_the_payload_the_deciding_part_expects() {
     for r in [review(), setup_review()] {
         let c = Confirm::new(&r, ReadToEnd::last_row_was_drawn(&r), true).unwrap();
-        assert_eq!(frame::encode_confirm(&c), frame::confirm_payload(r.check()));
+        assert_eq!(c.question(), r.question());
+        assert_eq!(
+            frame::encode_confirm(&c),
+            frame::confirm_payload(r.question(), r.check())
+        );
     }
     // The largest check value fits the limit of the frame.
     let big = CheckValue::approval(&"h".repeat(MAX_ID_BYTES), &"i".repeat(MAX_ID_BYTES)).unwrap();
-    assert!(frame::confirm_payload(&big).len() <= frame::MAX_CONFIRM_BYTES);
+    for question in [QuestionKind::ApproveStage1, QuestionKind::Reject] {
+        assert!(frame::confirm_payload(question, &big).len() <= frame::MAX_CONFIRM_BYTES);
+    }
 }
 
 #[test]
 fn a_confirm_that_differs_in_any_byte_is_not_the_expected_one() {
     let sent = CheckValue::setup([7; 32]);
-    let want = frame::confirm_payload(&sent);
+    let want = frame::confirm_payload(QuestionKind::SetupWrite, &sent);
     // Another check value.
     let mut h = [7; 32];
     h[0] = 8;
-    assert_ne!(frame::confirm_payload(&CheckValue::setup(h)), want);
-    assert_ne!(frame::confirm_payload(&approval()), want);
-    // Any one byte changed: the version, the kind, the value, "read" or
-    // "yes" turned off or to another number.
+    assert_ne!(
+        frame::confirm_payload(QuestionKind::SetupWrite, &CheckValue::setup(h)),
+        want
+    );
+    assert_ne!(
+        frame::confirm_payload(QuestionKind::ApproveStage1, &approval()),
+        want
+    );
+    // Another question about the same check value.
+    for other in [QuestionKind::ApproveStage1, QuestionKind::Reject] {
+        assert_ne!(frame::confirm_payload(other, &sent), want);
+    }
+    // Any one byte changed: the version, the question, the kind, the
+    // value, "read" or "yes" turned off or to another number.
     for i in 0..want.len() {
         for bit in 0..8 {
             let mut got = want.clone();
@@ -627,7 +746,10 @@ fn a_confirm_that_differs_in_any_byte_is_not_the_expected_one() {
     // apart by the lengths.
     let a = CheckValue::approval("ab", "c").unwrap();
     let b = CheckValue::approval("a", "bc").unwrap();
-    assert_ne!(frame::confirm_payload(&a), frame::confirm_payload(&b));
+    assert_ne!(
+        frame::confirm_payload(QuestionKind::ApproveStage1, &a),
+        frame::confirm_payload(QuestionKind::ApproveStage1, &b)
+    );
 }
 
 // ---- frames on a stream ----
@@ -636,7 +758,7 @@ fn a_confirm_that_differs_in_any_byte_is_not_the_expected_one() {
 fn a_frame_comes_back_the_same_from_a_stream() {
     let r = setup_review();
     let payload = frame::encode_review(&r);
-    let confirm = frame::confirm_payload(r.check());
+    let confirm = frame::confirm_payload(r.question(), r.check());
     let mut wire = Vec::new();
     frame::write_frame(&mut wire, frame::REVIEW, &payload).unwrap();
     frame::write_frame(&mut wire, frame::CONFIRM, &confirm).unwrap();
@@ -728,7 +850,7 @@ fn a_frame_cut_short_is_refused() {
     frame::write_frame(
         &mut wire,
         frame::CONFIRM,
-        &frame::confirm_payload(&approval()),
+        &frame::confirm_payload(QuestionKind::ApproveStage1, &approval()),
     )
     .unwrap();
     for n in 0..wire.len() {
@@ -820,6 +942,7 @@ fn no_public_function_decides_an_approval() {
             "limit",
             "new",
             "new",
+            "question",
             "question",
             "read",
             "read_frame",

@@ -35,17 +35,20 @@
 //!
 //! ```text
 //! "pezate-confirm/1\n"
+//! question      1 byte   as above: the question that was answered
 //! check value   as above
 //! read          1 byte   1: the last row was shown
 //! yes           1 byte   1: the person answered yes
 //! ```
 //!
-//! There is one valid payload for each check value, and no decoder for
-//! it. The deciding part computes that payload itself with
-//! [`confirm_payload`] from the check value it sent, and takes the answer
-//! only when the bytes it received are equal to it. A payload that is cut
-//! short, longer, for another check value, or with another byte for
-//! "read" or "yes" is then simply not equal.
+//! There is one valid payload for each question and check value, and no
+//! decoder for it. The deciding part computes that payload itself with
+//! [`confirm_payload`] from the question and the check value it sent, and
+//! takes the answer only when the bytes it received are equal to it. A
+//! payload that is cut short, longer, for another question (a yes to
+//! "reject" where "approve" was asked, about the same record), for
+//! another check value, or with another byte for "read" or "yes" is then
+//! simply not equal.
 //!
 //! Neither payload has a place for a secret: a row is display text, and
 //! the check value is a hash or an identifier.
@@ -67,8 +70,8 @@ pub const REVIEW_MAGIC: &[u8] = b"pezate-review/1\n";
 /// The first bytes of a [`CONFIRM`] payload.
 pub const CONFIRM_MAGIC: &[u8] = b"pezate-confirm/1\n";
 
-/// The most bytes of a [`CONFIRM`] payload: the magic, the largest check
-/// value and the two last bytes fit.
+/// The most bytes of a [`CONFIRM`] payload: the magic, the question, the
+/// largest check value and the two last bytes fit.
 pub const MAX_CONFIRM_BYTES: usize = 512;
 
 /// The largest payload of `tag`, or `None` for a tag that is not one of
@@ -405,15 +408,16 @@ pub fn decode_review(payload: &[u8]) -> Result<Review, FrameError> {
 }
 
 /// The one payload of a [`CONFIRM`] frame that answers yes to a review
-/// with the check value `check`: the value as it is, "the last row was
-/// shown" and "yes".
+/// that asks `question` about the check value `check`: the question, the
+/// value as it is, "the last row was shown" and "yes".
 ///
-/// The deciding part calls this with the check value it sent and compares
-/// the result with the bytes it received, with `==`. It decides nothing by
-/// itself: for an approval the signature does.
-pub fn confirm_payload(check: &CheckValue) -> Vec<u8> {
-    let mut out = Vec::with_capacity(CONFIRM_MAGIC.len() + check_len(check) + 2);
+/// The deciding part calls this with the question and the check value it
+/// sent and compares the result with the bytes it received, with `==`. It
+/// decides nothing by itself: for an approval the signature does.
+pub fn confirm_payload(question: QuestionKind, check: &CheckValue) -> Vec<u8> {
+    let mut out = Vec::with_capacity(CONFIRM_MAGIC.len() + 1 + check_len(check) + 2);
     out.extend_from_slice(CONFIRM_MAGIC);
+    out.push(question_byte(question));
     push_check(&mut out, check);
     out.push(1);
     out.push(1);
@@ -423,7 +427,7 @@ pub fn confirm_payload(check: &CheckValue) -> Vec<u8> {
 /// The payload of the [`CONFIRM`] frame for `confirm`, as the drawing
 /// part sends it. A [`Confirm`] exists only when the last row was shown
 /// and the person answered yes, so these are the bytes of
-/// [`confirm_payload`] for its check value.
+/// [`confirm_payload`] for its question and its check value.
 pub fn encode_confirm(confirm: &Confirm) -> Vec<u8> {
-    confirm_payload(confirm.check())
+    confirm_payload(confirm.question(), confirm.check())
 }

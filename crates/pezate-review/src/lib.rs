@@ -28,6 +28,9 @@
 //!   The drawing part has no place to write a hash of its own.
 //! - A [`Confirm`] needs a [`ReadToEnd`] made for the same review: the
 //!   last line of what is being confirmed was put on the screen.
+//! - A [`Confirm`] and a [`ReadToEnd`] carry the kind of question of
+//!   their review. A yes to "reject this plan" is not a yes to "approve
+//!   this plan", though both name the same record.
 //! - There is no type here that carries a secret: no key, no passphrase,
 //!   no file content as bytes.
 //!
@@ -46,7 +49,12 @@ pub mod frame;
 #[cfg(test)]
 mod tests;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use pezate_render::ai::AI_LINE_PREFIX;
+
+/// The number the next [`Review`] made in this process gets.
+static NEXT_SERIAL: AtomicUsize = AtomicUsize::new(0);
 
 /// The most rows of one [`Review`].
 pub const MAX_ROWS: usize = 65_536;
@@ -397,12 +405,29 @@ impl QuestionKind {
 
 /// Everything the drawing part is given: the question, the check value and
 /// the rows, in order. Made once and never changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Two reviews are equal (`==`) when they ask the same question about the
+/// same check value with the same rows. Each review made also has a
+/// serial number of its own within the process, which is not part of
+/// that comparison and not part of the byte form: it is what a
+/// [`ReadToEnd`] names, so that the mark of one review does not answer
+/// another one built again from the same content. A clone is the same
+/// review and keeps the number.
+#[derive(Debug, Clone)]
 pub struct Review {
     question: QuestionKind,
     check: CheckValue,
     rows: Vec<Row>,
+    serial: usize,
 }
+
+impl PartialEq for Review {
+    fn eq(&self, other: &Review) -> bool {
+        self.question == other.question && self.check == other.check && self.rows == other.rows
+    }
+}
+
+impl Eq for Review {}
 
 impl Review {
     /// Make a review, or refuse it whole. Nothing is cut to fit: a review
@@ -424,14 +449,19 @@ impl Review {
         if rows.len() > MAX_ROWS {
             return Err(Refused::TooManyRows);
         }
-        let review = Review {
+        let mut review = Review {
             question,
             check,
             rows,
+            serial: 0,
         };
         if frame::review_len(&review) > MAX_REVIEW_BYTES {
             return Err(Refused::TooLarge);
         }
+        // One number for each review made. It only tells the reviews of
+        // one process apart, so wrapping around after `usize::MAX` of
+        // them is of no concern.
+        review.serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
         Ok(review)
     }
 
@@ -450,8 +480,9 @@ impl Review {
         &self.rows
     }
 
-    /// The bytes of all rows, which with the check value and the number of
-    /// rows tells one review from another made in the same process.
+    /// The bytes of all rows, compared by a [`ReadToEnd`] next to the
+    /// serial number, the question, the check value and the number of
+    /// rows.
     fn row_bytes(&self) -> usize {
         self.rows
             .iter()
@@ -466,10 +497,15 @@ impl Review {
 /// Its use is to keep a key typed or pasted before the content appeared
 /// from confirming it.
 ///
-/// It names the review it was made for, so it cannot be used with another
-/// one, and it cannot be copied.
+/// It names the review it was made for: its serial number within the
+/// process, the kind of its question, its check value and the size of
+/// its rows. So it cannot be used with another review, not even one that
+/// asks another question about the same record or one built again from
+/// the same content, and it cannot be copied.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReadToEnd {
+    serial: usize,
+    question: QuestionKind,
     check: CheckValue,
     rows: usize,
     row_bytes: usize,
@@ -484,6 +520,8 @@ impl ReadToEnd {
     /// code names this function.
     pub fn last_row_was_drawn(review: &Review) -> ReadToEnd {
         ReadToEnd {
+            serial: review.serial,
+            question: review.question,
             check: review.check.clone(),
             rows: review.rows.len(),
             row_bytes: review.row_bytes(),
@@ -491,22 +529,25 @@ impl ReadToEnd {
     }
 
     fn is_for(&self, review: &Review) -> bool {
-        self.check == review.check
+        self.serial == review.serial
+            && self.question == review.question
+            && self.check == review.check
             && self.rows == review.rows.len()
             && self.row_bytes == review.row_bytes()
     }
 }
 
-/// The answer "yes" to one review: its check value exactly as it was
-/// given, that its last row was shown, and that the person answered yes to
-/// the question.
+/// The answer "yes" to one review: the kind of its question and its check
+/// value exactly as they were given, that its last row was shown, and
+/// that the person answered yes to that question.
 ///
 /// Holding a `Confirm` approves nothing. For an approval, the caller goes
-/// on to the signature only when [`Confirm::check`] equals the check value
-/// of the record it is about to sign, and the signature is what the
-/// executor accepts.
+/// on to the signature only when [`Confirm::question`] is the question it
+/// asked and [`Confirm::check`] equals the check value of the record it is
+/// about to sign, and the signature is what the executor accepts.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Confirm {
+    question: QuestionKind,
     check: CheckValue,
     read: ReadToEnd,
 }
@@ -517,8 +558,8 @@ impl Confirm {
     /// anything else is refused: there is no `Confirm` that says no (that
     /// is [`Answer::Stop`]).
     ///
-    /// The check value is copied from `review`; the caller cannot give
-    /// one.
+    /// The kind of question and the check value are copied from
+    /// `review`; the caller cannot give either.
     pub fn new(review: &Review, read: ReadToEnd, yes: bool) -> Result<Confirm, Refused> {
         if !read.is_for(review) {
             return Err(Refused::NotThisReview);
@@ -527,9 +568,15 @@ impl Confirm {
             return Err(Refused::NotConfirmed);
         }
         Ok(Confirm {
+            question: review.question,
             check: review.check.clone(),
             read,
         })
+    }
+
+    /// The kind of question the person answered yes to.
+    pub fn question(&self) -> QuestionKind {
+        self.question
     }
 
     /// The check value of the review that was answered.
