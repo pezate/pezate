@@ -409,7 +409,7 @@ fn paint_draws_rows_and_refuses_what_does_not_fit() {
         .unwrap();
     assert_eq!(
         written(&shared),
-        b"\x1b[1;1Hone\x1b[K\x1b[2;1Htwo\x1b[K\x1b[3;1H\x1b[K\x1b[?25l"
+        b"\x1b[1;1H\x1b[Kone\x1b[2;1H\x1b[Ktwo\x1b[3;1H\x1b[K\x1b[?25l"
     );
     shared.borrow_mut().log.clear();
     term.paint(&[Text::own("one")], Some((0, 3))).unwrap();
@@ -420,8 +420,37 @@ fn paint_draws_rows_and_refuses_what_does_not_fit() {
     let four = vec![Text::own("x"); 4];
     assert!(term.paint(&four, None).is_err());
     assert_eq!(written(&shared), b"");
-    // Exactly the width fits.
+    // Exactly the width fits, and nothing is erased after its last
+    // character: the erase comes before the text.
     term.paint(&[Text::own("1234567890")], None).unwrap();
+    assert_eq!(
+        written(&shared),
+        b"\x1b[1;1H\x1b[K1234567890\x1b[2;1H\x1b[K\x1b[3;1H\x1b[K\x1b[?25l"
+    );
+}
+
+#[test]
+fn a_frame_erases_each_row_before_its_text() {
+    let size = Size { cols: 4, rows: 2 };
+    for rows in [
+        vec![Text::own("abcd"), Text::own("ef")],
+        vec![Text::own("abcd"), Text::own("efgh")],
+        vec![],
+    ] {
+        let bytes = crate::frame(&rows, size, None).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        // One erase per row of the screen, each right after the move
+        // to the row's first column; never one after a text.
+        assert_eq!(text.matches("\x1b[K").count(), 2);
+        for (n, part) in text.split("\x1b[K").enumerate() {
+            if n < 2 {
+                assert!(part.ends_with(&format!("\x1b[{};1H", n + 1)), "{text:?}");
+            }
+        }
+        for row in &rows {
+            assert!(!text.contains(&format!("{}\x1b[K", row.as_str())));
+        }
+    }
 }
 
 #[test]

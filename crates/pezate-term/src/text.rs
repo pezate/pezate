@@ -140,6 +140,10 @@ impl Text {
 /// rows below them are cleared. The cursor is hidden, or shown at
 /// `cursor` (row and column, from 0).
 ///
+/// Each row is written as: cursor to its first column, erase the line,
+/// then the text. Nothing is erased after a text, so a row exactly as
+/// wide as the screen keeps its last character.
+///
 /// An error, and no bytes, when there are more rows than the screen has
 /// or a row is wider than the screen: the caller wraps and pages, so
 /// that nothing is cut off unseen.
@@ -158,11 +162,14 @@ pub fn frame(rows: &[Text], size: Size, cursor: Option<(u16, u16)>) -> io::Resul
     }
     let mut out = Vec::new();
     for n in 0..usize::from(size.rows) {
-        out.extend_from_slice(format!("\x1b[{};1H", n + 1).as_bytes());
+        // Erase first, then write: after a row as wide as the screen
+        // the cursor stays on the last column with a wrap pending, and
+        // an erase there would take the last character on some
+        // terminals.
+        out.extend_from_slice(format!("\x1b[{};1H\x1b[K", n + 1).as_bytes());
         if let Some(row) = rows.get(n) {
             out.extend_from_slice(row.as_str().as_bytes());
         }
-        out.extend_from_slice(b"\x1b[K");
     }
     match cursor {
         Some((row, col)) => {
