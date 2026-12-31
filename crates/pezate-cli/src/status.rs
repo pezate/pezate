@@ -27,7 +27,7 @@
 //! | `paused_at` | string or null | while paused: when the pause in force began, from the executor's clock; `null` when running, from an older executor and when it is not a UTC time. `null` while `paused` is true also for a pause the executor read from a state saved before a pause kept its origin: who or what began it cannot be known (the text form prints `Paused since (unknown) by (unknown)`); a pause the executor made itself always has a time and `paused_by_uid` `null` |
 //! | `running` | string or null | the plan id running or rolling back |
 //! | `log` | object | the audit log head: `file` (string), `seq` (number or null while empty), `hash` (string) |
-//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `summary`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread` (each as in the table below) |
+//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread` (each as in the table below) |
 //! | `warnings` | array of strings | codes the executor reports (`pezate_ipc::warning`: `state_from_newer_version`, `state_inside_snapshot`, `state_location_unknown`, `journal_inside_snapshot`, `signer_keys_may_have_reverted`, `no_approver_keys`, `polkit_rules_not_applied`, `polkit_rules_outdated`, `second_check_paused`, `units_not_running_after_rollback`, `units_starting_after_rollback`, `host_id_cloned`, `runner_host_id_missing`, `runner_host_id_untrusted`, `running_kernel_older`, `planner_chain_restarted`, `snapshot_not_permitted`, `btrfs_not_found`, `rollback_outcome_unknown`, `backend_none_not_ready`, `auto_restore_partial`, `diff_manual_restore_needed`, `diff_backup_chosen_over_snapshot`, `retain_days_rounded`, `host_rolled_back_not_applying`, `protection_level_not_preview`, `budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`, `consecutive_auto_rollbacks`, `boot_inventory_changed`, `boot_changed_while_awaiting_reboot`, `boot_watch_unavailable`, `boot_watch_partial`, `openat2_fallback`), then `executor_config_stale`, which this command adds when `/etc/pezate/pezate.toml` now differs from what the executor loaded ([`config`]); empty when none |
 //! | `limits_reopen_at` | string or null | while a count limit is reached (`budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`): when the window reopens, from the executor's clock; `null` otherwise, when it cannot be told, and when it is not a UTC time (the text form then prints `(unreadable)`) |
 //! | `held_for_review` | string or null | while the executor warns `package_in_reviewed_plan`: the id of the waiting procedure under review that made it refuse a newer one for the same packages; `null` otherwise, when it is not a plan id, and from an older executor |
@@ -64,6 +64,7 @@
 //! | `landing_detail` | string or null | in `needs_attention` with `reason` `rollback_unverified`: why the audit log did not confirm the rollback, one of `pezate_exec::LANDING_DETAILS` (`no_rollback_result`, `audit_log_mismatch`, `logged_after_state`, ...); `null` otherwise, and for a value not in that list |
 //! | `check_marks` | array of objects | the procedure's `unit_inactive` checks that passed with marks or without their process list read, the last look at each unit, at most 32: `unit` (a unit name), `marks` (codes of `pezate_ipc::check_mark::ALL`: `unit_stopped_failed`, `unit_masked`, `unit_can_be_triggered`; any other value is left out) and, only when the processes were not read, `processes_read` (a word of `pezate_ipc::processes_read::ALL`: `not_loaded`, systemd no longer had the stopped unit loaded; any other value is left out); an entry left with no mark and no `processes_read` is dropped. A notice only: the procedure did not fail or roll back for it. Without `--json`, one `Warning: <mark>: ...` line per mark ([`mark_sentence`]), except `unit_stopped_failed` in a procedure `rolling_back`, `rolled_back` or `awaiting_reboot` (still in the JSON), then one `Processes not read (<word>): <unit> ...` line per word (`pezate_render::heading::PROCESSES_NOT_READ`); empty when there are none |
 //! | `created_at` | string or null | when the planner made the procedure (its `created_at`), from the executor's answer; `null` from an older executor and when it is not a UTC time |
+//! | `expires_at` | string or null | the procedure's expiry (its `expires_at`), from the executor's answer: after it a waiting procedure can no longer be approved or started; `null` from an older executor and when it is not a UTC time. Without `--json`, `status <plan_id>` prints `Expires at: <time>` after `plan_hash` (`(unreadable)` in place of a time that is not a UTC time) and `pezate list` has it in its `EXPIRES` column |
 //! | `rejected_by_uid` | number or null | in `rejected`: the uid of the person who rejected it; `null` otherwise, when not kept, and from an older executor |
 //! | `rejected_at` | string or null | in `rejected`: when, from the executor's clock; `null` otherwise and when it is not a UTC time |
 //! | `was_approved` | bool or null | in `rejected`: whether it was `approved` (both stages signed) when rejected; `null` otherwise and when not kept. Without `--json`, a rejected approved plan is also told at the top: `Approved plan <id> was rejected by <user> at <time>` |
@@ -96,7 +97,7 @@
 //!
 //! `units_not_running`, `units_starting`, `boot_refusal`,
 //! `kernel_release`, `landing_detail`, `check_marks`, `created_at`,
-//! `summary`, `left_behind`, `left_behind_unread`, `diff_backup` and
+//! `expires_at`, `summary`, `left_behind`, `left_behind_unread`, `diff_backup` and
 //! `restore_class` are in the plan objects
 //! of both forms (the text of `status`
 //! does not show the last two; `pezate list` does, see [`crate::list`]). Without `--json`, the detail follows the reason in
@@ -443,6 +444,7 @@ pub fn json_all(s: &ExecStatus) -> Value {
                 "kept_as_is": kept_json(p),
                 "check_marks": check_marks_json(p),
                 "created_at": created_at(p),
+                "expires_at": expires_at(p),
                 "summary": p.summary,
                 "rejected_by_uid": rejected_by_uid(p),
                 "rejected_at": rejected_at(p),
@@ -1163,6 +1165,11 @@ fn created_at(p: &PlanStatus) -> Option<&str> {
     p.created_at.as_deref().and_then(utc_time)
 }
 
+/// The procedure's expiry, only when it is a UTC time.
+fn expires_at(p: &PlanStatus) -> Option<&str> {
+    p.expires_at.as_deref().and_then(utc_time)
+}
+
 /// In `rejected`: who rejected the procedure.
 fn rejected_by_uid(p: &PlanStatus) -> Option<u32> {
     p.rejected_by_uid.filter(|_| p.state == State::Rejected)
@@ -1295,6 +1302,7 @@ fn json_one_rest(p: &PlanStatus) -> Value {
         "kept_as_is": kept_json(p),
         "check_marks": check_marks_json(p),
         "created_at": created_at(p),
+        "expires_at": expires_at(p),
         "summary": p.summary,
         "superseded_by": superseded_by(p),
         "supersedes": supersedes(p),
@@ -1726,6 +1734,11 @@ pub fn human_one_at(p: &PlanStatus, now: Option<i64>) -> String {
         let _ = writeln!(o, "{l}");
     }
     let _ = writeln!(o, "{} {}", h::PLAN_HASH, ident(&p.plan_hash));
+    if let Some(t) = &p.expires_at {
+        // Only a UTC time is printed; anything else is a fixed mark.
+        let shown = utc_time(t).unwrap_or(h::TIME_UNREADABLE);
+        let _ = writeln!(o, "{}: {shown}", h::HAND_OFF_EXPIRES_AT);
+    }
     opt(&mut o, h::APPROVED_AT, &p.approved_at);
     if let Some(t) = approved_by_text(p) {
         let _ = writeln!(o, "{APPROVED_BY}: {t}");
@@ -2137,7 +2150,7 @@ mod tests {
                     diff_backup: None,
                     check_marks: vec![],
                     created_at: Some("2026-11-21T03:00:00Z".into()),
-                    expires_at: None,
+                    expires_at: Some("2026-11-23T03:00:00Z".into()),
                     summary: Some("3 packages: openssl +2".into()),
                     superseded_by: None,
                     supersedes: vec![],
@@ -2234,7 +2247,7 @@ mod tests {
                  "approved_by": null, "second_check_due": null, "units_not_running": [], "units_starting": [],
                  "boot_refusal": null, "kernel_release": null,
                  "landing_detail": null, "kept_as_is": null, "check_marks": [],
-                 "created_at": null, "summary": null,
+                 "created_at": null, "expires_at": null, "summary": null,
                  "rejected_by_uid": null, "rejected_at": null, "was_approved": null,
                  "diff_backup": null, "restore_class": null,
                  "superseded_by": null, "supersedes": [],
@@ -2244,7 +2257,8 @@ mod tests {
                  "approved_by": "signature", "second_check_due": null, "units_not_running": [], "units_starting": [],
                  "boot_refusal": null, "kernel_release": null,
                  "landing_detail": null, "kept_as_is": null, "check_marks": [],
-                 "created_at": "2026-11-21T03:00:00Z", "summary": "3 packages: openssl +2",
+                 "created_at": "2026-11-21T03:00:00Z", "expires_at": "2026-11-23T03:00:00Z",
+                 "summary": "3 packages: openssl +2",
                  "rejected_by_uid": null, "rejected_at": null, "was_approved": null,
                  "diff_backup": null, "restore_class": null,
                  "superseded_by": null, "supersedes": [],
@@ -2292,6 +2306,7 @@ mod tests {
             "kept_as_is": null,
             "check_marks": [],
             "created_at": "2026-11-21T03:00:00Z",
+            "expires_at": "2026-11-23T03:00:00Z",
             "summary": "3 packages: openssl +2",
             "rejected_by_uid": null,
             "rejected_at": null,
@@ -2309,8 +2324,9 @@ mod tests {
         assert_eq!(v["approved_at"], Value::Null);
         assert_eq!(v["awaiting_reboot"], json!(false));
         assert_eq!(v["created_at"], Value::Null);
+        assert_eq!(v["expires_at"], Value::Null);
         assert_eq!(v["summary"], Value::Null);
-        assert_eq!(v.as_object().unwrap().len(), 32);
+        assert_eq!(v.as_object().unwrap().len(), 33);
     }
 
     #[test]
@@ -2363,7 +2379,7 @@ mod tests {
             "State: awaiting_reboot\n".into(),
             "Reason: check_failed\n".into(),
             "Failure: check_failed\n".into(),
-            format!("plan_hash {HASH}\n"),
+            format!("plan_hash {HASH}\nExpires at: 2026-11-23T03:00:00Z\n"),
             "Approved at: 2026-11-22T03:00:00Z\n".into(),
             "Snapshot: 42\n".into(),
             "Rollback result: rolled_back\n".into(),
@@ -2381,9 +2397,20 @@ mod tests {
             h::SNAPSHOT,
             h::ROLLBACK_RESULT,
             h::REBOOT_WARNING,
+            h::HAND_OFF_EXPIRES_AT,
         ] {
             assert!(!s.contains(&format!("{absent}:")), "{absent}\n{s}");
         }
+        // An expiry that is not a UTC time is a fixed mark, never the
+        // executor's text.
+        let mut p = find(&f, "pp-2").unwrap().clone();
+        p.expires_at = Some("2026-11-23 03:00\u{1b}[2J".into());
+        let s = human_one(&p);
+        assert!(
+            s.contains(&format!("Expires at: {}\n", h::TIME_UNREADABLE)),
+            "{s}"
+        );
+        assert!(!s.contains('\u{1b}'), "{s}");
     }
 
     /// Without `--json`, `status` lists only the procedures that are not

@@ -21,11 +21,13 @@ fn plans() -> Vec<PlanStatus> {
     vec![
         PlanStatus {
             created_at: Some("2026-11-21T03:00:00Z".into()),
+            expires_at: Some("2099-11-22T03:00:00Z".into()),
             summary: Some("1 package: openssl".into()),
             ..plan("pp-1", State::Pending)
         },
         PlanStatus {
             created_at: Some("2026-11-20T03:00:00Z".into()),
+            expires_at: Some("2026-11-21T03:00:00Z".into()),
             approved_at: Some("2026-11-20T04:00:00Z".into()),
             summary: Some("3 packages: curl +2".into()),
             ..plan("pp-long-2", State::Done)
@@ -45,11 +47,14 @@ fn text_has_a_header_and_one_padded_line_per_plan() {
     let t = human(&plans());
     assert_eq!(
         t,
-        "PLAN_ID    STATE    CREATED               SUMMARY\n\
-         pp-1       pending  2026-11-21T03:00:00Z  1 package: openssl\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  3 packages: curl +2\n"
+        "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
+         pp-1       pending  2026-11-21T03:00:00Z  2099-11-22T03:00:00Z  1 package: openssl\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n"
     );
-    assert_eq!(HEADER, ["PLAN_ID", "STATE", "CREATED", "SUMMARY"]);
+    assert_eq!(
+        HEADER,
+        ["PLAN_ID", "STATE", "CREATED", "EXPIRES", "SUMMARY"]
+    );
 }
 
 #[test]
@@ -71,18 +76,19 @@ fn an_older_executor_falls_back_to_the_approval_time_and_dashes() {
     assert_eq!(lines.len(), 4);
     assert_eq!(
         lines[1],
-        "pp-1     done     2026-11-20T04:00:00Z (approved)  -"
+        "pp-1     done     2026-11-20T04:00:00Z (approved)  -        -"
     );
     assert_eq!(
         lines[2],
-        "pp-2     pending  -                                -"
+        "pp-2     pending  -                                -        -"
     );
     assert_eq!(
         lines[3],
-        "pp-3     pending  -                                -"
+        "pp-3     pending  -                                -        -"
     );
     let v = list_json(&p);
     assert_eq!(v["plans"][2]["created_at"], Value::Null);
+    assert_eq!(v["plans"][1]["expires_at"], Value::Null);
 }
 
 #[test]
@@ -112,11 +118,13 @@ fn json_has_the_objects_of_status_with_the_new_fields() {
         assert_eq!(*o, crate::status::json_one(q));
     }
     assert_eq!(all[0]["created_at"], "2026-11-21T03:00:00Z");
+    assert_eq!(all[0]["expires_at"], "2099-11-22T03:00:00Z");
+    assert_eq!(all[1]["expires_at"], "2026-11-21T03:00:00Z");
     assert_eq!(all[0]["summary"], "1 package: openssl");
     assert_eq!(all[1]["approved_at"], "2026-11-20T04:00:00Z");
     assert_eq!(all[1]["state"], "done");
     assert_eq!(all[1]["plan_hash"], HASH);
-    assert_eq!(all[0].as_object().unwrap().len(), 32);
+    assert_eq!(all[0].as_object().unwrap().len(), 33);
     assert_eq!(all[0]["stage"], "apply");
     assert_eq!(all[0]["stage_reasons"], json!([]));
 }
@@ -163,12 +171,12 @@ fn irreversible_plans_are_listed_apart() {
     let t = human(&p);
     assert_eq!(
         t,
-        "PLAN_ID    STATE    CREATED               SUMMARY\n\
-         pp-1       pending  2026-11-21T03:00:00Z  1 package: openssl\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  3 packages: curl +2\n\
+        "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
+         pp-1       pending  2026-11-21T03:00:00Z  2099-11-22T03:00:00Z  1 package: openssl\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n\
          Depth-A (irreversible apply): 1 (restore_disabled_by_admin)\n\
          Restore points are turned off on this host (snapshot.backend = \"none\"), so pezate takes no restore point and cannot roll this change back. If it goes wrong, recovering the host is up to you; pezate is provided without warranty (Apache License 2.0, sections 7 and 8).\n\
-         pp-3       pending  2026-11-22T03:00:00Z  1 package: nginx\n"
+         pp-3       pending  2026-11-22T03:00:00Z  -                     1 package: nginx\n"
     );
     let v = list_json(&p);
     assert_eq!(v["plans"][0]["stage"], "apply_irreversible");
@@ -204,9 +212,9 @@ fn a_superseded_plan_names_the_one_that_replaced_it() {
     let t = human(&[old.clone(), new]);
     assert_eq!(
         t,
-        "PLAN_ID  STATE                 CREATED  SUMMARY\n\
-         pp-1     superseded (by pp-2)  -        -\n\
-         pp-2     pending               -        -\n"
+        "PLAN_ID  STATE                 CREATED  EXPIRES  SUMMARY\n\
+         pp-1     superseded (by pp-2)  -        -        -\n\
+         pp-2     pending               -        -        -\n"
     );
     let odd = PlanStatus {
         superseded_by: Some("pp-2\u{1b}[31m x".into()),
@@ -241,9 +249,9 @@ fn without_a_state_the_superseded_plans_are_only_counted() {
     }
     assert_eq!(
         human_default(&all),
-        "PLAN_ID    STATE    CREATED               SUMMARY\n\
-         pp-1       pending  2026-11-21T03:00:00Z  1 package: openssl\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  3 packages: curl +2\n\
+        "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
+         pp-1       pending  2026-11-21T03:00:00Z  2099-11-22T03:00:00Z  1 package: openssl\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n\
          superseded: 3 (pezate list --state superseded)\n"
     );
     // None superseded: the same as every procedure.
@@ -279,9 +287,9 @@ fn a_plan_past_its_expiry_shows_as_expired_and_is_hidden() {
     assert!(human_at(&all, now).contains("pp-1       expired  "));
     assert_eq!(
         human_default_at(&all, now),
-        "PLAN_ID    STATE    CREATED               SUMMARY\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  3 packages: curl +2\n\
-         pp-3       pending  -                     -\n\
+        "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n\
+         pp-3       pending  -                     2026-12-20T03:00:00Z  -\n\
          superseded: 1, expired: 2 (pezate list --state <state>)\n"
     );
     // Only expired ones left out: that state is named.
@@ -299,4 +307,41 @@ fn a_plan_past_its_expiry_shows_as_expired_and_is_hidden() {
     assert_eq!(list_json(&all)["plans"][0]["state"], "pending");
     // No clock: nothing is shown as expired.
     assert!(human_at(&all, None).contains("pp-1       pending  "));
+}
+
+/// The expiry column shows the executor's `expires_at` in every state,
+/// `-` when it is missing or not a UTC time, and every value escaped;
+/// the JSON has the same value or null.
+#[test]
+fn the_expiry_column_is_the_executors_expiry() {
+    let p = vec![
+        PlanStatus {
+            expires_at: Some("2099-12-30T03:00:00Z".into()),
+            ..plan("pp-1", State::AwaitingSecond)
+        },
+        PlanStatus {
+            expires_at: Some("2026-12-30 03:00\u{1b}[2J".into()),
+            ..plan("pp-2", State::Pending)
+        },
+        plan("pp-3", State::Done),
+    ];
+    let t = human(&p);
+    let lines: Vec<&str> = t.lines().collect();
+    assert_eq!(
+        lines[0],
+        "PLAN_ID  STATE            CREATED  EXPIRES               SUMMARY"
+    );
+    assert_eq!(
+        lines[1],
+        "pp-1     awaiting_second  -        2099-12-30T03:00:00Z  -"
+    );
+    assert_eq!(
+        lines[2],
+        "pp-2     pending          -        -                     -"
+    );
+    assert!(!t.contains('\u{1b}'), "{t}");
+    let v = list_json(&p);
+    assert_eq!(v["plans"][0]["expires_at"], "2099-12-30T03:00:00Z");
+    assert_eq!(v["plans"][1]["expires_at"], Value::Null);
+    assert_eq!(v["plans"][2]["expires_at"], Value::Null);
 }

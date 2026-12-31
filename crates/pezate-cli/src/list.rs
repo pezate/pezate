@@ -10,14 +10,17 @@
 //! the columns padded with spaces:
 //!
 //! ```text
-//! PLAN_ID  STATE    CREATED               SUMMARY
-//! pp-1     pending  2026-11-21T03:00:00Z  1 package: openssl
-//! pp-2     done     2026-11-20T03:00:00Z  3 packages: curl +2
+//! PLAN_ID  STATE    CREATED               EXPIRES               SUMMARY
+//! pp-1     pending  2026-11-21T03:00:00Z  2026-11-22T03:00:00Z  1 package: openssl
+//! pp-2     done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2
 //! ```
 //!
 //! - `CREATED` is the procedure's `created_at`; when the executor gave none
 //!   (an older executor) it is the approval time followed by ` (approved)`;
 //!   `-` when neither is a UTC time.
+//! - `EXPIRES` is the procedure's `expires_at` as the executor gave it,
+//!   in every state; `-` from an older executor and when it is not a UTC
+//!   time.
 //! - `SUMMARY` is the executor's fixed-form summary of the package steps
 //!   (`no package steps`, `1 package: <name>`, `<n> packages: <name>
 //!   +<n-1>`, or `1 package` / `<n> packages` when the name was not a
@@ -56,8 +59,8 @@
 //!
 //! With `--json`, exactly one JSON object on one line: `{"plans": [...]}`,
 //! each element the object of `pezate status <plan_id> --json`
-//! ([`crate::status::json_one`]), with `created_at` and `summary` (each
-//! string or null). With no procedure, `{"plans": []}`.
+//! ([`crate::status::json_one`]), with `created_at`, `expires_at` and
+//! `summary` (each string or null). With no procedure, `{"plans": []}`.
 
 use std::fmt::Write;
 
@@ -84,7 +87,7 @@ pub const NO_PLANS: &str = "no plans";
 pub const ROLLED_BACK_AFTER_FAILURE: &str = "(rollback set after a failure; reboot to finish)";
 
 /// The column headers of the text form.
-pub const HEADER: [&str; 4] = ["PLAN_ID", "STATE", "CREATED", "SUMMARY"];
+pub const HEADER: [&str; 5] = ["PLAN_ID", "STATE", "CREATED", "EXPIRES", "SUMMARY"];
 
 /// The names `--state` takes: the procedure states as the executor names
 /// them.
@@ -130,6 +133,18 @@ fn time_text(p: &PlanStatus) -> String {
         (Some(c), _) => ident(c),
         (None, Some(a)) => format!("{} (approved)", ident(a)),
         (None, None) => "-".to_string(),
+    }
+}
+
+/// The expiry column: the procedure's expiry, else `-`.
+fn expires_text(p: &PlanStatus) -> String {
+    match p
+        .expires_at
+        .as_deref()
+        .filter(|t| pezate_ipc::utc::parse(t).is_some())
+    {
+        Some(t) => ident(t),
+        None => "-".to_string(),
     }
 }
 
@@ -197,13 +212,14 @@ pub fn human_at(plans: &[PlanStatus], now: Option<i64>) -> String {
     if plans.is_empty() {
         return format!("{NO_PLANS}\n");
     }
-    let rows: Vec<[String; 4]> = plans
+    let rows: Vec<[String; 5]> = plans
         .iter()
         .map(|p| {
             [
                 ident(&p.plan_id),
                 state_text(p, now),
                 time_text(p),
+                expires_text(p),
                 p.summary.as_deref().map_or_else(|| "-".to_string(), ident),
             ]
         })
@@ -215,7 +231,7 @@ pub fn human_at(plans: &[PlanStatus], now: Option<i64>) -> String {
         }
     }
     let mut o = String::new();
-    let line = |o: &mut String, cells: [&str; 4]| {
+    let line = |o: &mut String, cells: [&str; 5]| {
         let mut l = String::new();
         for (i, c) in cells.iter().enumerate() {
             if i + 1 == cells.len() {
@@ -231,13 +247,13 @@ pub fn human_at(plans: &[PlanStatus], now: Option<i64>) -> String {
     // group of their own after them, under their name and why.
     let gone = |p: &PlanStatus| crate::status::irreversible(p);
     for (r, _) in rows.iter().zip(plans).filter(|(_, p)| !gone(p)) {
-        line(&mut o, [&r[0], &r[1], &r[2], &r[3]]);
+        line(&mut o, [&r[0], &r[1], &r[2], &r[3], &r[4]]);
     }
     let count = plans.iter().filter(|p| gone(p)).count();
     if count > 0 {
         let _ = writeln!(o, "{}", crate::status::irreversible_heading(count));
         for (r, _) in rows.iter().zip(plans).filter(|(_, p)| gone(p)) {
-            line(&mut o, [&r[0], &r[1], &r[2], &r[3]]);
+            line(&mut o, [&r[0], &r[1], &r[2], &r[3], &r[4]]);
         }
     }
     o

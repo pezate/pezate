@@ -3601,14 +3601,27 @@ With
 each plan also has
 .B created_at
 (when the planner made the procedure, a UTC time, or null from an older
-executor and when it is not a UTC time) and
+executor and when it is not a UTC time),
+.B expires_at
+(the procedure's expiry, a UTC time: after it a waiting procedure can no
+longer be approved or run; null from an older executor and when it is
+not a UTC time) and
 .B summary
 (a short summary of its package steps, or null from an older executor;
 see
 .BR list ).
 The text of
 .B status
-does not show them.
+does not show them;
+.BI "status " plan_id
+prints
+.BI "Expires at: " time
+after its
+.B plan_hash
+line, with
+.B (unreadable)
+in place of a value that is not a UTC time, and no such line from an
+older executor.
 .IP
 Without
 .IR plan_id ,
@@ -3655,7 +3668,7 @@ value that is not a state name is refused before anything is sent (see
 .BR \-\-state ).
 .IP
 The first line is the header
-.BR PLAN_ID\ \ STATE\ \ CREATED\ \ SUMMARY ,
+.BR PLAN_ID\ \ STATE\ \ CREATED\ \ EXPIRES\ \ SUMMARY ,
 then comes one line per procedure, each column padded with spaces to its
 widest value and two spaces between the columns.
 Procedures whose stage is
@@ -3673,6 +3686,12 @@ followed by a space and
 .BR \%(approved) ;
 when neither is a UTC time, it is
 .BR \- .
+.B EXPIRES
+is the procedure's expiry
+.RB ( expires_at ),
+in every state, as the executor gives it;
+.B \-
+from an older executor and when it is not a UTC time.
 .B STATE
 of a superseded procedure (see
 .BR status )
@@ -3754,7 +3773,8 @@ print exactly one JSON object on one line,
 each element is the object that
 .BI "status " plan_id " \-\-json"
 prints for that procedure, with
-.B created_at
+.BR created_at ,
+.B expires_at
 and
 .B summary
 (each a string or null; see

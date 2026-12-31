@@ -1060,6 +1060,21 @@ fn plain(s: &str) -> String {
         .replace("\\fP", "")
 }
 
+/// `lines` with each font request (`.B`, `.I` and the alternating
+/// `.BI`, `.BR`, `.IB`, `.IR`, `.RB`, `.RI`) replaced by the text it
+/// prints: `.B` and `.I` put a space between their arguments, the
+/// alternating ones none (groff_man(7)). Other lines are kept.
+fn rendered(lines: &[&str]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|l| match l.split_once(' ') {
+            Some((".B" | ".I", rest)) => roff_args(rest).join(" "),
+            Some((".BI" | ".BR" | ".IB" | ".IR" | ".RB" | ".RI", rest)) => roff_args(rest).concat(),
+            _ => (*l).to_string(),
+        })
+        .collect()
+}
+
 /// The lines of the section `.SH name`.
 fn section<'a>(page: &'a str, name: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
@@ -1137,4 +1152,17 @@ fn body_without_notes(page: &str) -> Vec<&str> {
         }
     }
     out
+}
+
+/// The expiry of a procedure is documented where `status <plan_id>`,
+/// its JSON and `pezate list` show it.
+#[test]
+fn the_plan_expiry_is_documented() {
+    let commands = plain(&rendered(&section(PAGE, "COMMANDS")).join("\n"));
+    for w in ["Expires at: time", "expires_at", "EXPIRES"] {
+        assert!(commands.contains(w), "{w}");
+    }
+    // The header as the page writes it, two escaped spaces apart.
+    let header = pezate_cli::list::HEADER.join("\\ \\ ");
+    assert!(PAGE.contains(&format!(".BR {header} ,")), "{header}");
 }
