@@ -2281,6 +2281,64 @@ fn cli_and_executor_ship_in_one_package() {
     assert_eq!(BUILD.matches("dpkg-deb --root-owner-group").count(), 1);
 }
 
+/// Test-only programs (examples, such as pezate-term's term_probe) are
+/// never in the package: the builds build `--bins` only, and every
+/// binary the package installs from the build is one of the shipped
+/// names.
+#[test]
+fn no_example_or_test_program_is_packaged() {
+    const BUILD: &str = include_str!("../../../packaging/build-test-deb.sh");
+    const BINS: &str = include_str!("../../../packaging/build-bins.sh");
+    const RELEASE: &str = include_str!("../../../packaging/build-release-deb.sh");
+    for (name, src) in [
+        ("build-test-deb.sh", BUILD),
+        ("build-bins.sh", BINS),
+        ("build-release-deb.sh", RELEASE),
+    ] {
+        for code in sh_code(src) {
+            for banned in [
+                "term_probe",
+                "examples",
+                "--example",
+                "--all-targets",
+                "--tests",
+            ] {
+                assert!(!code.contains(banned), "{name}: {code}");
+            }
+            if code.starts_with("cargo build") {
+                assert!(code.contains("--bins"), "{name}: {code}");
+            }
+        }
+    }
+    let shipped: BTreeSet<&str> = BUILD
+        .lines()
+        .find_map(|l| l.strip_prefix("LIBEXEC_BINS=\""))
+        .and_then(|l| l.strip_suffix('"'))
+        .expect("LIBEXEC_BINS= line")
+        .split_whitespace()
+        .chain(["pezate", "pezate-config-apply"])
+        .collect();
+    assert!(!shipped.contains("term_probe"));
+    // Every file the package takes from the build directory.
+    let mut from_build = 0;
+    for code in sh_code(BUILD) {
+        let Some(rest) = code.strip_prefix("f 0755 \"$rel/") else {
+            continue;
+        };
+        let name = rest.split('"').next().expect("a quoted path");
+        from_build += 1;
+        assert!(
+            name == "$b" || shipped.contains(name),
+            "packaged from the build: {name}"
+        );
+    }
+    assert_eq!(from_build, 3, "the f lines that take files from $rel");
+    // `$b` runs over LIBEXEC_BINS only.
+    assert!(sh_code(BUILD)
+        .iter()
+        .any(|l| l.starts_with("for b in $LIBEXEC_BINS; do")));
+}
+
 /// The README's list of the binaries in /usr/libexec/pezate/ is exactly
 /// LIBEXEC_BINS, the names the package installs there.
 #[test]

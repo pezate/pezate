@@ -14,7 +14,7 @@
 #           invisible or bidi control characters in *.md, and no
 #           license or copyright text of other projects
 #   stable: cargo fetch, cargo fmt --check, cargo clippy -D warnings,
-#           cargo test
+#           cargo test, the terminal tests on a pseudo-terminal (ci/tui)
 #   msrv:   cargo +1.85 fetch and test, only when the 1.85 toolchain is installed
 #           (skipped with a note otherwise)
 #
@@ -439,6 +439,25 @@ check_scenarios() {
     echo "ok"
 }
 
+# The terminal tests of pezate-term (ci/tui). In lint mode only the
+# strict screen reader's own tests run; after the cargo tests the
+# test-only program term_probe (an example, never packaged) is built and
+# driven on a pseudo-terminal. Standard library python3 only, no root.
+check_tui_tools() {
+    step "terminal test tools (ci/tui)"
+    python3 -I -m unittest discover -q -s ci/tui
+    echo "ok"
+}
+
+check_tui() {
+    run cargo $stable_tc build $offline --locked -p pezate-term --example term_probe
+    probe="${CARGO_TARGET_DIR:-$root/target}/debug/examples/term_probe"
+    step "terminal tests on a pseudo-terminal (ci/tui, $probe)"
+    PEZATE_TERM_PROBE="$probe" PEZATE_TERM_PROBE_REQUIRED=1 \
+        python3 -I -m unittest discover -q -s ci/tui
+    echo "ok"
+}
+
 # Every package in Cargo.lock, for every platform. A build downloads
 # only what this host compiles, but `cargo metadata --offline` (the
 # linked-crates tests) reads every package's manifest, so a fresh
@@ -455,8 +474,10 @@ run_stable() {
     run cargo $stable_tc fmt --all -- --check
     run cargo $stable_tc clippy $offline --workspace --all-targets --locked -- -D warnings
     run_tests cargo $stable_tc test $offline --workspace --locked
+    check_tui
     check_tls_release_test_hooks
     check_ai_crates_not_linked
+    check_term_not_linked
     check_tls_not_linked
 }
 
@@ -491,6 +512,38 @@ check_not_linked_by_executor_side() {
     # The search must see the crate itself, or it proves nothing.
     printf '%s\n' "$tree" | grep -qx "$ai" || {
         echo "check.sh: cargo tree did not list $ai" >&2
+        return 1
+    }
+    echo "ok"
+}
+
+# The terminal layer of the full-screen views is linked only into the
+# programs that talk to a person as an ordinary user (the CLI and the
+# unprivileged setup parts): never into the executor side, a root-run
+# part, the approval and signing parts, or a part that talks to the AI
+# (TUI specification section 4.6).
+check_term_not_linked() {
+    step "pezate-term is not linked by the executor, root, approval or AI side"
+    tree=$(cargo $stable_tc tree $offline --locked -e normal,build \
+        --all-features --target all --workspace -i pezate-term \
+        --prefix none --format '{p}') || return 1
+    tree=$(printf '%s\n' "$tree" | sed 's/ .*//' | sort -u)
+    for c in pezated-exec pezate-exec pezate-exec-host pezate-rollback \
+        pezate-rollback-core pezate-rollback-host pezate-runner \
+        pezate-approval pezate-ipc pezate-healthcheck \
+        pezate-healthcheck-launcher pezate-notify pezated-collect \
+        pezate-config-apply pezate-lvm-core pezate-setup-root \
+        pezate-setup-ai pezate-ai-client pezate-model pezate-l3-parse \
+        pezated-plan pezated-audit pezated-scan pezate-fetch pezate-hold \
+        pezate-diffbackup; do
+        if printf '%s\n' "$tree" | grep -qx "$c"; then
+            echo "check.sh: $c links pezate-term" >&2
+            return 1
+        fi
+    done
+    # The search must see the crate itself, or it proves nothing.
+    printf '%s\n' "$tree" | grep -qx pezate-term || {
+        echo "check.sh: cargo tree did not list pezate-term" >&2
         return 1
     }
     echo "ok"
@@ -642,7 +695,7 @@ run_msrv() {
 }
 
 case "$mode" in
-    lint) check_spdx; check_ascii; check_invisible; check_i18n_tables; check_license_text; check_scenarios ;;
+    lint) check_spdx; check_ascii; check_invisible; check_i18n_tables; check_license_text; check_scenarios; check_tui_tools ;;
     stable) run_stable ;;
     msrv) run_msrv ;;
     all)
@@ -652,6 +705,7 @@ case "$mode" in
         check_i18n_tables
         check_license_text
         check_scenarios
+        check_tui_tools
         run_stable
         if [ -z "$skip_msrv" ]; then
             run_msrv
