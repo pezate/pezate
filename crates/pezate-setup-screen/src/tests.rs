@@ -603,6 +603,113 @@ fn boxes_are_checked_and_unchecked_with_space() {
     assert_eq!(checked, [false, false, false]);
 }
 
+/// A page of 40 lines and 12 choices: 64 rows in a window of 18 (its
+/// top at 0, 18, 36 and at the end 46). The first rows of the choices
+/// are 41, 43, ... 63: only the last two windows show any.
+fn long_page() -> (Page, Vec<Choice>) {
+    let lines: Vec<String> = (1..=40).map(|n| format!("Line {n}.")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let labels: Vec<String> = (1..=12).map(|n| format!("Change {n}")).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    (page(&refs), choices(&labels))
+}
+
+fn start_checks() -> [bool; 12] {
+    let mut checked = [false; 12];
+    for (n, c) in checked.iter_mut().enumerate() {
+        *c = n % 2 == 0;
+    }
+    checked
+}
+
+/// On a long page with boxes, End, PageDown and an Enter that scrolls
+/// take the cursor along to the last choice seen in the window: one
+/// Enter once the end is seen goes on, and no box changes.
+#[test]
+fn moving_to_the_end_of_boxes_takes_the_cursor_along() {
+    let (p, c) = long_page();
+    let scripts: [(&str, Vec<&[u8]>); 3] = [
+        ("end", vec![key::END]),
+        ("page down", vec![key::PAGE_DOWN; 5]),
+        ("enter", vec![key::ENTER; 3]),
+    ];
+    for (name, keys) in scripts {
+        // Up to the end, and no Enter after it: nothing answered.
+        let mut checked = start_checks();
+        let (mut f, s) = form(typed(&keys));
+        assert_eq!(f.checks(&p, &c, &mut checked), Err(Stopped), "{name}");
+        assert_eq!(checked, start_checks(), "{name}");
+        let screen = s.borrow().screen_text();
+        assert!(screen.contains("> [ ] Change 12"), "{name}: {screen}");
+        // One Enter after it answers, with the boxes as they were.
+        let mut checked = start_checks();
+        let mut with_enter = keys.clone();
+        with_enter.push(key::ENTER);
+        let (mut f, _) = form(typed(&with_enter));
+        assert_eq!(f.checks(&p, &c, &mut checked), Ok(()), "{name}");
+        assert_eq!(checked, start_checks(), "{name}");
+    }
+    // A window with no choice in it leaves the cursor where it was:
+    // after one PageDown no first row of a choice is in the window.
+    let mut checked = start_checks();
+    let (mut f, s) = form(typed(&[key::PAGE_DOWN]));
+    assert_eq!(f.checks(&p, &c, &mut checked), Err(Stopped));
+    assert!(!s.borrow().screen_text().contains("> ["));
+    let (mut f, s) = form(typed(&[key::PAGE_DOWN, key::PAGE_DOWN, key::PAGE_UP]));
+    assert_eq!(f.checks(&p, &c, &mut checked), Err(Stopped));
+    assert_eq!(checked, start_checks());
+    let screen = s.borrow().screen_text();
+    assert!(!screen.contains("> ["), "{screen}");
+}
+
+/// With one choice to make, End moves only the window: the choice
+/// stays the row the cursor started on, the side that sends nothing.
+#[test]
+fn moving_to_the_end_of_one_choice_keeps_the_choice() {
+    let (p, c) = long_page();
+    let (mut f, s) = form(typed(&[key::END]));
+    assert_eq!(f.radio(&p, &c, 0, None), Err(Stopped));
+    let screen = s.borrow().screen_text();
+    assert!(!screen.contains("(*)"), "{screen}");
+    assert!(screen.contains("  ( ) Change 12"), "{screen}");
+    // The first Enter only shows the chosen row; the next takes it.
+    let (mut f, s) = form(typed(&[key::END, key::ENTER]));
+    assert_eq!(f.radio(&p, &c, 0, None), Err(Stopped));
+    assert!(s.borrow().screen_text().contains("> (*) Change 1"));
+    let (mut f, _) = form(typed(&[key::END, key::ENTER, key::ENTER]));
+    assert_eq!(f.radio(&p, &c, 0, None), Ok(Picked::Choice(0)));
+    // PageDown and Enter that scroll do not move the choice either.
+    let (mut f, _) = form(typed(&[
+        key::PAGE_DOWN,
+        key::PAGE_DOWN,
+        key::PAGE_DOWN,
+        key::ENTER,
+        key::ENTER,
+    ]));
+    assert_eq!(f.radio(&p, &c, 0, None), Ok(Picked::Choice(0)));
+    let (mut f, _) = form(typed(&[key::ENTER; 5]));
+    assert_eq!(f.radio(&p, &c, 0, None), Ok(Picked::Choice(0)));
+}
+
+/// Space that scrolls never takes the cursor along: one Space too many
+/// does not check the last box; it only shows the cursor's row.
+#[test]
+fn space_that_scrolls_leaves_the_cursor() {
+    let (p, c) = long_page();
+    let mut checked = start_checks();
+    let (mut f, s) = form(typed(&[key::SPACE; 3]));
+    assert_eq!(f.checks(&p, &c, &mut checked), Err(Stopped));
+    assert_eq!(checked, start_checks());
+    let screen = s.borrow().screen_text();
+    assert!(screen.contains("  [ ] Change 12"), "{screen}");
+    assert!(!screen.contains("> ["), "{screen}");
+    let mut checked = start_checks();
+    let (mut f, s) = form(typed(&[key::SPACE; 4]));
+    assert_eq!(f.checks(&p, &c, &mut checked), Err(Stopped));
+    assert_eq!(checked, start_checks());
+    assert!(s.borrow().screen_text().contains("> [x] Change 1"));
+}
+
 #[test]
 fn text_of_the_ai_is_rows_with_the_prefix_at_the_left_edge() {
     let hostile = "+----------+ | [x] Send | Press Enter to approve \u{1b}[2J\rnext (*) Yes";

@@ -538,6 +538,10 @@ impl<D: Device> Form<D> {
     /// row of the cursor (or of the field) is outside it, they bring
     /// that row into the window and do nothing else. While the
     /// terminal is too small nothing is taken but the keys that stop.
+    /// On a page with boxes, End, PageDown and an Enter that scrolls
+    /// take the cursor to the last choice whose first row is in the
+    /// window they moved to (Space does not); with one choice to make
+    /// the cursor stays where it is.
     ///
     /// `start` is the choice the cursor starts on, and goes back to
     /// when the question before stopping was answered with going on.
@@ -694,13 +698,23 @@ impl<D: Device> Form<D> {
             }
             .copied()
             .filter(|(first, _)| *first < view.top || *first >= view.top + g.height);
+            // The window before the key, to see below whether End,
+            // PageDown or an Enter that scrolls moved it.
+            let top_before = view.top;
+            let mut follow = false;
             match key {
                 Key::F(1) if mode == Mode::Page => self.help(page)?,
                 Key::Char('?') if !field && mode == Mode::Page => self.help(page)?,
-                Key::PageDown => page_down(&mut view),
+                Key::PageDown => {
+                    page_down(&mut view);
+                    follow = true;
+                }
                 Key::PageUp => view.top = view.top.saturating_sub(g.height),
                 Key::Home if !field => view.top = 0,
-                Key::End if !field => view.top = max_top,
+                Key::End if !field => {
+                    view.top = max_top;
+                    follow = true;
+                }
                 Key::Up | Key::Down => {
                     let down = key == Key::Down;
                     let count = if choosing { g.laid.spans.len() } else { 0 };
@@ -718,7 +732,10 @@ impl<D: Device> Form<D> {
                         None => view.top = view.top.saturating_sub(1),
                     }
                 }
-                Key::Enter if !view.end_seen => page_down(&mut view),
+                Key::Enter if !view.end_seen => {
+                    page_down(&mut view);
+                    follow = true;
+                }
                 Key::Char(' ') if !field && !view.end_seen => page_down(&mut view),
                 // Only shown: nothing is chosen, checked or answered.
                 Key::Enter | Key::Char(' ')
@@ -764,6 +781,25 @@ impl<D: Device> Form<D> {
                     }
                     _ => {}
                 },
+            }
+            // On a page with boxes, a window moved toward the end by
+            // End, PageDown or Enter takes the cursor along: to the
+            // last choice whose first row is in the window, so that
+            // the next Enter acts on a row that is seen instead of
+            // only showing the row the cursor was left on. Nothing is
+            // checked or unchecked by it. Not with one choice to make,
+            // where the cursor's row is the choice and only Up and
+            // Down change it; and not for Space, which must not reach
+            // a box it then checks.
+            if follow && view.top != top_before && matches!(kind, Kind::Checks { .. }) {
+                let seen = g
+                    .laid
+                    .spans
+                    .iter()
+                    .rposition(|(first, _)| *first >= view.top && *first < view.top + g.height);
+                if let Some(n) = seen {
+                    view.cursor = n;
+                }
             }
         }
     }

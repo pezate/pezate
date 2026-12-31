@@ -3803,12 +3803,10 @@ mod pages {
     }
 
     /// Enter on the page of changes with every box checked. The page
-    /// is longer than the window: at its end the first change, where
-    /// the cursor starts, is not in the window, and Enter would only
-    /// show it. Down moves the cursor to the second change and brings
-    /// it into the window.
+    /// is longer than the window: End shows its end and takes the
+    /// cursor to the last box in the window, so one Enter goes on.
     fn take_all() -> Vec<Step> {
-        vec![ty(key::END), ty(key::DOWN), ty(key::ENTER)]
+        vec![ty(key::END), ty(key::ENTER)]
     }
 
     /// Read a page to its end, a window at a time.
@@ -3871,11 +3869,18 @@ mod pages {
             "{after}"
         );
 
-        // A box unchecked is the line form's `n`.
+        // A box unchecked is the line form's `n`: End takes the cursor
+        // to the last of the four boxes, and Up twice to the second.
         let script = [
             to_consent(),
             send(),
-            vec![ty(key::END), ty(key::DOWN), ty(key::SPACE), ty(key::ENTER)],
+            vec![
+                ty(key::END),
+                ty(key::UP),
+                ty(key::UP),
+                ty(key::SPACE),
+                ty(key::ENTER),
+            ],
         ]
         .concat();
         let r = run(script);
@@ -3908,7 +3913,8 @@ mod pages {
         let enter = vec![ty(key::ENTER)];
         let pages_2 = [pick(1), field(KEY), enter, pick(1), send(), take_all()].concat();
         let typed_2 = [&["2", "", LEVEL, "y"][..], &rest[..]].concat();
-        // 2 again with a model typed, and a box unchecked.
+        // 2 again with a model typed, and the first box unchecked (End
+        // takes the cursor to the last of the four, Up three times back).
         let pages_3 = [
             pick(1),
             field(KEY),
@@ -3917,7 +3923,8 @@ mod pages {
             send(),
             vec![
                 ty(key::END),
-                ty(key::DOWN),
+                ty(key::UP),
+                ty(key::UP),
                 ty(key::UP),
                 ty(key::SPACE),
                 ty(key::ENTER),
