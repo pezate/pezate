@@ -427,7 +427,7 @@ fn fake_proc(entries: &[(u32, &str)]) -> PathBuf {
 
 fn status(uids: [u32; 4]) -> String {
     format!(
-        "Name:\tx\nState:\tS (sleeping)\nUid:\t{}\t{}\t{}\t{}\nGid:\t0\t0\t0\t0\n",
+        "Name:\tx\nState:\tS (sleeping)\nTracerPid:\t0\nUid:\t{}\t{}\t{}\t{}\nGid:\t0\t0\t0\t0\n",
         uids[0], uids[1], uids[2], uids[3]
     )
 }
@@ -475,6 +475,41 @@ fn not_dumpable_is_read_from_the_owner_of_proc_files() {
     assert!(!procs::not_dumpable(&d, 99, other, me), "no such pid");
     assert!(!procs::not_dumpable(&d, 20, me, me), "a root process");
     std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_traced_process_does_not_pass_as_not_dumpable() {
+    // A tracer that attached before the attribute was cleared stays
+    // attached: the files are root's, and TracerPid names it.
+    let me = std::fs::metadata("/proc/self").unwrap().uid();
+    let other = me.wrapping_add(1);
+    let ok = status([other; 4]);
+    let traced = ok.replace("TracerPid:\t0\n", "TracerPid:\t4242\n");
+    let no_line = ok.replace("TracerPid:\t0\n", "");
+    let two = ok.replace("TracerPid:\t0\n", "TracerPid:\t0\t0\n");
+    let word = ok.replace("TracerPid:\t0\n", "TracerPid:\tnone\n");
+    assert_ne!(ok, traced);
+    let d = fake_proc(&[
+        (40, &ok),
+        (41, &traced),
+        (42, &no_line),
+        (43, &two),
+        (44, &word),
+    ]);
+    assert!(procs::not_dumpable(&d, 40, other, me));
+    assert!(!procs::not_dumpable(&d, 41, other, me), "traced");
+    assert!(!procs::not_dumpable(&d, 42, other, me), "no TracerPid line");
+    assert!(!procs::not_dumpable(&d, 43, other, me), "two numbers");
+    assert!(!procs::not_dumpable(&d, 44, other, me), "not a number");
+    std::fs::remove_dir_all(d).unwrap();
+
+    assert_eq!(procs::status_tracer("TracerPid:\t0\n"), Some(0));
+    assert_eq!(procs::status_tracer("Name:\tx\nTracerPid:\t17\n"), Some(17));
+    assert_eq!(procs::status_tracer("Name:\tx\n"), None);
+    assert_eq!(procs::status_tracer("TracerPid:\t-1\n"), None);
+    // The real file has the line, and this test is not traced.
+    let real = std::fs::read_to_string("/proc/self/status").unwrap();
+    assert_eq!(procs::status_tracer(&real), Some(0));
 }
 
 #[test]

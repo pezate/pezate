@@ -2,7 +2,7 @@
 // Copyright The pezate Authors
 
 //! Reading `/proc` (proc(5)): which processes belong to a uid, whether a
-//! process is not dumpable, and which program it runs.
+//! process is not dumpable and not traced, and which program it runs.
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -53,12 +53,30 @@ pub fn uid_pids(proc: &Path, uid: u32, except: Option<u32>) -> io::Result<Vec<u3
     Ok(out)
 }
 
-/// Whether process `pid` runs as `uid` (all four ids) and is not dumpable.
-/// proc(5): the files in `/proc/<pid>` are owned by root when the
-/// process's dumpable attribute is not 1, and by its effective uid
-/// otherwise. So for a process of a non-root uid, a root-owned `status`
-/// means `PR_SET_DUMPABLE` is 0. `root` is the owner that means "not
-/// dumpable" (0 in production; tests give their own uid).
+/// The pid of the `TracerPid:` line of `/proc/<pid>/status` (proc(5):
+/// the process tracing this one, 0 when it is not traced), or `None`
+/// when the text has no such line in that form.
+pub fn status_tracer(status: &str) -> Option<u32> {
+    let line = status.lines().find_map(|l| l.strip_prefix("TracerPid:"))?;
+    let mut fields = line.split_ascii_whitespace();
+    let pid = fields.next()?.parse::<u32>().ok()?;
+    if fields.next().is_some() {
+        return None;
+    }
+    Some(pid)
+}
+
+/// Whether process `pid` runs as `uid` (all four ids), is not dumpable
+/// and is not traced. proc(5): the files in `/proc/<pid>` are owned by
+/// root when the process's dumpable attribute is not 1, and by its
+/// effective uid otherwise. So for a process of a non-root uid, a
+/// root-owned `status` means `PR_SET_DUMPABLE` is 0. `root` is the owner
+/// that means "not dumpable" (0 in production; tests give their own uid).
+///
+/// The attribute stops a new attach by a process of the same uid
+/// (ptrace(2)), not a tracer that attached before it was cleared: the
+/// `TracerPid:` line must say 0 as well ([`status_tracer`]; a text
+/// without the line does not pass).
 pub fn not_dumpable(proc: &Path, pid: u32, uid: u32, root: u32) -> bool {
     if uid == root {
         return false;
@@ -70,7 +88,7 @@ pub fn not_dumpable(proc: &Path, pid: u32, uid: u32, root: u32) -> bool {
     let Ok(text) = std::fs::read_to_string(&status) else {
         return false;
     };
-    meta.uid() == root && status_uids(&text) == Some([uid; 4])
+    meta.uid() == root && status_uids(&text) == Some([uid; 4]) && status_tracer(&text) == Some(0)
 }
 
 /// Whether `/proc/<pid>/exe` names exactly `program` (proc(5): the link
