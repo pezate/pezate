@@ -177,8 +177,7 @@ const EV_LOST: &str = "the executor could not be read";
 const EV_BACK: &str = "the executor is read again";
 const PACKAGES: &str = "Packages: {summary}";
 const OPEN_APPROVE: &str = "To read it in full and approve it, leave this screen and type:";
-const OPEN_SECOND: &str =
-    "It waits for its second stage; to approve that, leave this screen and type:";
+const OPEN_SECOND: &str = "It waits for its second stage. The command below shows only the marked steps, one at a time; any answer other than yes rejects the whole plan. To go on, leave this screen and type:";
 const OPEN_REJECT: &str = "To reject it, type:";
 const OPEN_CHANGED: &str =
     "This procedure changed since it was opened (now {state}). Go back and open it again.";

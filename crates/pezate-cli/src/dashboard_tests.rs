@@ -1476,6 +1476,58 @@ fn an_open_procedure_says_its_packages_and_what_approve_does() {
 }
 
 #[test]
+fn an_open_second_stage_says_what_the_command_shows() {
+    let s = status(
+        vec![real_plan(ID_B, State::AwaitingSecond, "1 package: openssl")],
+        &[],
+    );
+    let (mut app, _) = app_after(vec![Ok(s)], Local::default());
+    let lines: Vec<String> = app
+        .model
+        .open_lines(ID_B)
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert_eq!(lines[0], "Packages: 1 package: openssl");
+    let said = lines
+        .iter()
+        .position(|l| {
+            l == "It waits for its second stage. The command below shows only the marked steps, \
+                  one at a time; any answer other than yes rejects the whole plan. To go on, \
+                  leave this screen and type:"
+        })
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    let typed = lines
+        .iter()
+        .position(|l| *l == format!("    pezate approve --dangerous {ID_B}"))
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    assert_eq!(said + 1, typed);
+    // The command shows the marked steps only: nothing says otherwise,
+    // in the lines nor on the drawn page.
+    assert!(!lines.iter().any(|l| l.contains("in full")), "{lines:#?}");
+    app.open(ID_B.to_string());
+    let (rows, _) = app.render(BIG, Some(T0));
+    // The page's text with the frame taken off and the rows joined, so
+    // that words broken over two rows are found.
+    let page = rows[1..rows.len() - 2]
+        .iter()
+        .map(|r| {
+            r.as_str()
+                .trim_start_matches('|')
+                .trim_end_matches('|')
+                .trim()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(!page.contains("in full"), "{page}");
+    let said = page.find(
+        "any answer other than yes rejects the whole plan. To go on, leave this screen and type:",
+    );
+    let typed = page.find(&format!("pezate approve --dangerous {ID_B}"));
+    assert!(said.is_some() && said < typed, "{page}");
+}
+
+#[test]
 fn a_unit_that_never_ran_is_no_value_and_a_failure_is_stop() {
     let line = |u: Option<units::UnitLast>| {
         let local = Local {
