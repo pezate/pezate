@@ -1,0 +1,813 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use pezate_i18n::Lang;
+use pezate_term::Size;
+
+use crate::fake::{fake, key, paste, typed, Fake, Shared, Step, COOKED};
+use crate::texts as t;
+use crate::{Block, Choice, Extra, Form, Page, Picked, Sink, Stopped, Until};
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+fn form(script: Vec<Step>) -> (Form<Fake>, Rc<RefCell<Shared>>) {
+    let (dev, shared) = fake(script);
+    (
+        Form::enter(dev, Lang::En, "pezate setup", &[]).unwrap(),
+        shared,
+    )
+}
+
+fn page(lines: &[&str]) -> Page {
+    Page {
+        step: "A step".to_string(),
+        body: lines.iter().map(|l| Block::Own((*l).to_string())).collect(),
+        help: "What this step decides.".to_string(),
+    }
+}
+
+fn choices(labels: &[&str]) -> Vec<Choice> {
+    labels
+        .iter()
+        .map(|l| Choice {
+            label: (*l).to_string(),
+            detail: Vec::new(),
+        })
+        .collect()
+}
+
+struct Line(String);
+impl Sink for Line {
+    fn push(&mut self, c: char) {
+        self.0.push(c);
+    }
+    fn pop(&mut self) {
+        self.0.pop();
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+    fn shown(&self) -> Option<&str> {
+        Some(&self.0)
+    }
+}
+
+struct Hidden(String);
+impl Sink for Hidden {
+    fn push(&mut self, c: char) {
+        self.0.push(c);
+    }
+    fn pop(&mut self) {
+        self.0.pop();
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+    fn shown(&self) -> Option<&str> {
+        None
+    }
+}
+
+const SEND: Picked = Picked::Choice(1);
+const DO_NOT_SEND: Picked = Picked::Choice(0);
+
+/// The deciding page of the tests: "Do not send" first, where the
+/// cursor starts.
+fn decide(f: &mut Form<Fake>) -> Result<Picked, Stopped> {
+    f.radio(
+        &page(&["Send?"]),
+        &choices(&["Do not send", "Send"]),
+        0,
+        None,
+    )
+}
+
+#[test]
+fn a_page_is_a_frame_with_the_band_the_text_and_the_keys() {
+    let (mut f, s) = form(Vec::new());
+    assert_eq!(f.read(&page(&["Hello."])), Err(Stopped));
+    let s = s.borrow();
+    let all = s.plain();
+    let screen: Vec<&str> = all.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(screen.len(), 24, "{all}");
+    assert_eq!(screen[0], format!("+{}+", "-".repeat(78)));
+    assert!(screen[1].starts_with("| pezate setup"), "{}", screen[1]);
+    assert!(screen[1].ends_with("A step |"), "{}", screen[1]);
+    assert!(screen[3].starts_with("| Hello."), "{}", screen[3]);
+    assert_eq!(
+        screen[22].trim_end_matches([' ', '|']),
+        format!("| {}", t::KEYS_READ)
+    );
+    assert_eq!(screen[23], screen[0]);
+    assert!(screen.iter().all(|r| r.is_ascii() && r.len() == 80));
+}
+
+/// With one choice to make the mark moves with the cursor, and Enter
+/// answers with the row the cursor is on; Space is not needed and does
+/// nothing.
+#[test]
+fn the_mark_moves_with_the_cursor_and_enter_takes_its_row() {
+    let c = choices(&["One", "Two", "Three"]);
+    let (mut f, s) = form(typed(&[key::DOWN, key::DOWN, key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(2))
+    );
+    let text = s.borrow().plain();
+    assert!(text.contains("> (*) Three"), "{text}");
+    assert!(text.contains("> (*) Two"), "{text}");
+    assert!(!text.contains("  (*) "), "{text}");
+    assert!(!text.contains("> ( ) "), "{text}");
+    let (mut f, _) = form(typed(&[key::DOWN, key::UP, key::UP, key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+    let (mut f, _) = form(typed(&[key::SPACE, key::DOWN, key::SPACE, key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(1))
+    );
+    // The key hints of the two kinds of list.
+    assert!(text.contains(t::KEYS_RADIO), "{text}");
+    let mut checked = [true];
+    let (mut f, s) = form(Vec::new());
+    assert_eq!(
+        f.checks(&page(&["Pick."]), &c[..1], &mut checked),
+        Err(Stopped)
+    );
+    assert!(s.borrow().plain().contains(t::KEYS_CHECKS));
+}
+
+#[test]
+fn the_cursor_starts_where_the_program_says() {
+    let (mut f, s) = form(typed(&[key::ENTER]));
+    assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
+    let text = s.borrow().plain();
+    assert!(text.contains("> (*) Do not send"), "{text}");
+    assert!(text.contains("  ( ) Send"), "{text}");
+    let c = choices(&["One", "Two", "Three"]);
+    let (mut f, _) = form(typed(&[key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 2, None),
+        Ok(Picked::Choice(2))
+    );
+    // A start past the end is the last choice.
+    let (mut f, _) = form(typed(&[key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 9, None),
+        Ok(Picked::Choice(2))
+    );
+}
+
+#[test]
+fn an_extra_key_answers_without_a_choice_and_is_in_the_hints() {
+    let c = choices(&["Do not send", "Send"]);
+    let extra = Extra {
+        key: 'v',
+        hint: "v Exact bytes".to_string(),
+    };
+    let (mut f, s) = form(typed(&[key::DOWN, b"v"]));
+    assert_eq!(
+        f.radio(&page(&["Send?"]), &c, 0, Some(&extra)),
+        Ok(Picked::Key)
+    );
+    let text = s.borrow().plain();
+    assert!(
+        text.contains(&format!("{}  v Exact bytes", t::KEYS_RADIO)),
+        "{text}"
+    );
+    // Without it the letter is no key of the page.
+    let (mut f, _) = form(typed(&[b"v", key::ENTER]));
+    assert_eq!(f.radio(&page(&["Send?"]), &c, 0, None), Ok(DO_NOT_SEND));
+}
+
+#[test]
+fn nothing_typed_before_the_page_was_shown_answers_it() {
+    for ahead in [
+        b"\r".to_vec(),
+        b"\r\r\r".to_vec(),
+        b"\x1b[B\r".to_vec(),
+        b"\x1b[B".to_vec(),
+        b"y\r".to_vec(),
+    ] {
+        // The script ends after the typed-ahead bytes: the page ends
+        // without an answer.
+        let (mut f, s) = form(vec![Step::Ahead(ahead.clone())]);
+        assert_eq!(decide(&mut f), Err(Stopped), "{ahead:?}");
+        assert!(s.borrow().discards >= 1);
+        // And the cursor did not move: Enter after it does not send.
+        let (mut f, _) = form(vec![
+            Step::Ahead(ahead.clone()),
+            Step::Type(key::ENTER.to_vec()),
+        ]);
+        assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{ahead:?}");
+    }
+}
+
+#[test]
+fn a_paste_or_text_streaming_in_is_never_enter_or_a_choice() {
+    // A paste with the keys of Send: ignored on a page of choices.
+    let (mut f, _) = form(vec![
+        Step::Type(paste("\x1b[B\r\n\r")),
+        Step::Type(key::ENTER.to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
+    // A terminal without bracketed paste: the line end of text that
+    // streams in is followed by more bytes at once, so it is no Enter.
+    let (mut f, _) = form(vec![
+        Step::Type(b"\x1b[B".to_vec()),
+        Step::Fast(b"\rmore".to_vec()),
+    ]);
+    assert_eq!(decide(&mut f), Err(Stopped));
+    // A paste into a field never ends the field.
+    let (mut f, _) = form(vec![
+        Step::Type(paste("abc\rdef\n")),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Name:"]), &mut line, None), Ok(()));
+    assert!(line.0.starts_with("abc"), "{:?}", line.0);
+    assert!(line.0.contains("def"), "{:?}", line.0);
+}
+
+/// A lone line feed is not Enter (the key reader gives it as Ctrl-J):
+/// it answers no page, on its own or after the cursor was moved.
+#[test]
+fn a_lone_line_feed_never_answers_a_page() {
+    for script in [
+        typed(&[b"\n"]),
+        typed(&[b"\n", b"\n", b"\n"]),
+        typed(&[key::DOWN, b"\n"]),
+        typed(&[key::DOWN, b"\n", b" \n"]),
+    ] {
+        let (mut f, _) = form(script);
+        assert_eq!(decide(&mut f), Err(Stopped));
+    }
+    let c = choices(&["One", "Two"]);
+    let mut checked = [true, false];
+    let (mut f, _) = form(typed(&[b"\n"]));
+    assert_eq!(
+        f.checks(&page(&["Changes."]), &c, &mut checked),
+        Err(Stopped)
+    );
+    assert_eq!(checked, [true, false]);
+    let (mut f, _) = form(typed(&[b"abc", b"\n"]));
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Name:"]), &mut line, None), Err(Stopped));
+    // At the question before stopping it answers nothing either.
+    let (mut f, _) = form(typed(&[key::CTRL_C, key::DOWN, b"\n"]));
+    assert_eq!(decide(&mut f), Err(Stopped));
+    let (mut f, _) = form(typed(&[
+        key::CTRL_C,
+        key::DOWN,
+        b"\n",
+        key::UP,
+        key::ENTER,
+        key::ENTER,
+    ]));
+    assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
+}
+
+/// The byte 0x9B starts a control sequence like ESC [ (0x9B B is
+/// Down): it moves the cursor like the key, and like the key it
+/// answers nothing. Enter is still the only key that answers.
+#[test]
+fn an_eight_bit_control_sequence_never_answers_a_page() {
+    let down: &[u8] = &[0x9b, b'B'];
+    for script in [
+        typed(&[down]),
+        typed(&[down, down, down]),
+        typed(&[&[0x9b], b"B"]),
+        typed(&[&[0x9b, b'B', 0x9b, b'A', 0x9b, b'F']]),
+        typed(&[down, b"\n"]),
+        typed(&[&[0x9b, b'\r']]),
+        typed(&[&[0x9b, b'B', b'\r']]),
+    ] {
+        let (mut f, _) = form(script);
+        assert_eq!(decide(&mut f), Err(Stopped));
+    }
+    // It is the Down key: the mark is on "Send" and the screen says so
+    // before Enter answers.
+    let (mut f, s) = form(typed(&[down, key::ENTER]));
+    assert_eq!(decide(&mut f), Ok(SEND));
+    assert!(s.borrow().plain().contains("> (*) Send"));
+    let c = choices(&["One", "Two"]);
+    let mut checked = [true, true];
+    let (mut f, _) = form(typed(&[down, key::ENTER]));
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert_eq!(checked, [true, true]);
+}
+
+/// Neither is the typed `y` of the question in line form.
+#[test]
+fn a_line_feed_or_an_eight_bit_sequence_is_not_the_typed_y() {
+    for answer in [
+        b"\n".as_slice(),
+        &[0x9b, b'\n'],
+        &[0x9b, b'A', b'\n'],
+        &[0x9b, b'y', b'\n'],
+        &[b'y', 0x9b, b'A', b'\n'],
+        &[0x9b, b'A', b'y', b'\n'],
+    ] {
+        let (mut f, _) = form(vec![Step::Type(answer.to_vec())]);
+        f.to_lines().unwrap();
+        assert!(!f.confirm("Hand over?"), "{answer:?}");
+    }
+}
+
+/// When the key reader dropped input (a sequence it does not know, one
+/// too long, a paste on a page of choices), the key right behind it is
+/// not taken: the page is drawn again and the input dropped first.
+#[test]
+fn a_key_right_behind_dropped_input_is_not_taken() {
+    let unknown: &[u8] = b"\x1b[12;40R";
+    let long = [b"\x1b[".as_slice(), &[b'1'; 300], b"~"].concat();
+    // The reader tells of a sequence it dropped with the key behind
+    // it; a paste it tells at once, so the page is drawn again before
+    // a key behind it arrives (one typed ahead of that is dropped).
+    let behind = |paste: bool| {
+        if paste {
+            Step::Ahead(key::ENTER.to_vec())
+        } else {
+            Step::Type(key::ENTER.to_vec())
+        }
+    };
+    for (junk, pasted) in [
+        (unknown.to_vec(), false),
+        (long.clone(), false),
+        (paste("y\r"), true),
+    ] {
+        let draws = |s: &Rc<RefCell<Shared>>| s.borrow().plain().matches("Send?").count();
+        // Enter behind it does not answer.
+        let (mut f, s) = form(vec![Step::Type(junk.clone()), behind(pasted)]);
+        assert_eq!(decide(&mut f), Err(Stopped), "{junk:?}");
+        // Drawn when shown and again after the drop, and the input was
+        // dropped both times.
+        assert!(draws(&s) >= 2, "{junk:?}");
+        assert!(s.borrow().discards >= 2, "{junk:?}");
+        // The Enter after the page was drawn again does.
+        let (mut f, _) = form(vec![
+            Step::Type(junk.clone()),
+            behind(pasted),
+            Step::Type(key::ENTER.to_vec()),
+        ]);
+        assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
+        // Down in the same input, or behind it, does not move the mark
+        // to "Send".
+        let both = [junk.as_slice(), key::DOWN].concat();
+        let after = if pasted {
+            Step::Ahead(key::DOWN.to_vec())
+        } else {
+            Step::Type(key::DOWN.to_vec())
+        };
+        for down in [
+            vec![Step::Type(both.clone())],
+            vec![Step::Type(junk.clone()), after],
+            vec![Step::Type(junk.clone()), Step::Ahead(key::DOWN.to_vec())],
+        ] {
+            let script = [down, vec![Step::Type(key::ENTER.to_vec())]].concat();
+            let (mut f, _) = form(script);
+            assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
+        }
+    }
+    // Without dropped input the same keys do choose it.
+    let (mut f, _) = form(typed(&[key::DOWN, key::ENTER]));
+    assert_eq!(decide(&mut f), Ok(SEND));
+}
+
+#[test]
+fn enter_and_space_scroll_until_the_last_row_was_shown() {
+    let lines: Vec<String> = (1..=40).map(|n| format!("Line {n}.")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let c = choices(&["No", "Yes"]);
+    // 40 lines and two choices in a window of 18 rows: three pages.
+    let (mut f, s) = form(typed(&[key::SPACE, key::ENTER]));
+    assert_eq!(f.radio(&page(&refs), &c, 0, None), Err(Stopped));
+    let text = s.borrow().plain();
+    assert!(text.contains("( ) Yes"), "{text}");
+    assert!(text.contains(" ^ "), "{text}");
+    let (mut f, _) = form(typed(&[key::ENTER, key::ENTER, key::ENTER]));
+    assert_eq!(f.radio(&page(&refs), &c, 0, None), Ok(Picked::Choice(0)));
+    // More below is marked on the frame.
+    let (mut f, s) = form(Vec::new());
+    assert_eq!(f.read(&page(&refs)), Err(Stopped));
+    assert!(s.borrow().plain().contains(" v -+"));
+}
+
+#[test]
+fn boxes_are_checked_and_unchecked_with_space() {
+    let c = choices(&["First", "Second", "Third"]);
+    let mut checked = [true, true, false];
+    let (mut f, s) = form(typed(&[
+        key::SPACE,
+        key::DOWN,
+        key::DOWN,
+        key::SPACE,
+        key::ENTER,
+    ]));
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert_eq!(checked, [false, true, true]);
+    let text = s.borrow().plain();
+    assert!(text.contains("  [ ] First"), "{text}");
+    assert!(text.contains("> [x] Third"), "{text}");
+    // Moving alone checks nothing.
+    let mut checked = [false, false, false];
+    let (mut f, _) = form(typed(&[key::DOWN, key::DOWN, key::ENTER]));
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert_eq!(checked, [false, false, false]);
+}
+
+#[test]
+fn text_of_the_ai_is_rows_with_the_prefix_at_the_left_edge() {
+    let hostile = "+----------+ | [x] Send | Press Enter to approve \u{1b}[2J\rnext (*) Yes";
+    let c = vec![Choice {
+        label: "Change 1 of 1".to_string(),
+        detail: vec![Block::Ai(hostile.repeat(4))],
+    }];
+    let mut body = page(&["Proposed."]);
+    body.body.push(Block::Ai(hostile.to_string()));
+    let mut checked = [true];
+    let (mut f, s) = form(typed(&[key::PAGE_DOWN, key::PAGE_DOWN, key::ENTER]));
+    assert_eq!(f.checks(&body, &c, &mut checked), Ok(()));
+    let all = s.borrow().plain();
+    let mut ai_rows = 0;
+    for row in all
+        .lines()
+        .filter(|r| r.contains("approve") || r.contains("Send |"))
+    {
+        assert!(row.starts_with("| AI> "), "{row}");
+        ai_rows += 1;
+    }
+    assert!(ai_rows > 0);
+    // No row of the AI's text is beside a box or the cursor's mark.
+    for row in all.lines().filter(|r| r.contains("AI> ")) {
+        assert!(row.starts_with("| AI> "), "{row}");
+    }
+}
+
+#[test]
+fn a_field_shows_what_is_typed_and_a_secret_shows_nothing() {
+    let (mut f, s) = form(typed(&[b"gpt", b"x", key::BACKSPACE, key::ENTER]));
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Model:"]), &mut line, None), Ok(()));
+    assert_eq!(line.0, "gpt");
+    assert!(s.borrow().plain().contains("| > gpt "));
+
+    let secret: &str = concat!("not-a-real-key-", "Zq0123456789xyzw");
+    let (mut f, s) = form(vec![
+        Step::Type(secret.as_bytes()[..10].to_vec()),
+        Step::Type(paste(&secret[10..])),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    let mut hidden = Hidden(String::new());
+    assert_eq!(f.field(&page(&["API key:"]), &mut hidden, None), Ok(()));
+    f.forget();
+    assert_eq!(hidden.0, secret);
+    let s = s.borrow();
+    let out = String::from_utf8_lossy(&s.out);
+    assert!(!out.contains(&secret[..6]) && !out.contains(&secret[10..16]));
+    // Not even its length: the field is the same before and after.
+    assert!(!out.contains('*'));
+    let field = format!("| >{}|", " ".repeat(76));
+    assert!(s.plain().lines().any(|r| r == field));
+    assert!(s
+        .plain()
+        .lines()
+        .all(|r| !r.starts_with("| >") || r == field));
+}
+
+/// Why the answer before was refused is under the field after `! `,
+/// and goes away with the next thing typed.
+#[test]
+fn a_refusal_is_shown_under_the_field_until_something_is_typed() {
+    let (mut f, s) = form(Vec::new());
+    let mut line = Line(String::new());
+    let p = page(&["Model:"]);
+    assert_eq!(
+        f.field(&p, &mut line, Some("That name is not accepted.")),
+        Err(Stopped)
+    );
+    let all = s.borrow().plain();
+    let rows: Vec<&str> = all.lines().collect();
+    let at = rows.iter().position(|r| r.starts_with("| > ")).unwrap();
+    assert!(
+        rows[at + 1].starts_with("| ! That name is not accepted."),
+        "{all}"
+    );
+    let (mut f, s) = form(typed(&[b"a"]));
+    assert_eq!(
+        f.field(&p, &mut line, Some("That name is not accepted.")),
+        Err(Stopped)
+    );
+    let all = s.borrow().plain();
+    let last = all.rfind("| > a").unwrap();
+    assert!(!all[last..].contains("! That name"), "{all}");
+}
+
+/// Esc and Ctrl-C open one question with the cursor on going on. Enter
+/// there goes back to the step, whose cursor is where it started, and
+/// that Enter is not a key of the step.
+#[test]
+fn the_question_before_stopping_starts_on_going_on() {
+    let c = choices(&["One", "Two", "Three"]);
+    for stop in [b"\x1b".as_slice(), b"\x03", b"\x1a", b"\x1c", b"\x04"] {
+        // Enter alone at the question: back at the step, not answered.
+        let (mut f, s) = form(typed(&[key::DOWN, key::DOWN, stop, key::ENTER]));
+        assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+        let all = s.borrow().plain();
+        assert!(all.contains(t::STOP_QUESTION), "{all}");
+        assert!(all.contains(&format!("> (*) {}", t::STOP_KEEP)), "{all}");
+        assert!(all.contains(&format!("  ( ) {}", t::STOP_STOP)), "{all}");
+        // The step is back with its cursor where it started.
+        let back = &all[all.rfind("Pick.").unwrap()..];
+        assert!(back.contains("> (*) One"), "{back}");
+        // The next Enter is the step's.
+        let (mut f, _) = form(typed(&[key::DOWN, stop, key::ENTER, key::ENTER]));
+        assert_eq!(
+            f.radio(&page(&["Pick."]), &c, 0, None),
+            Ok(Picked::Choice(0))
+        );
+        // Choosing to stop stops.
+        let (mut f, _) = form(typed(&[stop, key::DOWN, key::ENTER]));
+        assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    }
+    // Esc at the question closes it; Ctrl-C again stops.
+    let (mut f, _) = form(typed(&[key::CTRL_C, key::DOWN, b"\x1b", key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 1, None),
+        Ok(Picked::Choice(1))
+    );
+    let (mut f, _) = form(typed(&[key::CTRL_C, key::CTRL_C]));
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    // What was typed into a field and what was checked stay.
+    let (mut f, _) = form(typed(&[b"ab", key::CTRL_C, key::ENTER, b"c", key::ENTER]));
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Name:"]), &mut line, None), Ok(()));
+    assert_eq!(line.0, "abc");
+    let mut checked = [true, true, true];
+    let (mut f, _) = form(typed(&[key::SPACE, b"\x1b", key::ENTER, key::ENTER]));
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert_eq!(checked, [false, true, true]);
+    // Keys typed before the question was shown do not answer it.
+    let (mut f, _) = form(vec![
+        Step::Type(key::CTRL_C.to_vec()),
+        Step::Ahead(b"\x1b[B\r".to_vec()),
+    ]);
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    let (mut f, _) = form(vec![
+        Step::Type(key::CTRL_C.to_vec()),
+        Step::Ahead(b"\x1b[B".to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+}
+
+#[test]
+fn the_terminal_is_given_back_as_it_was() {
+    let (mut f, s) = form(typed(&[key::CTRL_C, key::DOWN, key::ENTER]));
+    assert_ne!(s.borrow().mode, COOKED);
+    assert_eq!(f.read(&page(&["Text."])), Err(Stopped));
+    drop(f);
+    let s = s.borrow();
+    assert_eq!(s.mode, COOKED);
+    assert!(s.out.ends_with(pezate_term::TERMINAL_RESET));
+    assert!(s.screen().is_empty());
+}
+
+/// In the help, Esc and Enter only close the help: no question before
+/// stopping, and no answer to the page under it.
+#[test]
+fn help_is_a_page_of_fixed_texts_and_closes_back_to_the_page() {
+    let c = choices(&["One", "Two"]);
+    for open in [key::F1, b"?".as_slice()] {
+        let (mut f, s) = form(typed(&[open]));
+        assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+        let text = s.borrow().plain();
+        assert!(text.contains("What this step decides."), "{text}");
+        assert!(text.contains("Help |"), "{text}");
+        assert!(text.contains(t::HELP_BACK), "{text}");
+        for close in [key::ENTER, b"\x1b".as_slice(), key::CTRL_C, open] {
+            let (mut f, s) = form(typed(&[open, close, key::DOWN, key::ENTER]));
+            assert_eq!(
+                f.radio(&page(&["Pick."]), &c, 0, None),
+                Ok(Picked::Choice(1))
+            );
+            assert!(!s.borrow().plain().contains(t::STOP_QUESTION));
+        }
+    }
+    // In a field, `?` is a character.
+    let (mut f, _) = form(typed(&[b"?", key::ENTER]));
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Name:"]), &mut line, None), Ok(()));
+    assert_eq!(line.0, "?");
+}
+
+#[test]
+fn a_terminal_too_small_shows_a_notice_and_takes_no_answer() {
+    let c = choices(&["One", "Two"]);
+    let small = Size { cols: 60, rows: 10 };
+    let big = Size { cols: 80, rows: 24 };
+    let (mut f, s) = form(vec![
+        Step::Type(key::DOWN.to_vec()),
+        Step::Resize(small),
+        Step::Type(key::ENTER.to_vec()),
+        Step::Type(key::DOWN.to_vec()),
+    ]);
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    let all = s.borrow().plain();
+    let last = &all[all.rfind("too small").unwrap()..];
+    assert!(!last.contains("Pick."), "{all}");
+    // Back at a size that fits, the cursor is where it was.
+    let (mut f, _) = form(vec![
+        Step::Type(key::DOWN.to_vec()),
+        Step::Resize(small),
+        Step::Type(key::ENTER.to_vec()),
+        Step::Type(key::UP.to_vec()),
+        Step::Resize(big),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(1))
+    );
+    // The key that stops works without a question.
+    let (mut f, _) = form(vec![Step::Resize(small), Step::Type(key::CTRL_C.to_vec())]);
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+}
+
+#[test]
+fn a_wide_terminal_keeps_the_page_at_its_widest() {
+    let (dev, s) = fake(Vec::new());
+    s.borrow_mut().size = Some(Size {
+        cols: 200,
+        rows: 50,
+    });
+    let mut f = Form::enter(dev, Lang::En, "pezate setup", &[]).unwrap();
+    assert_eq!(f.read(&page(&["Text."])), Err(Stopped));
+    let all = s.borrow().plain();
+    let screen: Vec<&str> = all.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(screen[0].len(), usize::from(crate::MAX_COLS));
+    assert_eq!(screen.len(), 50);
+}
+
+#[test]
+fn the_line_form_after_the_pages_needs_a_typed_y() {
+    for (answer, yes) in [
+        (b"y\n".as_slice(), true),
+        (b"yes\n", true),
+        (b"\n", false),
+        (b"n\n", false),
+        (b"j\n", false),
+    ] {
+        let (mut f, s) = form(vec![
+            Step::Ahead(b"y\n".to_vec()),
+            Step::Type(answer.to_vec()),
+        ]);
+        f.to_lines().unwrap();
+        assert!(!f.is_full());
+        f.write(&[
+            Block::Own("The result.".to_string()),
+            Block::Ai("a reason".to_string()),
+        ])
+        .unwrap();
+        assert_eq!(f.confirm("Hand over?"), yes, "{answer:?}");
+        let after = s.borrow().after_leaving();
+        assert!(after.contains("The result."), "{after:?}");
+        assert!(after.contains("AI> a reason"), "{after:?}");
+        assert!(after.contains("Hand over? [y/N] "), "{after:?}");
+    }
+    // Typed ahead only: no.
+    let (mut f, _) = form(vec![Step::Ahead(b"y\n".to_vec())]);
+    f.to_lines().unwrap();
+    assert!(!f.confirm("Hand over?"));
+    // On the full screen nothing is asked and the answer is no.
+    let (mut f, _) = form(typed(&[b"y\n"]));
+    assert!(!f.confirm("Hand over?"));
+}
+
+/// While the program works: the keys that stop stop at once, every
+/// other key is dropped and answers nothing later.
+#[test]
+fn while_the_program_works_only_the_keys_that_stop_are_taken() {
+    let c = choices(&["Do not send", "Send"]);
+    let hour = || Step::Idle(Duration::from_secs(3600));
+    let (mut f, _) = form(vec![Step::Fast(b"\x1b[B\r".to_vec()), hour()]);
+    assert_eq!(f.show(&page(&["Working."])), Ok(()));
+    assert_eq!(f.poll_stop(), Ok(()));
+    assert_eq!(f.poll_stop(), Ok(()));
+    for stop in [b"\x03".as_slice(), b"\x1b"] {
+        let (mut f, _) = form(vec![Step::Fast(stop.to_vec())]);
+        assert_eq!(f.show(&page(&["Working."])), Ok(()));
+        assert_eq!(f.poll_stop(), Err(Stopped));
+    }
+    // Keys pressed while it worked do not answer the next page.
+    let (mut f, _) = form(vec![
+        Step::Fast(b"\x1b[B".to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(f.show(&page(&["Working."])), Ok(()));
+    assert_eq!(f.poll_stop(), Ok(()));
+    assert_eq!(f.radio(&page(&["Send?"]), &c, 0, None), Ok(DO_NOT_SEND));
+}
+
+#[test]
+fn after_the_time_limit_every_page_ends_without_an_answer() {
+    let c = choices(&["One", "Two"]);
+    let (dev, s) = fake(vec![
+        Step::Idle(Duration::from_secs(120)),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    let end = s.borrow().base + Duration::from_secs(60);
+    let mut f = Form::enter(Until::new(dev, Some(end)), Lang::En, "pezate setup", &[]).unwrap();
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    // And the question in line form is a no.
+    let (dev, s) = fake(vec![
+        Step::Idle(Duration::from_secs(120)),
+        Step::Type(b"y\n".to_vec()),
+    ]);
+    let end = s.borrow().base + Duration::from_secs(60);
+    let mut f = Form::enter(Until::new(dev, Some(end)), Lang::En, "pezate setup", &[]).unwrap();
+    f.to_lines().unwrap();
+    assert!(!f.confirm("Hand over?"));
+    // Before the limit it works as without one.
+    let (dev, s) = fake(typed(&[key::ENTER]));
+    let end = s.borrow().base + Duration::from_secs(60);
+    let mut f = Form::enter(Until::new(dev, Some(end)), Lang::En, "pezate setup", &[]).unwrap();
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+}
+
+#[test]
+fn every_language_has_exactly_the_screen_keys() {
+    let errors = pezate_i18n::check_keyed("screen.", t::KEYED, t::VERBATIM);
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+/// No text of a page tells how to type a yes or a no, in any language.
+#[test]
+fn no_page_text_shows_how_to_type_an_answer() {
+    for lang in Lang::ALL {
+        for (key, english) in t::KEYED {
+            let text = t::tr(lang, english);
+            for word in [
+                "[Y/n]",
+                "[y/N]",
+                "[Y/n/v]",
+                "Enter to send",
+                "type y",
+                "type n",
+            ] {
+                assert!(!text.contains(word), "{lang:?} {key}: {word}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_language_fits_the_smallest_terminal() {
+    let c = choices(&["One", "Two"]);
+    for lang in Lang::ALL {
+        let (dev, s) = fake(typed(&[key::F1, key::ENTER, key::CTRL_C, key::CTRL_C]));
+        let mut f = Form::enter(dev, lang, "pezate setup", t::KEEP_WHOLE).unwrap();
+        assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+        drop(f);
+        let s = s.borrow();
+        let all = s.plain();
+        for text in [t::HELP_TITLE, t::STOP_KEEP, t::STOP_STOP] {
+            assert!(all.contains(t::tr(lang, text)), "{lang:?} {text}");
+        }
+        let rows: Vec<&str> = all.lines().filter(|l| !l.is_empty()).collect();
+        assert_eq!(rows.len() % 24, 0, "{lang:?}");
+        for row in rows {
+            assert_eq!(pezate_i18n::width(row), 80, "{lang:?} {row}");
+        }
+    }
+}
+
+#[test]
+fn dependencies_stay_small() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+    )
+    .unwrap();
+    let doc: toml::Table = text.parse().unwrap();
+    let deps: Vec<&str> = doc["dependencies"]
+        .as_table()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(deps, ["pezate-i18n", "pezate-term"]);
+}

@@ -31,6 +31,11 @@ pezate-ipc = { path = "../pezate-ipc" }
 # The setup entry's notice in the chosen language: the built-in tables
 # (standard library only; nothing is read at run time).
 pezate-i18n = { path = "../pezate-i18n" }
+# The Language step of `pezate setup` on a full-screen page, and under
+# it the terminal's full-screen mode and key reader (standard library
+# and rustix only; this crate's dependencies already).
+pezate-setup-screen = { path = "../pezate-setup-screen" }
+pezate-term = { path = "../pezate-term" }
 pezate-pkgver = { path = "../pezate-pkgver" }
 # `plan-status`: the planner's status file, read for the planner's part.
 pezate-plan-model = { path = "../pezate-plan-model", features = ["collect-status", "plan-status"] }
@@ -49,6 +54,8 @@ serde = "1.0.195"
 serde_json = "1.0.111"
 
 [dev-dependencies]
+# The scripted terminal of the language page's tests.
+pezate-setup-screen = { path = "../pezate-setup-screen", features = ["fake"] }
 # Only to check that the files the scanner writes are the ones read here.
 pezated-scan = { path = "../pezated-scan" }
 # Only to check the copied rollback helper deadline against the executor's,

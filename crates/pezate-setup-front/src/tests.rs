@@ -157,6 +157,9 @@ struct FakeAi {
     before: Vec<([u8; 4], Vec<u8>)>,
     /// What `time_left` answers; the whole budget when `None`.
     left: Option<std::time::Duration>,
+    /// How many times `answer_within` says that the answer is not
+    /// there yet.
+    busy: u32,
 }
 
 impl FakeAi {
@@ -191,6 +194,16 @@ impl AiLink for FakeAi {
 
     fn time_left(&self) -> std::time::Duration {
         self.left.unwrap_or(crate::FRONT_DEADLINE)
+    }
+
+    fn answer_within(&mut self, _: std::time::Duration) -> bool {
+        assert!(
+            self.finished,
+            "waited for an answer before shutdown(SHUT_WR)"
+        );
+        let ready = self.busy == 0;
+        self.busy = self.busy.saturating_sub(1);
+        ready
     }
 
     fn receive(&mut self) -> Result<([u8; 4], Secret), FrameError> {
@@ -1518,6 +1531,8 @@ fn dependencies_stay_small() {
             "pezate-render",
             "pezate-setup-inspect",
             "pezate-setup-proposal",
+            "pezate-setup-screen",
+            "pezate-term",
             "rustix",
             "serde",
             "serde_json",
@@ -1540,6 +1555,8 @@ fn the_sources_write_no_file_and_no_log() {
         "secret.rs",
         "term.rs",
         "texts.rs",
+        "full.rs",
+        "ui.rs",
     ] {
         let text = std::fs::read_to_string(dir.join(name)).unwrap();
         for word in [
@@ -2982,6 +2999,11 @@ fn a_dialogue_in_another_language_shows_every_fixed_text_translated() {
             if en.contains('{') || !bare(&english).contains(&bare(en)) {
                 continue;
             }
+            // A text of the pages is not shown in this dialogue in
+            // lines; a short one ("Send") is only part of another.
+            if t::PAGES_ONLY.contains(en) {
+                continue;
+            }
             let shown = t::tr(lang, en);
             assert!(bare(&out).contains(&bare(shown)), "{lang:?} {key}");
             // A short English text can be part of a longer one.
@@ -3731,5 +3753,735 @@ fn no_line_of_pezates_text_is_wider_than_the_wrap_width() {
                 );
             }
         }
+    }
+}
+
+// ------------------------------------------------------------ pages
+
+mod pages {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use pezate_i18n::Lang;
+    use pezate_setup_screen::fake::{fake, key, Shared, Step, COOKED};
+    use pezate_setup_screen::texts as st;
+    use pezate_setup_screen::Form;
+    use pezate_term::Size;
+
+    use super::*;
+    use crate::full::FullUi;
+
+    const SMALLEST: Size = Size { cols: 80, rows: 24 };
+
+    fn ty(bytes: &[u8]) -> Step {
+        Step::Type(bytes.to_vec())
+    }
+
+    /// Go to the end of the page (Enter acts only once its last row
+    /// was shown), move the cursor `down` rows from where it starts,
+    /// and press Enter on that row.
+    fn pick(down: usize) -> Vec<Step> {
+        let mut v = vec![ty(key::END)];
+        v.extend((0..down).map(|_| ty(key::DOWN)));
+        v.push(ty(key::ENTER));
+        v
+    }
+
+    fn field(text: &str) -> Vec<Step> {
+        vec![ty(text.as_bytes()), ty(key::ENTER)]
+    }
+
+    /// The steps up to the consent page: another service, the key, its
+    /// endpoint and model, Protect-1 (the answers of [`answers`]).
+    fn to_consent() -> Vec<Step> {
+        [pick(2), field(KEY), field(ENDPOINT), field(MODEL), pick(1)].concat()
+    }
+
+    /// Choose Send: one under "Do not send", where the cursor starts.
+    fn send() -> Vec<Step> {
+        pick(1)
+    }
+
+    /// Enter on the page of changes with every box checked.
+    fn take_all() -> Vec<Step> {
+        vec![ty(key::END), ty(key::ENTER)]
+    }
+
+    /// Read a page to its end, a window at a time.
+    fn read_all() -> Vec<Step> {
+        (0..10).map(|_| ty(key::PAGE_DOWN)).collect()
+    }
+
+    struct Ran {
+        outcome: Outcome,
+        term: Rc<RefCell<Shared>>,
+        ai: FakeAi,
+    }
+
+    fn run_with(language: Language, size: Size, mut ai: FakeAi, script: Vec<Step>) -> Ran {
+        let (dev, term) = fake(script);
+        term.borrow_mut().size = Some(size);
+        let lang = t::lang_of(language);
+        let form = Form::enter(dev, lang, t::tr(lang, t::TITLE), t::KEEP_WHOLE).unwrap();
+        let mut ui = FullUi::new(form);
+        let outcome = flow::run_on(&start(language, None), &mut ui, &mut ai);
+        drop(ui);
+        Ran { outcome, term, ai }
+    }
+
+    fn run_sized(language: Language, size: Size, proposal: &str, script: Vec<Step>) -> Ran {
+        let ai = FakeAi::answering(frame::AI_PROPOSAL, proposal.as_bytes());
+        run_with(language, size, ai, script)
+    }
+
+    fn run(script: Vec<Step>) -> Ran {
+        run_sized(Language::En, SMALLEST, PROPOSAL, script)
+    }
+
+    fn whole() -> Vec<Step> {
+        [to_consent(), send(), take_all(), vec![ty(b"y\n")]].concat()
+    }
+
+    fn stopped_with(r: &Ran, code: &str) {
+        match &r.outcome {
+            Outcome::Stop(c) => assert_eq!(*c, code),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_pages_give_the_bundle_of_the_line_form_for_the_same_answers() {
+        let r = run(whole());
+        let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let lines = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        assert_eq!(bundle_of(&r.outcome).as_ref(), bundle_of(&lines).as_ref());
+        assert_eq!(r.ai.wire(), ai.wire());
+        // The terminal is as it was, and the last lines stay on it.
+        let s = r.term.borrow();
+        assert_eq!(s.mode, COOKED);
+        let after = s.after_leaving();
+        assert!(after.contains("[DESTINATION]"), "{after}");
+        assert!(after.contains("Hand these changes over to the root screen? [y/N] "));
+        assert!(
+            after.contains("Handing over to the root screen."),
+            "{after}"
+        );
+
+        // A box unchecked is the line form's `n`.
+        let script = [
+            to_consent(),
+            send(),
+            vec![ty(key::END), ty(key::DOWN), ty(key::SPACE), ty(key::ENTER)],
+            vec![ty(b"y\n")],
+        ]
+        .concat();
+        let r = run(script);
+        let mut term = FakeTerm::new(KEY, &answers("y", &["y", "n", "y", ""]));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let lines = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        assert_eq!(bundle_of(&r.outcome).as_ref(), bundle_of(&lines).as_ref());
+    }
+
+    /// With one choice to make, Enter takes the row the cursor is on,
+    /// with no Space; the cursor starts on the first row.
+    #[test]
+    fn enter_takes_the_row_the_cursor_is_on() {
+        let r = run(vec![ty(key::END), ty(key::ENTER)]);
+        stopped_with(&r, stop::CANCELLED);
+        let all = r.term.borrow().plain();
+        assert!(all.contains("> (*) OpenAI"), "{all}");
+        assert!(all.contains("API key for OpenAI"), "{all}");
+        let r = run(vec![ty(key::END), ty(key::DOWN), ty(key::ENTER)]);
+        let all = r.term.borrow().plain();
+        assert!(all.contains("> (*) Anthropic"), "{all}");
+        assert!(all.contains("API key for Anthropic"), "{all}");
+    }
+
+    #[test]
+    fn enter_alone_at_the_consent_page_does_not_send() {
+        let r = run([to_consent(), vec![ty(key::END), ty(key::ENTER)]].concat());
+        stopped_with(&r, stop::DECLINED);
+        assert!(r.ai.sent.is_empty());
+        let s = r.term.borrow();
+        let all = s.plain();
+        assert!(all.contains("> (*) Do not send"), "{all}");
+        assert!(all.contains("  ( ) Send"), "{all}");
+        assert!(all.contains(t::CONSENT_QUESTION), "{all}");
+        assert!(all.contains(t::CONSENT_STOPS), "{all}");
+        assert!(all.contains(&format!("{}  {}", st::KEYS_RADIO, t::CONSENT_BYTES)));
+        assert!(s.after_leaving().contains(t::NOT_SENT_LINE));
+        assert_eq!(s.mode, COOKED);
+        // The menu the dialogue offers starts there.
+        let menu = flow::consent_menu(Lang::En);
+        assert_eq!(menu.choices[menu.start].answer, "n");
+        assert_eq!(flow::yes_no(&menu.choices[menu.start].answer), Some(false));
+        // Held down, Enter never sends either.
+        let held: Vec<Step> = (0..200).map(|_| ty(key::ENTER)).collect();
+        let r = run([to_consent(), held].concat());
+        stopped_with(&r, stop::DECLINED);
+        assert!(r.ai.sent.is_empty());
+    }
+
+    /// No page shows the line form's way to type an answer.
+    #[test]
+    fn the_pages_do_not_show_the_line_forms_prompts() {
+        let r = run(whole());
+        bundle_of(&r.outcome);
+        let s = r.term.borrow();
+        let all = s.plain();
+        let pages = &all[..all.len() - s.after_leaving().len()];
+        for word in [
+            "[Y/n",
+            "[y/N]",
+            "Press Enter or type y",
+            "[1-3]",
+            "type 1, 2 or 3",
+        ] {
+            assert!(!pages.contains(word), "{word}");
+        }
+        for language in Language::ALL {
+            let lang = t::lang_of(language);
+            for text in t::PAGES_ONLY {
+                let shown = t::tr(lang, text);
+                for word in ["[Y/n]", "[y/N]", "[Y/n/v]", "Enter to send", "type y"] {
+                    assert!(!shown.contains(word), "{lang:?} {text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keys_typed_before_the_consent_page_was_shown_do_not_send() {
+        for ahead in [
+            b"\x1b[F\x1b[B\r".to_vec(),
+            b"\x1b[B".to_vec(),
+            b"\r\r\r\r".to_vec(),
+            b"y\r".to_vec(),
+        ] {
+            // Typed ahead of the level's page and of the consent page.
+            let mut script = to_consent();
+            let at = script.len() - pick(1).len();
+            script.insert(at, Step::Ahead(ahead.clone()));
+            script.push(Step::Ahead(ahead.clone()));
+            // The script ends at the consent page: no answer.
+            let r = run(script.clone());
+            stopped_with(&r, stop::CANCELLED);
+            assert!(r.ai.sent.is_empty(), "{ahead:?}");
+            // And the cursor did not move: Enter after it does not send.
+            script.extend([ty(key::END), ty(key::ENTER)]);
+            let r = run(script);
+            stopped_with(&r, stop::DECLINED);
+            assert!(r.ai.sent.is_empty(), "{ahead:?}");
+        }
+        // A paste that holds the keys of Send is not keys either.
+        let mut script = to_consent();
+        script.push(ty(b"\x1b[200~\x1b[F\x1b[B\r\x1b[201~"));
+        script.push(ty(key::END));
+        script.push(ty(key::ENTER));
+        let r = run(script);
+        stopped_with(&r, stop::DECLINED);
+        assert!(r.ai.sent.is_empty());
+    }
+
+    /// A lone line feed (not Enter) confirms nothing at the consent
+    /// page; the byte 0x9B starts a control sequence (0x9B B is Down),
+    /// which like the key confirms nothing. Neither is the typed `y`
+    /// of the hand-off.
+    #[test]
+    fn a_line_feed_or_an_eight_bit_sequence_decides_nothing() {
+        let down: &[u8] = &[0x9b, b'B'];
+        for keys in [
+            vec![ty(key::END), ty(b"\n")],
+            vec![ty(key::END), ty(key::DOWN), ty(b"\n")],
+            vec![ty(key::END), ty(down), ty(b"\n")],
+            vec![ty(key::END), ty(down), ty(down), ty(b"\n"), ty(b"\n")],
+            vec![ty(key::END), ty(&[0x9b, b'B', b'\r'])],
+            vec![ty(key::END), ty(&[0x9b, b'\r'])],
+        ] {
+            let r = run([to_consent(), keys].concat());
+            stopped_with(&r, stop::CANCELLED);
+            assert!(r.ai.sent.is_empty());
+        }
+        for last in [
+            [0x9b, b'\n'].as_slice(),
+            &[0x9b, b'y', b'\n'],
+            &[0x9b, b'A', b'y', b'\n'],
+            &[b'y', 0x9b, b'\n'],
+        ] {
+            let r = run([to_consent(), send(), take_all(), vec![ty(last)]].concat());
+            stopped_with(&r, stop::CANCELLED);
+            assert!(!r.term.borrow().after_leaving().contains("Handing over"));
+        }
+    }
+
+    /// Input the key reader dropped at the consent page (a sequence it
+    /// does not know): the keys right behind it do not choose Send.
+    #[test]
+    fn keys_right_behind_dropped_input_do_not_send() {
+        let junk: &[u8] = b"\x1b[12;40R";
+        // Down in the same input as the dropped sequence: not taken.
+        let r = run([
+            to_consent(),
+            vec![
+                ty(key::END),
+                ty(&[junk, key::DOWN].concat()),
+                ty(key::ENTER),
+            ],
+        ]
+        .concat());
+        stopped_with(&r, stop::DECLINED);
+        assert!(r.ai.sent.is_empty());
+        // Enter behind the dropped sequence is not taken: no answer.
+        let r = run([
+            to_consent(),
+            vec![ty(key::END), ty(key::DOWN), ty(junk), ty(key::ENTER)],
+        ]
+        .concat());
+        stopped_with(&r, stop::CANCELLED);
+        assert!(r.ai.sent.is_empty());
+    }
+
+    #[test]
+    fn the_key_v_shows_the_exact_bytes_and_asks_again() {
+        let r = run([
+            to_consent(),
+            vec![ty(b"v")],
+            read_all(),
+            send(),
+            take_all(),
+            vec![ty(b"y\n")],
+        ]
+        .concat());
+        bundle_of(&r.outcome);
+        let sent =
+            r.ai.sent
+                .iter()
+                .find(|(tag, _)| *tag == frame::AI_FACTS)
+                .map(|(_, p)| String::from_utf8_lossy(p).into_owned())
+                .unwrap();
+        // The bytes sent were on a screen: the rows of the page that
+        // showed them, joined again, hold the start of the line.
+        let all = r.term.borrow().plain();
+        let joined: String = all
+            .lines()
+            .filter_map(|l| l.strip_prefix("| "))
+            .map(|l| l.strip_suffix(" |").unwrap_or(l).trim_end())
+            .collect();
+        let head: String = sent.trim_end().chars().take(60).collect();
+        assert!(joined.contains(&head), "{head}");
+        // After them the question is asked again, "Do not send" first.
+        let again = &all[all.rfind(t::EXACT_BYTES_END).unwrap()..];
+        assert!(again.contains(t::CONSENT_QUESTION), "{again}");
+        // `v` then Enter alone still does not send.
+        let r = run([
+            to_consent(),
+            vec![ty(b"v")],
+            read_all(),
+            vec![ty(key::ENTER)],
+        ]
+        .concat());
+        stopped_with(&r, stop::DECLINED);
+        assert!(r.ai.sent.is_empty());
+    }
+
+    #[test]
+    fn the_hand_off_needs_a_typed_y() {
+        for last in [b"\n".as_slice(), b"n\n", b"Y es\n", b"\r"] {
+            let r = run([to_consent(), send(), take_all(), vec![ty(last)]].concat());
+            stopped_with(&r, stop::CANCELLED);
+            assert!(!r.term.borrow().after_leaving().contains("Handing over"));
+        }
+        // Typed before the question: dropped.
+        let r = run([
+            to_consent(),
+            send(),
+            take_all(),
+            vec![Step::Ahead(b"y\n".to_vec()), ty(b"\n")],
+        ]
+        .concat());
+        stopped_with(&r, stop::CANCELLED);
+        // Enter held down through every page never reaches a bundle.
+        let held: Vec<Step> = (0..200).map(|_| ty(key::ENTER)).collect();
+        let r = run(held);
+        assert!(!matches!(r.outcome, Outcome::Bundle(_)));
+        assert!(r.ai.sent.is_empty());
+    }
+
+    /// Esc, then Enter alone: back at the step, the answers so far
+    /// kept, and that Enter does not go on. Choosing to stop hands
+    /// nothing over, at any page.
+    #[test]
+    fn stopping_asks_first_and_hands_nothing_over() {
+        let script = whole();
+        for cut in 0..script.len() {
+            for stop in [key::CTRL_C, b"\x1b".as_slice()] {
+                // The key that stops, then "Stop the setup".
+                let mut s: Vec<Step> = script[..cut].to_vec();
+                s.extend([ty(stop), ty(key::DOWN), ty(key::ENTER)]);
+                let r = run(s);
+                assert!(!matches!(r.outcome, Outcome::Bundle(_)), "{cut}");
+                assert_eq!(r.term.borrow().mode, COOKED, "{cut}");
+                assert!(r.term.borrow().screen().is_empty(), "{cut}");
+            }
+            // The terminal going away is the same.
+            let r = run(script[..cut].to_vec());
+            assert!(!matches!(r.outcome, Outcome::Bundle(_)), "{cut}");
+            assert_eq!(r.term.borrow().mode, COOKED, "{cut}");
+        }
+        // At a page of the dialogue itself it is `cancelled`.
+        let r = run(vec![ty(key::CTRL_C), ty(key::DOWN), ty(key::ENTER)]);
+        stopped_with(&r, stop::CANCELLED);
+        // Esc and Enter alone at each step's first page: the step is
+        // still there (the script ends at it), nothing went on.
+        let at_step = [
+            (Vec::new(), "Which AI service"),
+            (pick(2), "AI API key"),
+            (
+                [pick(2), field(KEY), field(ENDPOINT), field(MODEL)].concat(),
+                "Protect-0",
+            ),
+            (to_consent(), t::STEP_CONSENT),
+            ([to_consent(), send()].concat(), "Change 1 of 4"),
+        ];
+        for (before, shown) in at_step {
+            let r = run([before.clone(), vec![ty(b"\x1b"), ty(key::ENTER)]].concat());
+            stopped_with(&r, stop::CANCELLED);
+            let all = r.term.borrow().plain();
+            let back = &all[all.rfind(st::STOP_KEEP).unwrap()..];
+            assert!(back.contains(shown), "{shown}: {back}");
+            assert!(all.contains(&format!("> (*) {}", st::STOP_KEEP)), "{shown}");
+        }
+        // The answers so far are kept: the run goes on to the bundle of
+        // the same answers.
+        let mut interrupted = Vec::new();
+        for step in [
+            pick(2),
+            field(KEY),
+            field(ENDPOINT),
+            field(MODEL),
+            pick(1),
+            send(),
+        ] {
+            interrupted.extend([ty(b"\x1b"), ty(key::ENTER)]);
+            interrupted.extend(step);
+        }
+        interrupted.extend([ty(key::CTRL_C), ty(key::ENTER)]);
+        interrupted.extend(take_all());
+        interrupted.push(ty(b"y\n"));
+        let r = run(interrupted);
+        let plain = run(whole());
+        assert_eq!(
+            bundle_of(&r.outcome).as_ref(),
+            bundle_of(&plain.outcome).as_ref()
+        );
+        // At the consent page, Esc and Enter alone send nothing, and
+        // the cursor is back on "Do not send".
+        let r = run([
+            to_consent(),
+            vec![
+                ty(key::END),
+                ty(key::DOWN),
+                ty(b"\x1b"),
+                ty(key::ENTER),
+                ty(key::END),
+                ty(key::ENTER),
+            ],
+        ]
+        .concat());
+        stopped_with(&r, stop::DECLINED);
+        assert!(r.ai.sent.is_empty());
+    }
+
+    #[test]
+    fn the_key_is_never_drawn() {
+        let r = run(whole());
+        bundle_of(&r.outcome);
+        let s = r.term.borrow();
+        assert!(!contains(&s.out, KEY.as_bytes()));
+        assert!(!contains(&s.out, b"CANARY"));
+        assert!(!contains(&s.out, b"***"));
+        // A pasted key is the same.
+        let mut script = pick(2);
+        script.push(ty(format!("\x1b[200~{KEY}\x1b[201~").as_bytes()));
+        script.push(ty(key::ENTER));
+        script.extend(
+            [
+                field(ENDPOINT),
+                field(MODEL),
+                pick(1),
+                send(),
+                take_all(),
+                vec![ty(b"y\n")],
+            ]
+            .concat(),
+        );
+        let r = run(script);
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), KEY.as_bytes());
+        assert!(!contains(&r.term.borrow().out, b"CANARY"));
+    }
+
+    /// Why a typed answer was refused is under the field after `! `;
+    /// three refused answers end the setup as in line form.
+    #[test]
+    fn a_refused_answer_is_explained_under_the_field_and_counted() {
+        let r = run([pick(2), field("with space")].concat());
+        stopped_with(&r, stop::CANCELLED);
+        let all = r.term.borrow().plain();
+        let rows: Vec<&str> = all.lines().collect();
+        let at = rows.iter().rposition(|r| r.starts_with("| >")).unwrap();
+        assert!(
+            rows[at + 1].starts_with("| ! That key is not accepted"),
+            "{all}"
+        );
+        assert!(!contains(&r.term.borrow().out, b"with space"));
+        // The prompt is shown once on the page that asks again.
+        let last = &all[all.rfind("pezate setup").unwrap()..];
+        assert_eq!(last.matches("AI API key").count(), 1, "{last}");
+
+        let r = run([
+            pick(2),
+            field("with space"),
+            field("with space"),
+            field("with space"),
+        ]
+        .concat());
+        stopped_with(&r, stop::TOO_MANY_TRIES);
+    }
+
+    /// However the setup ends, the reason and the next step stay on the
+    /// terminal after the pages are gone.
+    #[test]
+    fn the_reason_and_the_next_step_stay_on_the_terminal() {
+        let after = |r: &Ran| {
+            let s = r.term.borrow();
+            assert_eq!(s.mode, COOKED);
+            assert!(s.screen().is_empty());
+            s.after_leaving()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        // No key.
+        let r = run([pick(2), vec![ty(key::ENTER)]].concat());
+        stopped_with(&r, stop::NO_KEY);
+        assert!(after(&r).contains(t::NO_KEY_LINE));
+        assert!(after(&r).contains(t::MANUAL_WAY));
+        // Do not send.
+        let r = run([to_consent(), pick(0)].concat());
+        stopped_with(&r, stop::DECLINED);
+        assert!(after(&r).contains(t::NOT_SENT_LINE));
+        assert!(after(&r).contains(t::MANUAL_WAY));
+        // The AI part refused.
+        let ai = FakeAi::answering(frame::AI_REFUSED, b"setup_ai_deadline");
+        let hour = Step::Idle(std::time::Duration::from_secs(3600));
+        let script = [to_consent(), send(), vec![hour]].concat();
+        let r = run_with(Language::En, SMALLEST, ai, script);
+        assert!(matches!(
+            r.outcome,
+            Outcome::StopDetail(stop::AI_REFUSED, _)
+        ));
+        assert!(after(&r).contains(&format!("{}setup_ai_deadline", t::REFUSED_LINE)));
+        assert!(after(&r).contains(t::REFUSED_SENTENCE));
+        assert!(after(&r).contains(t::MANUAL_WAY));
+        // Three refused answers.
+        let bad = field("with space");
+        let r = run([pick(2), bad.clone(), bad.clone(), bad].concat());
+        stopped_with(&r, stop::TOO_MANY_TRIES);
+        assert!(after(&r).contains(t::TOO_MANY_TRIES_LINE));
+        assert!(after(&r).contains(t::MANUAL_WAY));
+        assert!(!after(&r).contains("with space"));
+    }
+
+    /// While the AI part works the page shows one line with the time
+    /// waited, and Ctrl-C stops the setup.
+    #[test]
+    fn the_wait_for_the_ai_shows_one_line_and_can_be_stopped() {
+        let hour = || Step::Idle(std::time::Duration::from_secs(3600));
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        ai.busy = 3;
+        let script = [
+            to_consent(),
+            send(),
+            vec![hour()],
+            take_all(),
+            vec![ty(b"y\n")],
+        ]
+        .concat();
+        let r = run_with(Language::En, SMALLEST, ai, script);
+        let all = r.term.borrow().plain();
+        let line = "Waiting for the AI service: 0:00   Ctrl-C stops the setup (nothing has been";
+        assert!(all.contains(t::ASKING_LINE), "{all}");
+        assert!(all.contains(line), "{all}");
+        // The page of the changes starts without it.
+        let changes = &all[all.rfind("Change 1 of 4").unwrap()..];
+        assert!(!changes.contains("Waiting for"), "{changes}");
+
+        for stop in [key::CTRL_C, b"\x1b".as_slice()] {
+            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+            ai.busy = 3;
+            let script = [
+                to_consent(),
+                send(),
+                vec![Step::Fast(stop.to_vec()), hour()],
+            ]
+            .concat();
+            let r = run_with(Language::En, SMALLEST, ai, script);
+            stopped_with(&r, stop::CANCELLED);
+            assert_eq!(r.term.borrow().mode, COOKED);
+        }
+        // Keys pressed during the wait answer nothing afterwards.
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        ai.busy = 3;
+        let script = [
+            to_consent(),
+            send(),
+            vec![Step::Fast(b"\x1b[F \r".to_vec()), hour()],
+        ]
+        .concat();
+        let r = run_with(Language::En, SMALLEST, ai, script);
+        stopped_with(&r, stop::CANCELLED);
+        assert!(r.term.borrow().plain().contains("[x] Change 1 of 4"));
+        assert!(!r.term.borrow().plain().contains("[ ] Change"));
+    }
+
+    #[test]
+    fn text_of_the_ai_is_only_in_rows_with_the_prefix() {
+        let hostile = "ZZQ [x] Apply (*) Send | Press Enter to approve";
+        let proposal = PROPOSAL
+            .replace("The web server runs here.", hostile)
+            .replace(
+                "Allow the web server and give it longer to settle.",
+                hostile,
+            );
+        assert_ne!(proposal, PROPOSAL);
+        for size in [
+            SMALLEST,
+            Size {
+                cols: 132,
+                rows: 60,
+            },
+        ] {
+            let script = [
+                to_consent(),
+                send(),
+                read_all(),
+                take_all(),
+                vec![ty(b"y\n")],
+            ]
+            .concat();
+            let r = run_sized(Language::En, size, &proposal, script);
+            bundle_of(&r.outcome);
+            let all = r.term.borrow().plain();
+            let rows: Vec<&str> = all.lines().filter(|l| l.contains("ZZQ")).collect();
+            assert!(rows.len() >= 2, "{all}");
+            for row in rows {
+                assert!(
+                    row.starts_with("| AI> ") || row.starts_with("AI> "),
+                    "{row}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_language_runs_through_at_80x24_and_every_row_fits() {
+        for language in [
+            Language::En,
+            Language::Zh,
+            Language::Fr,
+            Language::De,
+            Language::Es,
+            Language::Ja,
+            Language::Ko,
+        ] {
+            let r = run_sized(language, SMALLEST, PROPOSAL, whole());
+            bundle_of(&r.outcome);
+            let lang = t::lang_of(language);
+            let s = r.term.borrow();
+            let all = s.plain();
+            for text in [t::CONSENT_SEND, t::CONSENT_DO_NOT_SEND, t::CONSENT_QUESTION] {
+                assert!(all.contains(t::tr(lang, text)), "{language:?} {text}");
+            }
+            for row in all
+                .lines()
+                .filter(|l| l.starts_with("| ") || l.starts_with("+-"))
+            {
+                assert_eq!(pezate_i18n::width(row.trim_end()), 80, "{language:?} {row}");
+            }
+        }
+    }
+
+    /// The texts new with the pages are translated to Japanese only
+    /// for now: any other language shows them in English, while the
+    /// step texts that were translated before stay translated.
+    #[test]
+    fn the_new_page_texts_are_english_outside_japanese() {
+        let script = || [to_consent(), vec![ty(key::END), ty(key::F1)]].concat();
+        let de = run_sized(Language::De, SMALLEST, PROPOSAL, script());
+        let all = de.term.borrow().plain();
+        // New keys: the English text.
+        for text in [
+            t::CONSENT_SEND,
+            t::CONSENT_DO_NOT_SEND,
+            t::CONSENT_STOPS,
+            t::HELP_CONSENT,
+        ] {
+            assert_eq!(t::tr(Lang::De, text), text);
+        }
+        for text in [
+            st::KEYS_RADIO,
+            st::KEYS_FIELD,
+            st::HELP_TITLE,
+            st::HELP_BACK,
+        ] {
+            assert_eq!(st::tr(Lang::De, text), text);
+        }
+        assert!(all.contains("(*) Do not send"), "{all}");
+        assert!(all.contains("Send these facts to the AI service?"), "{all}");
+        assert!(all.contains("Type the answer  Enter Next"), "{all}");
+        assert!(
+            all.contains("Up/Down Choose  Enter Next  ? Help  Esc Cancel"),
+            "{all}"
+        );
+        assert!(all.contains("Help |"), "{all}");
+        // Texts translated before: still German, on the band and in
+        // the page.
+        for text in [t::STEP_SERVICE, t::STEP_CONSENT, t::SERVICE_HEADER] {
+            let german = t::tr(Lang::De, text);
+            assert_ne!(german, text);
+            let first = german.split(' ').next().unwrap_or(german);
+            assert!(all.contains(first), "{german}");
+        }
+        // Japanese has its own text for the new keys.
+        let ja = run_sized(Language::Ja, SMALLEST, PROPOSAL, script());
+        let all = ja.term.borrow().plain();
+        for japanese in [
+            t::tr(Lang::Ja, t::CONSENT_DO_NOT_SEND),
+            t::tr(Lang::Ja, t::CONSENT_QUESTION),
+            st::tr(Lang::Ja, st::HELP_TITLE),
+            st::tr(Lang::Ja, st::KEYS_RADIO),
+        ] {
+            assert!(!japanese.is_ascii(), "{japanese}");
+            assert!(all.contains(japanese), "{japanese}");
+        }
+    }
+
+    #[test]
+    fn every_step_has_its_help() {
+        for step in [
+            t::STEP_LANGUAGE,
+            t::STEP_SERVICE,
+            t::STEP_LEVEL,
+            t::STEP_CONSENT,
+            t::STEP_CHANGES,
+        ] {
+            assert!(!t::step_help(step).is_empty(), "{step}");
+        }
+        let r = run(vec![ty(key::F1)]);
+        let text = r.term.borrow().plain();
+        assert!(text.contains("The AI service that pezate asks"), "{text}");
     }
 }

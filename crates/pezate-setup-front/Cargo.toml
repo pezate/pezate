@@ -39,6 +39,11 @@ pezate-render = { path = "../pezate-render" }
 pezate-setup-inspect = { path = "../pezate-setup-inspect" }
 # The strict reader of pezate-setup-proposal/1, table A and the merge.
 pezate-setup-proposal = { path = "../pezate-setup-proposal" }
+# The full-screen pages of the dialogue (bands, choices, fields, help)
+# and, under them, the terminal's full-screen mode and key reader.
+# Standard library and rustix only; no network, AI or root crate.
+pezate-setup-screen = { path = "../pezate-setup-screen" }
+pezate-term = { path = "../pezate-term" }
 # PR_SET_DUMPABLE, RLIMIT_CORE, fstat of fd 0 and 1, recvmsg with
 # SCM_RIGHTS, shutdown(SHUT_WR), termios for the key without echo and
 # ISIG off, poll(2) for the deadlines.
@@ -56,6 +61,8 @@ toml = { version = "0.8.8", default-features = false, features = ["parse"] }
 # Tests only, never linked into the binary: the other ends of the
 # contracts are called as they are.
 pezate-setup-root = { path = "../pezate-setup-root" }
+# The scripted terminal of the page tests.
+pezate-setup-screen = { path = "../pezate-setup-screen", features = ["fake"] }
 pezate-setup-ai = { path = "../pezate-setup-ai" }
 pezate-ai-client = { path = "../pezate-ai-client" }
 pezate-config-apply = { path = "../pezate-config-apply" }

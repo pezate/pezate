@@ -51,6 +51,7 @@ members = [
     "crates/pezate-term",
     "crates/pezate-review",
     "crates/pezate-review-read",
+    "crates/pezate-setup-screen",
 ]
 
 [workspace.package]

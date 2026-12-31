@@ -390,6 +390,8 @@ dependencies = [
  "pezate-render",
  "pezate-safe-open",
  "pezate-setup-root",
+ "pezate-setup-screen",
+ "pezate-term",
  "pezated-scan",
  "rustix",
  "serde",
@@ -783,6 +785,8 @@ dependencies = [
  "pezate-setup-inspect",
  "pezate-setup-proposal",
  "pezate-setup-root",
+ "pezate-setup-screen",
+ "pezate-term",
  "rustix",
  "serde",
  "serde_json",
@@ -821,6 +825,15 @@ dependencies = [
  "pezate-i18n",
  "pezate-safe-open",
  "rustix",
+ "toml",
+]
+
+[[package]]
+name = "pezate-setup-screen"
+version = "0.5.2"
+dependencies = [
+ "pezate-i18n",
+ "pezate-term",
  "toml",
 ]
 

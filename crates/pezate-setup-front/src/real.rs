@@ -227,6 +227,20 @@ impl AiLink for AiSocket {
         self.front_end.saturating_duration_since(Instant::now())
     }
 
+    fn answer_within(&mut self, within: std::time::Duration) -> bool {
+        let deadline = *self
+            .answer_by
+            .get_or_insert_with(|| (Instant::now() + crate::ANSWER_TIMEOUT).min(self.front_end));
+        let asked = Instant::now();
+        let until = (asked + within).min(deadline);
+        // Readable (a frame, or the end of the stream), the time for
+        // the answer over, or a wait that ended early for any other
+        // reason: `receive` tells which.
+        wait_readable(self.fd.as_fd(), until).is_ok()
+            || Instant::now() >= deadline
+            || asked.elapsed() < within / 2
+    }
+
     fn receive(&mut self) -> Result<([u8; 4], Secret), FrameError> {
         let deadline = *self
             .answer_by

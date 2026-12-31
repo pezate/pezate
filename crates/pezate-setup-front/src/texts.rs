@@ -302,6 +302,73 @@ pub const FACTS_INVALID_LINE: &str =
 pub const HANDOFF_LINE: &str = "Handing over to the root screen. It shows the change again \
      and asks you before anything is written.";
 
+/// Asked in line form before the hand-off when the answers were
+/// chosen on full-screen pages; ` [y/N] ` follows it and only a typed
+/// `y` goes on (the line form itself hands over without a question).
+pub const HANDOFF_QUESTION: &str = "Hand these changes over to the root screen?";
+
+/// The question of the consent page (full screen only; the line
+/// form's question and its `[Y/n/v]` are not shown there).
+pub const CONSENT_QUESTION: &str = "Send these facts to the AI service?";
+/// Its first choice, where the cursor starts: the answer `n`.
+pub const CONSENT_DO_NOT_SEND: &str = "Do not send";
+/// Under [`CONSENT_DO_NOT_SEND`]: what choosing it does.
+pub const CONSENT_STOPS: &str = "Setup stops here. Nothing is sent and nothing is written.";
+/// Its second choice: the answer `y`.
+pub const CONSENT_SEND: &str = "Send";
+/// The key hint of the consent page's key `v` (the answer `v`).
+pub const CONSENT_BYTES: &str = "v Exact bytes";
+
+/// Under [`ASKING_LINE`] on a page while the AI part works: the time
+/// waited so far, `{time}` as minutes and seconds (`0:42`).
+pub const WAITING_LINE: &str =
+    "Waiting for the AI service: {time}   Ctrl-C stops the setup (nothing has been written)";
+
+/// The first line of the help of each step (full screen only).
+pub const HELP_LANGUAGE: &str = "The language of the setup screens and of the AI's texts.";
+/// See [`HELP_LANGUAGE`].
+pub const HELP_SERVICE: &str = "The AI service that pezate asks, its model and your API key. \
+     The key is kept in memory during the setup and is never shown.";
+/// See [`HELP_LANGUAGE`].
+pub const HELP_LEVEL: &str = "How pezate keeps this server recoverable when it applies changes. \
+     The AI does not choose this.";
+/// See [`HELP_LANGUAGE`].
+pub const HELP_CONSENT: &str = "Nothing is sent until you choose Send here. Do not send stops \
+     the setup and nothing is written. The key v shows the exact bytes that would be sent.";
+/// See [`HELP_LANGUAGE`].
+pub const HELP_CHANGES: &str = "Each change is included only while its box is checked. Lines \
+     that start with AI> were written by the AI.";
+
+/// The texts only the full-screen pages show; the line form never
+/// does. Translated to Japanese; the other tables hold the English
+/// text for now.
+pub const PAGES_ONLY: &[&str] = &[
+    HANDOFF_QUESTION,
+    CONSENT_QUESTION,
+    CONSENT_DO_NOT_SEND,
+    CONSENT_STOPS,
+    CONSENT_SEND,
+    CONSENT_BYTES,
+    WAITING_LINE,
+    HELP_LANGUAGE,
+    HELP_SERVICE,
+    HELP_LEVEL,
+    HELP_CONSENT,
+    HELP_CHANGES,
+];
+
+/// The help of the step named `step` (one of the step names).
+pub fn step_help(step: &str) -> &'static str {
+    match step {
+        STEP_LANGUAGE => HELP_LANGUAGE,
+        STEP_SERVICE => HELP_SERVICE,
+        STEP_LEVEL => HELP_LEVEL,
+        STEP_CONSENT => HELP_CONSENT,
+        STEP_CHANGES => HELP_CHANGES,
+        _ => "",
+    }
+}
+
 /// The first line of the protection level's question.
 pub const LEVEL_HEADER: &str = "Protection level of this server. pezate applies changes in \
      this version only on Protect-0 and Protect-1.";
@@ -558,6 +625,18 @@ pub const ALL: &[&str] = &[
     CONFIG_INVALID_LINE,
     FACTS_INVALID_LINE,
     HANDOFF_LINE,
+    HANDOFF_QUESTION,
+    CONSENT_QUESTION,
+    CONSENT_DO_NOT_SEND,
+    CONSENT_STOPS,
+    CONSENT_SEND,
+    CONSENT_BYTES,
+    WAITING_LINE,
+    HELP_LANGUAGE,
+    HELP_SERVICE,
+    HELP_LEVEL,
+    HELP_CONSENT,
+    HELP_CHANGES,
     ENDPOINT_BAD_CODE,
     ENDPOINT_SET_OPENAI_LINE,
     ENDPOINT_SET_ANTHROPIC_LINE,
@@ -665,6 +744,18 @@ pub const KEYED: &[(&str, &str)] = &[
     ("front.config_invalid", CONFIG_INVALID_CODE),
     ("front.facts_invalid", FACTS_INVALID_LINE),
     ("front.handoff", HANDOFF_LINE),
+    ("front.handoff_question", HANDOFF_QUESTION),
+    ("front.consent_question", CONSENT_QUESTION),
+    ("front.consent_do_not_send", CONSENT_DO_NOT_SEND),
+    ("front.consent_stops", CONSENT_STOPS),
+    ("front.consent_send", CONSENT_SEND),
+    ("front.consent_bytes", CONSENT_BYTES),
+    ("front.waiting", WAITING_LINE),
+    ("front.help_language", HELP_LANGUAGE),
+    ("front.help_service", HELP_SERVICE),
+    ("front.help_level", HELP_LEVEL),
+    ("front.help_consent", HELP_CONSENT),
+    ("front.help_changes", HELP_CHANGES),
     ("front.level_header", LEVEL_HEADER),
     ("front.level_not_ai", LEVEL_NOT_AI),
     ("front.level_pl0", LEVEL_PL0_WHAT),

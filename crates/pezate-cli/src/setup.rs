@@ -312,6 +312,61 @@ pub fn choose_language(mut input: impl BufRead, out: &mut impl Write) -> Option<
     None
 }
 
+/// The first line of the help of the language page. English: the
+/// language is being chosen.
+pub const LANGUAGE_HELP: &str = "The language of the setup screens and of the AI's texts.";
+/// The title on the band of the language page.
+pub const SETUP_TITLE: &str = "pezate setup";
+
+/// The language menu as a full-screen page on `dev`: the languages of
+/// [`LANG_NAMES`] with the cursor on the first, as Enter alone takes the
+/// first in line form ([`choose_language`]). The answer goes through
+/// [`parse_language`] as the number typed there. What was typed before
+/// the page was shown is dropped by the page.
+///
+/// `None` when the full-screen mode cannot be entered (the terminal is
+/// then as it was, and the caller asks in line form). `Some(None)` when
+/// the person stopped or the terminal ended: no language. In every
+/// case the terminal is back in its modes on return.
+pub fn language_page<D: pezate_term::Device>(dev: D) -> Option<Option<&'static str>> {
+    use pezate_setup_screen::{Block, Choice, Form, Page, Picked};
+    let mut form = Form::enter(dev, pezate_i18n::Lang::En, SETUP_TITLE, &[]).ok()?;
+    let page = Page {
+        step: STEP_LANGUAGE.to_string(),
+        body: vec![Block::Own(LANGUAGE_HEADING.to_string())],
+        help: LANGUAGE_HELP.to_string(),
+    };
+    let choices: Vec<Choice> = LANG_NAMES
+        .iter()
+        .map(|name| Choice {
+            label: (*name).to_string(),
+            detail: Vec::new(),
+        })
+        .collect();
+    let picked = match form.radio(&page, &choices, 0, None) {
+        Ok(Picked::Choice(n)) => parse_language(&(n + 1).to_string()),
+        Ok(Picked::Key) | Err(_) => None,
+    };
+    // Back to lines before the notice and sudo's own prompt.
+    let left = form.to_lines().is_ok();
+    drop(form);
+    Some(picked.filter(|_| left))
+}
+
+/// [`language_page`] on the terminal of standard input and output, when
+/// it can show pages: `term` (the value of `TERM`) is one the launcher
+/// passes on ([`term_ok`]) and not `dumb`, and the terminal is at least
+/// 80x24. `None` otherwise: the caller asks in line form.
+pub fn language_on_terminal(term: Option<&str>) -> Option<Option<&'static str>> {
+    use pezate_term::Device;
+    let term = term.filter(|t| term_ok(t));
+    let mut dev = pezate_term::Tty::stdio().ok()?;
+    if !pezate_term::can_full_screen(term, dev.size()) {
+        return None;
+    }
+    language_page(dev)
+}
+
 /// `TERM` is passed on only when it is `[A-Za-z0-9._+-]{1,64}` (the root
 /// launcher's own rule); otherwise it is dropped.
 pub fn term_ok(t: &str) -> bool {
@@ -999,5 +1054,71 @@ mod tests {
             assert!(l.contains("exec_failed") && l.starts_with("pezate:"), "{l}");
         }
         assert_eq!(lang_of("xx"), Lang::En);
+    }
+
+    fn page(
+        script: Vec<pezate_setup_screen::fake::Step>,
+    ) -> (Option<Option<&'static str>>, String, u32) {
+        let (dev, shared) = pezate_setup_screen::fake::fake(script);
+        let got = language_page(dev);
+        let s = shared.borrow();
+        (got, s.plain(), s.mode)
+    }
+
+    /// The page offers the eight languages with the cursor on English;
+    /// Enter takes the row the cursor is on, as Enter alone takes the
+    /// first in line form.
+    #[test]
+    fn the_language_page_starts_on_english_and_takes_the_cursors_row() {
+        use pezate_setup_screen::fake::{key, typed, Step, COOKED};
+        let (got, out, mode) = page(typed(&[key::ENTER]));
+        assert_eq!(got, Some(Some("en")));
+        assert_eq!(mode, COOKED);
+        assert!(out.contains("> (*) English"), "{out}");
+        for name in LANG_NAMES {
+            assert!(out.contains(name), "{name}");
+        }
+        assert!(out.contains(LANGUAGE_HEADING));
+        let down5: Vec<&[u8]> = vec![key::DOWN; 5];
+        let (got, ..) = page(typed(&[down5.as_slice(), &[key::ENTER]].concat()));
+        assert_eq!(got, Some(Some("ja")));
+        let down7: Vec<&[u8]> = vec![key::DOWN; 9];
+        let (got, ..) = page(typed(&[down7.as_slice(), &[key::ENTER]].concat()));
+        assert_eq!(got, Some(Some("other")));
+        // Typed before the page was shown: dropped.
+        let (got, ..) = page(vec![
+            Step::Ahead(b"\x1b[B\x1b[B\r".to_vec()),
+            Step::Type(key::ENTER.to_vec()),
+        ]);
+        assert_eq!(got, Some(Some("en")));
+    }
+
+    /// Stopping, or the terminal going away, gives no language, and the
+    /// terminal is as it was. Esc and Enter alone go on.
+    #[test]
+    fn the_language_page_stopped_gives_no_language() {
+        use pezate_setup_screen::fake::{key, typed, COOKED};
+        for script in [
+            typed(&[key::CTRL_C, key::DOWN, key::ENTER]),
+            typed(&[b"\x1b", key::DOWN, key::ENTER]),
+            typed(&[key::CTRL_C, key::CTRL_C]),
+            typed(&[key::DOWN]),
+            Vec::new(),
+        ] {
+            let (got, _, mode) = page(script);
+            assert_eq!(got, Some(None));
+            assert_eq!(mode, COOKED);
+        }
+        let (got, ..) = page(typed(&[key::DOWN, b"\x1b", key::ENTER, key::ENTER]));
+        assert_eq!(got, Some(Some("en")));
+    }
+
+    /// `TERM` unset, `dumb` or one the launcher would not pass on: the
+    /// line menu, and the terminal's modes are not touched.
+    #[test]
+    fn the_language_page_is_not_used_without_a_terminal() {
+        assert_eq!(language_on_terminal(None), None);
+        assert_eq!(language_on_terminal(Some("dumb")), None);
+        assert_eq!(language_on_terminal(Some("bad term")), None);
     }
 }

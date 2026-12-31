@@ -112,6 +112,16 @@
 //! never part of the facts, an error or the configuration. The front
 //! writes no file and talks to no network.
 //!
+//! The dialogue is asked in lines ([`ui::LineUi`]) or, when `TERM` is
+//! set and not `dumb` and the terminal is at least 80x24, on
+//! full-screen pages ([`full::FullUi`]). It is one dialogue
+//! ([`flow`]): a page changes how an answer is chosen, and the answer
+//! goes through the checks, the limit of tries and the deadline of the
+//! line form. On the pages the consent step marks "Do not send", the
+//! key is not drawn at all, and before the bundle is sent the pages end
+//! and a question in line form needs a typed `y`; stopping (Ctrl-C)
+//! sends `STOP cancelled`.
+//!
 //! Deadlines: see [`FRONT_DEADLINE`] and [`ANSWER_TIMEOUT`].
 //!
 //! Behaviour taken from the manual pages only: prctl(2)
@@ -130,10 +140,12 @@ pub mod bundle;
 pub mod facts;
 pub mod flow;
 pub mod frame;
+pub mod full;
 pub mod real;
 pub mod secret;
 pub mod term;
 pub mod texts;
+pub mod ui;
 
 #[cfg(test)]
 mod tests;

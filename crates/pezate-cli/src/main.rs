@@ -1308,7 +1308,15 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
         Entry::Setup => {
             let mut out = std::io::stdout();
             pezate_cli::prompt::discard_pending_input(&mut pezate_cli::prompt::Stdin);
-            let Some(lang) = s::choose_language(std::io::stdin().lock(), &mut out) else {
+            // On a terminal that can show pages the language is chosen
+            // on one; the line menu otherwise (TERM=dumb, a small
+            // terminal).
+            let term = std::env::var("TERM").ok();
+            let chosen = match s::language_on_terminal(term.as_deref()) {
+                Some(chosen) => chosen,
+                None => s::choose_language(std::io::stdin().lock(), &mut out),
+            };
+            let Some(lang) = chosen else {
                 eprintln!("{}", s::not_started_line("no_language"));
                 return ExitCode::from(s::EXIT_SETUP_NEEDED);
             };

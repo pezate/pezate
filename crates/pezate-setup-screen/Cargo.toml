@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-setup-screen"
+description = "The pages of the first-time setup on a full screen: a band with the step's name, text that scrolls, choices, a field, key hints and help, over pezate-term"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Linked only into the unprivileged programs that talk to the person
+# during the setup (the entry in `pezate` and pezate-setup-front). No AI
+# client, no network crate, no executor, IPC or root crate.
+[dependencies]
+# The built-in translation tables of the key hints and the help, and
+# the breaking of pezate's own lines.
+pezate-i18n = { path = "../pezate-i18n" }
+# The terminal: full-screen mode and the way back, the key reader, rows
+# of escaped text, the question in line form.
+pezate-term = { path = "../pezate-term" }
+
+[features]
+# A scripted terminal for the tests of the programs that use the pages.
+# Never enabled in a build that ships.
+fake = []
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+
+[lints]
+workspace = true
