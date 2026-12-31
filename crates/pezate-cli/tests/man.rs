@@ -54,18 +54,42 @@ fn audit_usage() -> (String, BTreeSet<String>) {
     (name, options)
 }
 
-/// The commands of the code: the main parser's and `audit`.
+/// The command name and the options in `pezate dashboard`'s usage text,
+/// which has its own parser too.
+fn dashboard_usage() -> (String, BTreeSet<String>) {
+    let rest = pezate_cli::dashboard::USAGE
+        .strip_prefix("usage: pezate ")
+        .unwrap();
+    let name = rest.split_whitespace().next().unwrap().to_string();
+    let options: BTreeSet<String> = rest
+        .split(|c: char| c == '[' || c == ']' || c.is_whitespace())
+        .filter(|w| w.starts_with("--"))
+        .map(str::to_string)
+        .collect();
+    let parsed: BTreeSet<String> = pezate_cli::dashboard::OPTIONS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(options, parsed, "dashboard usage and parser");
+    (name, options)
+}
+
+/// The commands of the code: the main parser's, `audit` and
+/// `dashboard`.
 fn code_commands() -> BTreeSet<String> {
     let mut code: BTreeSet<String> = pezate_cli::COMMANDS.iter().map(|s| s.to_string()).collect();
     code.insert(audit_usage().0);
+    code.insert(dashboard_usage().0);
     code
 }
 
-/// The options of the code: the main parser's, `audit`'s, and
-/// `--version`, which `main` takes alone before the parser.
+/// The options of the code: the main parser's, `audit`'s,
+/// `dashboard`'s, and `--version`, which `main` takes alone before the
+/// parser.
 fn code_options() -> BTreeSet<String> {
     let mut code: BTreeSet<String> = pezate_cli::OPTIONS.iter().map(|s| s.to_string()).collect();
     code.extend(audit_usage().1);
+    code.extend(dashboard_usage().1);
     code.insert("--version".to_string());
     code
 }
@@ -192,6 +216,30 @@ fn the_default_key_refusals_and_paths_are_listed() {
         assert!(options.contains(&path), "{path}");
     }
     assert!(options.contains(pezate_cli::default_key::DEFAULT_SIGNERS));
+}
+
+#[test]
+fn the_dashboard_lines_are_listed() {
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let commands = words(&plain(&section(PAGE, "COMMANDS").join(" ")));
+    for line in [
+        pezate_cli::dashboard::NARROW_LINE,
+        "== Plans ==",
+        "== Waiting for approval ==",
+        "(not current)",
+    ] {
+        assert!(commands.contains(line), "{line}");
+    }
+    let options = words(&plain(&section(PAGE, "OPTIONS").join(" ")));
+    assert!(options.contains(&format!(
+        "from {} to {}",
+        pezate_cli::dashboard::INTERVAL_MIN,
+        pezate_cli::dashboard::INTERVAL_MAX
+    )));
+    assert!(options.contains(&format!(
+        "the default is {}",
+        pezate_cli::dashboard::INTERVAL_DEFAULT
+    )));
 }
 
 #[test]

@@ -77,6 +77,11 @@ executor's audit log
 .IR plan_id | plan_hash
 .RB [ \-\-json ]
 .br
+.B pezate dashboard
+.RB [ \-\-plain ]
+.RB [ \-\-interval
+.IR seconds ]
+.br
 .B "pezate \-\-version"
 .br
 .B pezate setup
@@ -5095,13 +5100,147 @@ Every character outside printable ASCII, and DEL, is written as
 .BI \eu XXXX
 (a pair of them above U+FFFF).
 .TP
+.B dashboard
+Show the state of this server on one screen, read only.
+It reads only what
+.B status
+and
+.B list
+read: the executor's
+.B status
+and
+.B list
+answers on the admin socket, one connection at a time, each closed
+before the next is opened, and the collector's status file, the
+fetcher's and the scanner's units, the planner's warnings and the
+configuration's hash, as
+.B status
+reads them.
+It never sends
+.BR show :
+opening a procedure shows what
+.B status
+.I plan_id
+shows, so no
+.B approval_issued
+is written to the audit log.
+It shows no value that
+.BR status ,
+.B list
+and
+.B status
+.I plan_id
+do not give.
+It writes no file, does not need root, never runs
+.B sudo
+and does not approve or reject anything: for a procedure waiting for
+approval it shows the line to type after leaving the screen
+.RB ( "pezate approve \fIplan_id\fP" ,
+or
+.B "pezate approve \-\-dangerous \fIplan_id\fP"
+for the second stage, and
+.BR "pezate reject \fIplan_id\fP \-\-reason <text>" ).
+.IP
+With
+.BR \-\-plain ,
+when standard input or standard output is not a terminal, or when
+.B TERM
+is unset, empty or
+.BR dumb ,
+it prints the line form once and ends: what
+.B status
+prints, then, when the executor answered, the procedures as
+.B list
+prints them under
+.BR "== Plans ==" ,
+and under
+.B "== Waiting for approval =="
+each procedure waiting for approval with the line to type, indented by
+four spaces.
+The exit status is that of
+.BR status .
+On a terminal smaller than 80 columns by 24 rows it does the same and
+ends with the line
+.BR "The live view needs a terminal of at least 80x24." .
+A user the socket refuses gets the refusal of
+.B status
+.RB ( "pezate: cannot connect to the executor: permission denied on" ...)
+and no screen.
+.IP
+Otherwise it shows the full screen: five panes, Server (the
+.B Executor:
+and
+.B Protection level:
+lines of
+.BR status ,
+who paused, the number of warnings and the first three of them), Flow
+(the collector's last fetch and its warnings, the newest procedure's
+creation time and the planner's warnings, the executor with the numbers
+waiting and being applied, the scanner's last scan and the next runs),
+Waiting for approval (ID, PACKAGES, EXPIRES and STATE of the
+procedures in
+.B pending
+and
+.BR awaiting_second ),
+Apply and rollback (where each procedure is on its way, with a bar of
+the position only, not of how much is done) and Recent events (the
+changes this screen saw between two reads, kept in memory only), and a
+line of keys.
+It reads again every 5 seconds, or every
+.B \-\-interval
+seconds, and never begins a read before the one before it ended.
+The frame is ASCII and no colour is used: each state has its label
+.RB ( OK ,
+.BR WARN ,
+.BR STOP ,
+or
+.B \-
+for no value), and the pane in use has
+.B >
+before its title.
+When a read fails, the last values stay, marked
+.BR "(not current)" ,
+with the error and the time of the last good read.
+Every value is escaped as the other commands escape it.
+.IP
+Keys:
+.B q
+or Ctrl+C (also Ctrl+Z and Ctrl+\e) quits;
+.B r
+reads again now (at most once a second); Tab and Shift+Tab move between
+the panes; Up, Down, PgUp, PgDn, Home and End (also
+.BR k ,
+.BR j ,
+.B g
+and
+.BR G )
+move in the pane; Enter opens the procedure chosen in Waiting for
+approval;
+.B ?
+shows the help.
+No key changes the state of anything.
+The terminal is given back when it ends, also after an error; if it was
+stopped from outside (a signal) and the terminal stays in a strange
+mode, type
+.BR reset .
+.B dashboard
+has its own parser: anything else than
+.BR \-\-plain ,
+.BI \-\-interval " seconds"
+and
+.BI \-\-socket " path" ,
+each once, is refused with its usage text and exit status 2.
+.TP
 .B setup
 Start the first-time setup.
 Until the setup is done,
 .B pezate
 with no arguments does the same; once it is done,
 .B pezate
-alone prints the usage text and exits with status 2, as with no setup.
+alone opens
+.B dashboard
+when standard input and standard output are a terminal, and otherwise
+prints the usage text and exits with status 2, as with no setup.
 .B setup
 takes no arguments and no options, and comes first: with anything after
 it, or after an option such as
@@ -5289,9 +5428,10 @@ Only
 .BR integrity ,
 .BR rollback ,
 .BR keep ,
-.B hand\-off
-and
+.BR hand\-off ,
 .B check
+and
+.B dashboard
 refuse an option they do not take, every command but
 .B rollback
 refuses
@@ -5429,6 +5569,18 @@ together with
 The executor's admin socket.
 The default is
 .IR /run/pezate\-exec/admin/admin.sock .
+.TP
+.B \-\-plain
+With
+.B dashboard
+only: print the line form once instead of the full screen (see
+.BR dashboard ).
+.TP
+.BI \-\-interval " seconds"
+With
+.B dashboard
+only: the time between two reads, a whole number of seconds from 2 to
+60, in decimal digits only; the default is 5.
 .TP
 .BI \-\-reason " text"
 The reason for

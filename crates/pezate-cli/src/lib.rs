@@ -14,6 +14,7 @@
 pub mod audit;
 pub mod check;
 pub mod check_now;
+pub mod dashboard;
 pub mod default_key;
 pub mod diff;
 pub mod hand_off;

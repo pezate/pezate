@@ -1,0 +1,1435 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+
+//! `pezate dashboard [--plain] [--interval <seconds>] [--socket <path>]`:
+//! the state of this server on one screen, read only.
+//!
+//! # What it reads
+//!
+//! Only what `pezate status` and `pezate list` read: the executor's
+//! `status` and `list` answers on its admin socket, one connection at a
+//! time and each closed before the next is opened, and this command's
+//! own reads of the collector's status file, of systemd's view of the
+//! fetcher's and the scanner's units, of the planner's warnings and of
+//! the configuration's hash ([`Source::local`]). It never sends `show`
+//! (which hands out an approval record and leaves `approval_issued` in
+//! the audit log): opening a procedure shows what `pezate status
+//! <plan_id>` shows, from a new `status` answer. No new request kind and
+//! no new fact: a value neither command has is not shown.
+//!
+//! It writes no file, runs nothing as root and never runs sudo: what
+//! needs root, or a signature, is shown as one line to type after
+//! leaving the screen (`pezate approve <plan_id>` and the like).
+//!
+//! # Line form or full screen
+//!
+//! [`form`]: with `--plain`, when standard input or standard output is
+//! not a terminal, when `TERM` is unset, empty or `dumb`, the command
+//! prints the line form once and ends, with the exit status of `pezate
+//! status`: what `pezate status` prints, then the procedures as `pezate
+//! list` prints them and, for each one waiting for approval, the line to
+//! type ([`line_form`]). On a terminal smaller than 80x24 it does the
+//! same and ends with [`NARROW_LINE`].
+//!
+//! Otherwise the full screen of [`run`], drawn with pezate-term: five
+//! panes (Server, Flow, Waiting for approval, Apply and rollback, Recent
+//! events) and a line of keys. It is read again every
+//! [`INTERVAL_DEFAULT`] seconds, or `--interval` from [`INTERVAL_MIN`] to
+//! [`INTERVAL_MAX`]; a read is never begun before the one before it
+//! ended, and `r` reads at once (at most once a second). Every value is
+//! escaped by pezate-render, as the command line does, before it reaches
+//! the screen; the frame is ASCII (`+`, `-`, `|`, `->`), whatever the
+//! locale, and no colour is used: each state has its label (`OK`,
+//! `WARN`, `STOP`, `-` for no value) and the pane in use is marked with
+//! `>` before its title.
+//!
+//! Keys: `q`, Ctrl+C, Ctrl+Z and Ctrl+\
+//! end; `r` reads again now; Tab and Shift+Tab move between the panes;
+//! Up, Down (also `k`, `j`), PgUp, PgDn, Home and End (also `g`, `G`)
+//! move inside the pane; Enter opens the procedure chosen in the Waiting
+//! for approval pane; `?` shows the help. No key changes the state of
+//! anything.
+//!
+//! Recent events are only what this screen saw change between two
+//! reads; they are kept in memory and are gone when it ends.
+//!
+//! The executor's answers of this version have no count of CVEs and no
+//! restore method: the screen shows neither. The texts are English.
+//!
+//! Terminal behaviour is pezate-term's (ECMA-48, the xterm control
+//! sequences document, termios(3), console_codes(4)).
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use pezate_ipc::{AdminRequest, ExecStatus, PlanStatus, State};
+use pezate_render::heading as h;
+use pezate_render::ident;
+use pezate_term::{Device, Event, Key, Size, Term, Text, MIN_SIZE};
+use serde_json::Value;
+
+use crate::status::collector::Collector;
+use crate::status::planner;
+use crate::status::units::{self, Units};
+use crate::status::{self as st};
+
+/// The usage of `pezate dashboard`.
+pub const USAGE: &str =
+    "usage: pezate dashboard [--plain] [--interval <seconds>] [--socket <path>]";
+
+/// The options `pezate dashboard` takes.
+pub const OPTIONS: &[&str] = &["--plain", "--interval", "--socket"];
+
+/// Seconds between two reads without `--interval`.
+pub const INTERVAL_DEFAULT: u64 = 5;
+/// The shortest `--interval`: the executor serves at most three admin
+/// connections of one uid at a time, and this screen must not keep one
+/// of them busy.
+pub const INTERVAL_MIN: u64 = 2;
+/// The longest `--interval`.
+pub const INTERVAL_MAX: u64 = 60;
+/// The shortest time between two reads asked for with `r`.
+pub const REFRESH_MIN: Duration = Duration::from_secs(1);
+/// How many recent events are kept in memory.
+pub const EVENTS_KEPT: usize = 100;
+
+/// The last line of the line form on a terminal too small for the
+/// screen.
+pub const NARROW_LINE: &str = "The live view needs a terminal of at least 80x24.";
+/// The one line drawn while the terminal is too small.
+pub const TOO_SMALL: &str = "The terminal is too small: the live view needs at least 80x24.";
+
+const E_UNKNOWN_OPTION: &str = "unknown option";
+const E_INTERVAL_VALUE: &str = "--interval needs a value";
+const E_INTERVAL_RANGE: &str = "--interval is a whole number of seconds from 2 to 60";
+const E_SOCKET_VALUE: &str = "--socket needs a value";
+const E_TWICE: &str = "an option is given twice";
+const E_ARGUMENT: &str = "dashboard takes no other argument";
+
+const T_SERVER: &str = "Server";
+const T_FLOW: &str = "Flow";
+const T_WAITING: &str = "Waiting for approval ({n})";
+const T_APPLY: &str = "Apply and rollback";
+const T_EVENTS: &str = "Recent events (seen by this screen)";
+const T_HELP: &str = "Help";
+const T_PLAN: &str = "Plan {plan_id}";
+const MORE: &str = "more";
+const NOT_CURRENT: &str = "not current";
+const KEYS_MAIN: &str = "q Quit  r Refresh  Enter Open  Tab Next pane  ? Help";
+const KEYS_BACK: &str = "q Back  Up Down PgUp PgDn Scroll  ? Help";
+const UPDATED: &str = "updated {time}";
+const LEGEND: &str = "OK  WARN  STOP  - no data";
+const NOT_READ: &str = "The executor could not be read:";
+const LAST_GOOD: &str = "Last good read: {time}";
+const NEVER_GOOD: &str = "Last good read: none";
+const NO_DATA: &str = "- no data";
+const WARNINGS: &str = "Warnings: {n}";
+const CHAIN: &str = "Collector -> Planner -> Executor";
+const COLLECTOR: &str = "Collector";
+const PLANNER: &str = "Planner";
+const EXECUTOR: &str = "Executor";
+const SCANNER: &str = "Scanner";
+const NEWEST_PLAN: &str = "Newest plan: {time}";
+const NO_PLAN_YET: &str = "Newest plan: none";
+const COUNTS: &str = "Waiting: {n}  Applying: {m}";
+const H_ID: &str = "ID";
+const H_PACKAGES: &str = "PACKAGES";
+const H_EXPIRES: &str = "EXPIRES";
+const H_STATE: &str = "STATE";
+const NO_WAITING: &str = "Nothing is waiting for approval.";
+const NO_APPLYING: &str = "Nothing is being applied or rolled back.";
+const NO_EVENTS: &str = "No change seen since this screen opened.";
+const EV_NEW: &str = "new plan ({state})";
+const EV_STATE: &str = "state {from} -> {to}";
+const EV_GONE: &str = "no longer listed";
+const EV_WARN_ON: &str = "warning: {code}";
+const EV_WARN_OFF: &str = "warning cleared: {code}";
+const EV_LOST: &str = "the executor could not be read";
+const EV_BACK: &str = "the executor is read again";
+const OPEN_APPROVE: &str = "To approve it, leave this screen and type:";
+const OPEN_SECOND: &str =
+    "It waits for its second stage; to approve that, leave this screen and type:";
+const OPEN_REJECT: &str = "To reject it, type:";
+const OPEN_CHANGED: &str =
+    "This procedure changed since it was opened (now {state}). Go back and open it again.";
+const OPEN_GONE: &str = "This procedure is no longer listed. Go back.";
+const L_PLANS: &str = "Plans";
+const L_WAITING: &str = "Waiting for approval";
+const L_TYPE: &str = "To approve one, type the line under it:";
+const HELP_LINES: &[&str] = &[
+    "Keys:",
+    "  q, Ctrl+C  Quit",
+    "  r  Read again now",
+    "  Tab, Shift+Tab  Next or previous pane",
+    "  Up, Down, PgUp, PgDn, Home, End  Move in the pane",
+    "  Enter  Open the procedure chosen in Waiting for approval",
+    "  ?  This help",
+    "Labels: OK  WARN  STOP  - no data (no value read yet)",
+    "The pane in use has > before its title.",
+    "This screen only reads. Approving, rejecting and everything that needs root or a signature is done with the line it shows, typed after you leave the screen.",
+    "It does not need root and never asks for it.",
+    "Do not approve on a shared terminal or in a recorded session.",
+    "For a screen reader, or to print the state once, use: pezate dashboard --plain",
+    "If the terminal stays in a strange mode after pezate was stopped from outside, type: reset",
+];
+
+/// `english` with each `{name}` replaced by its value.
+fn fill(english: &str, values: &[(&str, &str)]) -> String {
+    pezate_i18n::subst(english, values)
+}
+
+/// The command line of `pezate dashboard`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// `--plain`: the line form.
+    pub plain: bool,
+    /// Time between two reads.
+    pub interval: Duration,
+    /// `--socket`.
+    pub socket: Option<PathBuf>,
+}
+
+/// The arguments after `dashboard`. An error for anything else than the
+/// three options, each once.
+pub fn parse(args: &[String]) -> Result<Options, &'static str> {
+    let mut o = Options {
+        plain: false,
+        interval: Duration::from_secs(INTERVAL_DEFAULT),
+        socket: None,
+    };
+    let mut seen = BTreeSet::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with('-') {
+            return Err(E_ARGUMENT);
+        }
+        if !OPTIONS.contains(&a.as_str()) {
+            return Err(E_UNKNOWN_OPTION);
+        }
+        if !seen.insert(a.as_str()) {
+            return Err(E_TWICE);
+        }
+        match a.as_str() {
+            "--plain" => o.plain = true,
+            "--interval" => {
+                let v = it.next().ok_or(E_INTERVAL_VALUE)?;
+                o.interval = Duration::from_secs(interval_of(v).ok_or(E_INTERVAL_RANGE)?);
+            }
+            _ => o.socket = Some(PathBuf::from(it.next().ok_or(E_SOCKET_VALUE)?)),
+        }
+    }
+    Ok(o)
+}
+
+/// Seconds from 2 to 60, written in decimal digits only.
+fn interval_of(v: &str) -> Option<u64> {
+    if v.is_empty() || v.len() > 2 || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: u64 = v.parse().ok()?;
+    (INTERVAL_MIN..=INTERVAL_MAX).contains(&n).then_some(n)
+}
+
+/// How the command shows the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// The full screen ([`run`]).
+    Live,
+    /// The line form, once; with `narrow`, [`NARROW_LINE`] at its end.
+    Lines {
+        /// The terminal is smaller than 80x24 (or does not tell).
+        narrow: bool,
+    },
+}
+
+/// The form, decided from the top: `--plain`; standard input and output
+/// not both a terminal; `TERM` unset, empty or `dumb`; a size under
+/// [`MIN_SIZE`] or not known (narrow); else the full screen.
+pub fn form(plain: bool, terminal: bool, term: Option<&str>, size: Option<Size>) -> Form {
+    if plain || !terminal || !matches!(term, Some(t) if !t.is_empty() && t != "dumb") {
+        return Form::Lines { narrow: false };
+    }
+    if pezate_term::can_full_screen(term, size) {
+        Form::Live
+    } else {
+        Form::Lines { narrow: true }
+    }
+}
+
+/// Whether `e`, the error of a request, says the executor's socket
+/// refused this user (the command line's sentence for EACCES and EPERM,
+/// with the group to join): the screen is not drawn then.
+pub fn access_refused(e: &str) -> bool {
+    e.starts_with("cannot connect to the executor: permission denied")
+}
+
+/// What this command reads itself, as `pezate status` does.
+#[derive(Debug, Clone, Default)]
+pub struct Local {
+    /// The collector's status file.
+    pub collector: Option<Collector>,
+    /// systemd's view of the fetcher's and the scanner's units.
+    pub units: Units,
+    /// The planner's warnings.
+    pub planner: Vec<planner::Warning>,
+    /// The sha256 of the configuration now.
+    pub config_sha256: Option<String>,
+    /// Seconds since 1970 by this machine's clock.
+    pub now: Option<i64>,
+}
+
+/// Where the screen reads from. The real one asks the executor's admin
+/// socket; tests give a fake.
+pub trait Source {
+    /// One request on a connection of its own, closed before this
+    /// returns; the answer's `result`, or the command line's error text.
+    fn call(&mut self, req: &AdminRequest) -> Result<Value, String>;
+    /// The reads of this command itself.
+    fn local(&mut self) -> Local;
+    /// A uid's user name.
+    fn name_of(&self, uid: u32) -> Option<String>;
+}
+
+/// One read.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    /// The executor's `status` and `list` answers, or the error.
+    pub exec: Result<(ExecStatus, Vec<PlanStatus>), String>,
+    /// This command's own reads.
+    pub local: Local,
+}
+
+/// One read: `status`, then (only when it was answered) `list`, one
+/// connection after the other, then this command's own reads.
+pub fn read<S: Source>(src: &mut S) -> Snapshot {
+    let local = src.local();
+    let exec = (|| {
+        let mut s: ExecStatus = serde_json::from_value(src.call(&AdminRequest::Status {})?)
+            .map_err(|_| "bad response".to_string())?;
+        st::config::add_warning(&mut s, local.config_sha256.as_deref());
+        let plans: Vec<PlanStatus> =
+            serde_json::from_value(src.call(&AdminRequest::List { state: None })?)
+                .map_err(|_| "bad response".to_string())?;
+        Ok((s, plans))
+    })();
+    Snapshot { exec, local }
+}
+
+/// A state's label: `OK`, `WARN`, `STOP` or `-` (no value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    /// Nothing to do.
+    Ok,
+    /// Worth a look.
+    Warn,
+    /// Stopped or not reached.
+    Stop,
+    /// No value read.
+    None,
+}
+
+impl Label {
+    /// The label's text.
+    pub fn text(self) -> &'static str {
+        match self {
+            Label::Ok => "OK",
+            Label::Warn => "WARN",
+            Label::Stop => "STOP",
+            Label::None => "-",
+        }
+    }
+}
+
+/// One change this screen saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// When it was seen, seconds since 1970.
+    pub at: Option<i64>,
+    /// The procedure, if it is about one.
+    pub plan: Option<String>,
+    /// The text, built from fixed words and escaped values.
+    pub text: String,
+}
+
+/// What was last read and what was seen change.
+#[derive(Debug, Clone)]
+pub struct Model {
+    good: Option<(ExecStatus, Vec<PlanStatus>)>,
+    good_at: Option<i64>,
+    failure: Option<String>,
+    local: Local,
+    events: VecDeque<Seen>,
+    seen_active: BTreeSet<String>,
+    names: BTreeMap<u32, Option<String>>,
+}
+
+/// Whether a procedure in `s` is applied or rolled back now, or stopped
+/// on its way.
+fn active(s: State) -> bool {
+    matches!(
+        s,
+        State::Approved
+            | State::Running
+            | State::Verifying
+            | State::RollingBack
+            | State::AwaitingReboot
+            | State::NeedsAttention
+    )
+}
+
+/// The ends of the two ways of a procedure, shown when this screen saw
+/// the procedure on its way.
+fn end(s: State) -> bool {
+    matches!(s, State::Done | State::RolledBack)
+}
+
+impl Default for Model {
+    fn default() -> Model {
+        Model::new()
+    }
+}
+
+impl Model {
+    /// Nothing read yet.
+    pub fn new() -> Model {
+        Model {
+            good: None,
+            good_at: None,
+            failure: None,
+            local: Local::default(),
+            events: VecDeque::new(),
+            seen_active: BTreeSet::new(),
+            names: BTreeMap::new(),
+        }
+    }
+
+    /// Take a new read: the changes since the last good read become
+    /// events. A failed read keeps the last good values.
+    pub fn update<S: Source>(&mut self, snap: Snapshot, src: &S) {
+        let now = snap.local.now;
+        self.local = snap.local;
+        match snap.exec {
+            Ok((s, plans)) => {
+                for uid in [s.paused_by_uid]
+                    .into_iter()
+                    .flatten()
+                    .chain(s.plans.iter().filter_map(|p| p.rejected_by_uid))
+                {
+                    self.names.entry(uid).or_insert_with(|| src.name_of(uid));
+                }
+                if self.failure.take().is_some() {
+                    self.push(now, None, EV_BACK.to_string());
+                }
+                if let Some((old_s, old_plans)) = self.good.take() {
+                    self.diff(now, &old_s, &old_plans, &s, &plans);
+                }
+                for p in &plans {
+                    if active(st::shown_state(p, now)) {
+                        self.seen_active.insert(p.plan_id.clone());
+                    }
+                }
+                self.good = Some((s, plans));
+                self.good_at = now;
+            }
+            Err(e) => {
+                if self.failure.is_none() && self.good.is_some() {
+                    self.push(now, None, EV_LOST.to_string());
+                }
+                self.failure = Some(e);
+            }
+        }
+    }
+
+    fn push(&mut self, at: Option<i64>, plan: Option<&str>, text: String) {
+        self.events.push_front(Seen {
+            at,
+            plan: plan.map(ident),
+            text,
+        });
+        self.events.truncate(EVENTS_KEPT);
+    }
+
+    fn diff(
+        &mut self,
+        now: Option<i64>,
+        old_s: &ExecStatus,
+        old: &[PlanStatus],
+        s: &ExecStatus,
+        new: &[PlanStatus],
+    ) {
+        let before: BTreeMap<&str, State> = old
+            .iter()
+            .map(|p| (p.plan_id.as_str(), st::shown_state(p, now)))
+            .collect();
+        let mut seen = Vec::new();
+        for p in new {
+            let to = st::shown_state(p, now);
+            let to_name = ident(&st::state_name(to));
+            match before.get(p.plan_id.as_str()) {
+                None => seen.push((p.plan_id.clone(), fill(EV_NEW, &[("state", &to_name)]))),
+                Some(from) if *from != to => seen.push((
+                    p.plan_id.clone(),
+                    fill(
+                        EV_STATE,
+                        &[("from", &ident(&st::state_name(*from))), ("to", &to_name)],
+                    ),
+                )),
+                Some(_) => {}
+            }
+        }
+        let after: BTreeSet<&str> = new.iter().map(|p| p.plan_id.as_str()).collect();
+        for id in before.keys().filter(|id| !after.contains(*id)) {
+            seen.push((id.to_string(), EV_GONE.to_string()));
+        }
+        for (id, text) in seen {
+            self.push(now, Some(&id), text);
+        }
+        let was: BTreeSet<&String> = old_s.warnings.iter().collect();
+        let is: BTreeSet<&String> = s.warnings.iter().collect();
+        for w in is.difference(&was) {
+            let text = fill(EV_WARN_ON, &[("code", &ident(w))]);
+            self.push(now, None, text);
+        }
+        for w in was.difference(&is) {
+            let text = fill(EV_WARN_OFF, &[("code", &ident(w))]);
+            self.push(now, None, text);
+        }
+    }
+
+    /// The events seen, the newest first.
+    pub fn events(&self) -> impl Iterator<Item = &Seen> {
+        self.events.iter()
+    }
+
+    /// The procedures waiting for approval, as shown at the last read:
+    /// `pending` and `awaiting_second`, not past their expiry.
+    pub fn waiting(&self) -> Vec<&PlanStatus> {
+        let now = self.local.now;
+        self.plans()
+            .iter()
+            .filter(|p| {
+                matches!(
+                    st::shown_state(p, now),
+                    State::Pending | State::AwaitingSecond
+                )
+            })
+            .collect()
+    }
+
+    /// The procedures on their way (approved to done, or rolling back),
+    /// and those this screen saw on their way that have ended.
+    pub fn applying(&self) -> Vec<&PlanStatus> {
+        let now = self.local.now;
+        self.plans()
+            .iter()
+            .filter(|p| {
+                let s = st::shown_state(p, now);
+                active(s) || (end(s) && self.seen_active.contains(&p.plan_id))
+            })
+            .collect()
+    }
+
+    fn plans(&self) -> &[PlanStatus] {
+        self.good.as_ref().map_or(&[], |(_, p)| p.as_slice())
+    }
+
+    fn plan(&self, id: &str) -> Option<&PlanStatus> {
+        self.good.as_ref().and_then(|(s, _)| st::find(s, id).ok())
+    }
+
+    /// The lines of the Server pane.
+    pub fn server_lines(&self) -> Vec<Text> {
+        let mut out = Vec::new();
+        if let Some(e) = &self.failure {
+            out.push(Text::own(&format!("{} {}", Label::Stop.text(), NOT_READ)));
+            for l in e.lines() {
+                out.push(Text::own(&format!("  {l}")));
+            }
+            out.push(Text::own(&match self.good_at {
+                Some(t) => fill(LAST_GOOD, &[("time", &ident(&pezate_ipc::utc::format(t)))]),
+                None => NEVER_GOOD.to_string(),
+            }));
+        }
+        let Some((s, _)) = &self.good else {
+            if self.failure.is_none() {
+                out.push(Text::own(NO_DATA));
+            }
+            return out;
+        };
+        let names = |uid: u32| self.names.get(&uid).cloned().flatten();
+        for l in st::head_lines(s, &names).lines() {
+            out.push(Text::own(l));
+        }
+        let codes = s.warnings.clone();
+        let label = if codes.is_empty() {
+            Label::Ok
+        } else {
+            Label::Warn
+        };
+        out.push(Text::own(&format!(
+            "{} {}",
+            label.text(),
+            fill(WARNINGS, &[("n", &codes.len().to_string())])
+        )));
+        let first: Vec<String> = codes.into_iter().take(3).collect();
+        for l in st::warning_lines_with(&first, st::held_for_review(s)).lines() {
+            out.push(Text::own(&format!("  {l}")));
+        }
+        out
+    }
+
+    /// The lines of the Flow pane.
+    pub fn flow_lines(&self) -> Vec<Text> {
+        let local = &self.local;
+        let mut out = vec![Text::own(CHAIN)];
+        // The collector: the fetcher's last run, then the collector's
+        // warnings.
+        let fetch = local.units.fetch.as_ref();
+        let cw = local
+            .collector
+            .as_ref()
+            .map_or(&[][..], |c| c.warnings.as_slice());
+        let label = match fetch {
+            None => Label::None,
+            Some(u) if !u.running() && u.exited.is_some() && u.result != "success" => Label::Stop,
+            Some(_) if !cw.is_empty() => Label::Warn,
+            Some(_) => Label::Ok,
+        };
+        out.push(Text::own(&format!(
+            "{} {}  {}: {}",
+            label.text(),
+            COLLECTOR,
+            h::LAST_FETCH,
+            units::fetch_value(&local.units)
+        )));
+        for w in cw {
+            out.push(Text::own(&format!(
+                "  {} {}",
+                Label::Warn.text(),
+                ident(w.code)
+            )));
+        }
+        // The planner: the newest procedure, then its warnings.
+        let newest = self
+            .plans()
+            .iter()
+            .filter_map(|p| {
+                let t = p.created_at.as_deref()?;
+                pezate_ipc::utc::parse(t).map(|s| (s, t))
+            })
+            .max_by_key(|(s, _)| *s)
+            .map(|(_, t)| ident(t));
+        let label = match (&self.good, local.planner.is_empty()) {
+            (None, true) => Label::None,
+            (_, false) => Label::Warn,
+            (Some(_), true) => Label::Ok,
+        };
+        let newest = match newest {
+            Some(t) => fill(NEWEST_PLAN, &[("time", &t)]),
+            None => NO_PLAN_YET.to_string(),
+        };
+        out.push(Text::own(&format!(
+            "{} {}  {newest}",
+            label.text(),
+            PLANNER
+        )));
+        for w in &local.planner {
+            out.push(Text::own(&format!(
+                "  {} {}",
+                Label::Warn.text(),
+                ident(w.code)
+            )));
+        }
+        // The executor.
+        let label = match (&self.failure, &self.good) {
+            (Some(_), _) => Label::Stop,
+            (None, None) => Label::None,
+            (None, Some((s, _))) if s.paused => Label::Warn,
+            (None, Some(_)) => Label::Ok,
+        };
+        let counts = fill(
+            COUNTS,
+            &[
+                ("n", &self.waiting().len().to_string()),
+                (
+                    "m",
+                    &self
+                        .plans()
+                        .iter()
+                        .filter(|p| active(st::shown_state(p, local.now)))
+                        .count()
+                        .to_string(),
+                ),
+            ],
+        );
+        out.push(Text::own(&format!(
+            "{} {}  {counts}",
+            label.text(),
+            EXECUTOR
+        )));
+        // The scanner, and when the timers start the next runs.
+        let scan = local.units.scan.as_ref();
+        let label = match scan {
+            None => Label::None,
+            Some(u) if !u.running() && u.exited.is_some() && u.result != "success" => Label::Stop,
+            Some(_) => Label::Ok,
+        };
+        out.push(Text::own(&format!(
+            "{} {}  {}: {}",
+            label.text(),
+            SCANNER,
+            h::LAST_SCAN,
+            units::scan_value(&local.units)
+        )));
+        for l in units::next_lines(&local.units) {
+            out.push(Text::own(&format!("  {l}")));
+        }
+        out
+    }
+
+    /// The header of the Waiting for approval pane and one line per
+    /// procedure, in the columns ID, PACKAGES, EXPIRES, STATE.
+    /// `None` for the header when nothing waits.
+    pub fn waiting_lines(&self) -> (Option<Text>, Vec<Text>) {
+        let now = self.local.now;
+        let waiting = self.waiting();
+        if waiting.is_empty() {
+            return (None, vec![Text::own(NO_WAITING)]);
+        }
+        let header = [H_ID, H_PACKAGES, H_EXPIRES, H_STATE].map(str::to_string);
+        let rows: Vec<[String; 4]> = waiting
+            .iter()
+            .map(|p| {
+                [
+                    ident(&p.plan_id),
+                    p.summary.as_deref().map_or_else(|| "-".to_string(), ident),
+                    p.expires_at
+                        .as_deref()
+                        .filter(|t| pezate_ipc::utc::parse(t).is_some())
+                        .map_or_else(|| "-".to_string(), ident),
+                    ident(&st::state_name(st::shown_state(p, now))),
+                ]
+            })
+            .collect();
+        let mut widths = header.clone().map(|h| pezate_i18n::width(&h));
+        for r in &rows {
+            for (w, c) in widths.iter_mut().zip(r) {
+                *w = (*w).max(c.len());
+            }
+        }
+        let line = |cells: &[String; 4]| {
+            let mut s = String::new();
+            for (i, (c, w)) in cells.iter().zip(widths).enumerate() {
+                s.push_str(c);
+                if i + 1 < cells.len() {
+                    s.push_str(&" ".repeat(w.saturating_sub(pezate_i18n::width(c)) + 2));
+                }
+            }
+            Text::own(&s)
+        };
+        (Some(line(&header)), rows.iter().map(line).collect())
+    }
+
+    /// One line per procedure on its way: its label, its id, the states
+    /// of its way with the one it is in between brackets, and a bar of
+    /// where it is (not of how much is done: the executor does not
+    /// tell).
+    pub fn apply_lines(&self) -> Vec<Text> {
+        const FORWARD: [State; 4] = [
+            State::Approved,
+            State::Running,
+            State::Verifying,
+            State::Done,
+        ];
+        const BACK: [State; 3] = [State::RollingBack, State::AwaitingReboot, State::RolledBack];
+        const BAR: usize = 12;
+        let now = self.local.now;
+        let applying = self.applying();
+        if applying.is_empty() {
+            return vec![Text::own(NO_APPLYING)];
+        }
+        applying
+            .iter()
+            .map(|p| {
+                let s = st::shown_state(p, now);
+                let (label, way): (Label, &[State]) = if FORWARD.contains(&s) {
+                    (Label::Ok, &FORWARD)
+                } else if BACK.contains(&s) {
+                    (Label::Warn, &BACK)
+                } else {
+                    (Label::Stop, &[State::NeedsAttention])
+                };
+                let at = way.iter().position(|w| *w == s).unwrap_or(0);
+                let names: Vec<String> = way
+                    .iter()
+                    .map(|w| {
+                        let n = st::state_name(*w);
+                        if *w == s {
+                            format!("[{n}]")
+                        } else {
+                            n
+                        }
+                    })
+                    .collect();
+                let filled = (at + 1) * BAR / way.len();
+                Text::own(&format!(
+                    "{} {}  {}  {}{}",
+                    label.text(),
+                    ident(&p.plan_id),
+                    names.join(" > "),
+                    "#".repeat(filled),
+                    "-".repeat(BAR - filled)
+                ))
+            })
+            .collect()
+    }
+
+    /// One line per event, the newest first: the time (UTC), the
+    /// procedure and what changed.
+    pub fn event_lines(&self) -> Vec<Text> {
+        if self.events.is_empty() {
+            return vec![Text::own(NO_EVENTS)];
+        }
+        self.events
+            .iter()
+            .map(|e| {
+                let at = e.at.map_or_else(|| "-".to_string(), clock);
+                match &e.plan {
+                    Some(p) => Text::own(&format!("{at}  {p}  {}", e.text)),
+                    None => Text::own(&format!("{at}  {}", e.text)),
+                }
+            })
+            .collect()
+    }
+
+    /// What opening `id` shows: the text of `pezate status <plan_id>`,
+    /// then the lines to type.
+    fn open_lines(&self, id: &str) -> Vec<Text> {
+        let Some(p) = self.plan(id) else {
+            return vec![Text::own(OPEN_GONE)];
+        };
+        let mut out: Vec<Text> = st::human_one_at(p, self.local.now)
+            .lines()
+            .map(Text::own)
+            .collect();
+        let id = ident(&p.plan_id);
+        match st::shown_state(p, self.local.now) {
+            State::Pending => {
+                out.push(Text::own(""));
+                out.push(Text::own(OPEN_APPROVE));
+                out.push(Text::own(&format!("    pezate approve {id}")));
+            }
+            State::AwaitingSecond => {
+                out.push(Text::own(""));
+                out.push(Text::own(OPEN_SECOND));
+                out.push(Text::own(&format!("    pezate approve --dangerous {id}")));
+            }
+            _ => return out,
+        }
+        out.push(Text::own(OPEN_REJECT));
+        out.push(Text::own(&format!(
+            "    pezate reject {id} --reason <text>"
+        )));
+        out
+    }
+}
+
+/// `HH:MM:SSZ` of a time.
+fn clock(t: i64) -> String {
+    let f = pezate_ipc::utc::format(t);
+    f.get(11..).map_or(f.clone(), str::to_string)
+}
+
+/// The line form after what `pezate status` printed: the procedures as
+/// `pezate list` prints them, then those waiting for approval, each with
+/// the line to type.
+pub fn line_form(plans: &[PlanStatus], now: Option<i64>) -> String {
+    use std::fmt::Write as _;
+    let mut o = String::new();
+    let _ = writeln!(o, "\n== {} ==", L_PLANS);
+    o.push_str(&crate::list::human_default_at(plans, now));
+    let _ = writeln!(o, "\n== {} ==", L_WAITING);
+    let waiting: Vec<&PlanStatus> = plans
+        .iter()
+        .filter(|p| {
+            matches!(
+                st::shown_state(p, now),
+                State::Pending | State::AwaitingSecond
+            )
+        })
+        .collect();
+    if waiting.is_empty() {
+        let _ = writeln!(o, "{}", NO_WAITING);
+        return o;
+    }
+    let _ = writeln!(o, "{}", L_TYPE);
+    for p in waiting {
+        let id = ident(&p.plan_id);
+        let summary = p.summary.as_deref().map_or_else(|| "-".to_string(), ident);
+        let state = st::shown_state(p, now);
+        let _ = writeln!(o, "  {id}  {summary}  {}", ident(&st::state_name(state)));
+        if state == State::AwaitingSecond {
+            let _ = writeln!(o, "    pezate approve --dangerous {id}");
+        } else {
+            let _ = writeln!(o, "    pezate approve {id}");
+        }
+    }
+    o
+}
+
+/// The panes, in the order Tab goes through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    /// Server.
+    Server = 0,
+    /// Flow.
+    Flow = 1,
+    /// Waiting for approval.
+    Waiting = 2,
+    /// Apply and rollback.
+    Apply = 3,
+    /// Recent events.
+    Events = 4,
+}
+
+const PANES: [Pane; 5] = [
+    Pane::Server,
+    Pane::Flow,
+    Pane::Waiting,
+    Pane::Apply,
+    Pane::Events,
+];
+
+#[derive(Debug, Clone)]
+enum Screen {
+    Main,
+    Open {
+        id: String,
+        state: Option<State>,
+        lines: Vec<Text>,
+        banner: Option<String>,
+        top: usize,
+    },
+    Help {
+        top: usize,
+    },
+}
+
+/// What a key asks of the loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Nothing more than drawing again.
+    None,
+    /// End.
+    Quit,
+    /// Read again now.
+    Refresh,
+    /// Read again, then open this procedure.
+    Open(String),
+}
+
+/// The state of the screen: the model, the pane in use, the place in
+/// each pane and what is open.
+#[derive(Debug, Clone)]
+pub struct App {
+    /// What was read.
+    pub model: Model,
+    screen: Screen,
+    focus: Pane,
+    tops: [usize; 5],
+    selected: usize,
+    heights: [usize; 5],
+    open_height: usize,
+}
+
+/// A row of a pane's content: `text` padded to `width` columns.
+fn padded(text: &Text, width: usize) -> String {
+    format!(
+        "{}{}",
+        text.as_str(),
+        " ".repeat(width.saturating_sub(text.cols()))
+    )
+}
+
+/// A border section of `len` columns: `- <title> ---`, or dashes when
+/// the title does not fit.
+fn border_part(title: &str, len: usize) -> String {
+    let w = pezate_i18n::width(title);
+    if title.is_empty() || w + 3 > len {
+        return "-".repeat(len);
+    }
+    format!("- {title} {}", "-".repeat(len - w - 3))
+}
+
+/// `rows` wrapped to `width`.
+fn wrapped(rows: &[Text], width: usize) -> Vec<Text> {
+    rows.iter().flat_map(|r| r.wrap(width)).collect()
+}
+
+/// The window of `rows` from `top`, `h` rows, padded with empty rows.
+fn window(rows: &[Text], top: usize, h: usize) -> Vec<Text> {
+    let mut out: Vec<Text> = rows.iter().skip(top).take(h).cloned().collect();
+    while out.len() < h {
+        out.push(Text::own(""));
+    }
+    out
+}
+
+impl App {
+    /// A screen showing `model`.
+    pub fn new(model: Model) -> App {
+        App {
+            model,
+            screen: Screen::Main,
+            focus: Pane::Waiting,
+            tops: [0; 5],
+            selected: 0,
+            heights: [1; 5],
+            open_height: 1,
+        }
+    }
+
+    /// The pane in use.
+    pub fn focus(&self) -> Pane {
+        self.focus
+    }
+
+    /// The procedure chosen in the Waiting for approval pane.
+    pub fn selected(&self) -> Option<String> {
+        self.model
+            .waiting()
+            .get(self.selected)
+            .map(|p| p.plan_id.clone())
+    }
+
+    /// Whether a procedure is open.
+    pub fn is_open(&self) -> bool {
+        matches!(self.screen, Screen::Open { .. })
+    }
+
+    /// Open `id` (after a new read).
+    pub fn open(&mut self, id: String) {
+        let lines = self.model.open_lines(&id);
+        let state = self
+            .model
+            .plan(&id)
+            .map(|p| st::shown_state(p, self.model.local.now));
+        self.screen = Screen::Open {
+            id,
+            state,
+            lines,
+            banner: None,
+            top: 0,
+        };
+    }
+
+    /// After a read: keep the choice in range.
+    pub fn after_read(&mut self) {
+        let n = self.model.waiting().len();
+        self.selected = self.selected.min(n.saturating_sub(1));
+    }
+
+    /// Handle one key.
+    pub fn key(&mut self, k: Key) -> Action {
+        if matches!(k, Key::Ctrl('c' | 'z' | '\\')) {
+            return Action::Quit;
+        }
+        match &mut self.screen {
+            Screen::Main => self.main_key(k),
+            Screen::Open { top, .. } | Screen::Help { top } => {
+                let h = self.open_height;
+                match k {
+                    Key::Char('q') | Key::Esc | Key::Backspace => self.screen = Screen::Main,
+                    Key::Char('?') => self.screen = Screen::Help { top: 0 },
+                    // Put back in range when drawn.
+                    k => scroll(top, k, usize::MAX / 2, h),
+                }
+                Action::None
+            }
+        }
+    }
+
+    fn main_key(&mut self, k: Key) -> Action {
+        let i = self.focus as usize;
+        match k {
+            Key::Char('q') => return Action::Quit,
+            Key::Char('r') => return Action::Refresh,
+            Key::Char('?') => self.screen = Screen::Help { top: 0 },
+            Key::Tab => self.focus = PANES[(i + 1) % PANES.len()],
+            Key::BackTab => self.focus = PANES[(i + PANES.len() - 1) % PANES.len()],
+            Key::Enter if self.focus == Pane::Waiting => {
+                if let Some(id) = self.selected() {
+                    return Action::Open(id);
+                }
+            }
+            k if self.focus == Pane::Waiting => {
+                let n = self.model.waiting().len();
+                let h = self.heights[i].max(1);
+                let last = n.saturating_sub(1);
+                self.selected = match k {
+                    Key::Up | Key::Char('k') => self.selected.saturating_sub(1),
+                    Key::Down | Key::Char('j') => (self.selected + 1).min(last),
+                    Key::PageUp => self.selected.saturating_sub(h),
+                    Key::PageDown => (self.selected + h).min(last),
+                    Key::Home | Key::Char('g') => 0,
+                    Key::End | Key::Char('G') => last,
+                    _ => self.selected,
+                };
+            }
+            k => {
+                let h = self.heights[i].max(1);
+                // The content is wrapped when drawn; the top is put
+                // back in range there.
+                scroll(&mut self.tops[i], k, usize::MAX / 2, h);
+            }
+        }
+        Action::None
+    }
+
+    /// A read happened: an open procedure that changed or went away is
+    /// said so on its first line, and its content stays as it was.
+    pub fn check_open(&mut self) {
+        let now = self.model.local.now;
+        if let Screen::Open {
+            id, state, banner, ..
+        } = &mut self.screen
+        {
+            let current = self.model.plan(id).map(|p| st::shown_state(p, now));
+            if current == *state {
+                return;
+            }
+            *banner = Some(match current {
+                Some(s) => fill(OPEN_CHANGED, &[("state", &ident(&st::state_name(s)))]),
+                None => OPEN_GONE.to_string(),
+            });
+        }
+    }
+
+    /// The rows of the screen for `size`, and where the cursor is.
+    pub fn render(&mut self, size: Size, updated: Option<i64>) -> (Vec<Text>, Option<(u16, u16)>) {
+        let (cols, rows) = (usize::from(size.cols), usize::from(size.rows));
+        if size.cols < MIN_SIZE.cols || size.rows < MIN_SIZE.rows {
+            return (self.too_small(cols, rows), None);
+        }
+        match self.screen.clone() {
+            Screen::Main => self.render_main(cols, rows, updated),
+            Screen::Open {
+                id,
+                lines,
+                banner,
+                top,
+                ..
+            } => {
+                let title = fill(T_PLAN, &[("plan_id", &ident(&id))]);
+                let lines: Vec<Text> = banner.iter().map(|b| Text::own(b)).chain(lines).collect();
+                let (out, top) = self.render_page(cols, rows, &title, &lines, top);
+                if let Screen::Open { top: t, .. } = &mut self.screen {
+                    *t = top;
+                }
+                (out, None)
+            }
+            Screen::Help { top } => {
+                let lines: Vec<Text> = HELP_LINES.iter().map(|l| Text::own(l)).collect();
+                let (out, top) = self.render_page(cols, rows, T_HELP, &lines, top);
+                self.screen = Screen::Help { top };
+                (out, None)
+            }
+        }
+    }
+
+    fn too_small(&self, cols: usize, rows: usize) -> Vec<Text> {
+        let lines = Text::own(TOO_SMALL).wrap(cols.max(2));
+        let start = rows.saturating_sub(lines.len()) / 2;
+        let mut out = vec![Text::own(""); start];
+        for l in lines.into_iter().take(rows.saturating_sub(start)) {
+            let pad = cols.saturating_sub(l.cols()) / 2;
+            out.push(Text::own(&format!("{}{}", " ".repeat(pad), l.as_str())));
+        }
+        out
+    }
+
+    fn render_page(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        title: &str,
+        lines: &[Text],
+        top: usize,
+    ) -> (Vec<Text>, usize) {
+        let w = cols - 4;
+        let h = rows - 3;
+        self.open_height = h;
+        let content = wrapped(lines, w);
+        let top = top.min(content.len().saturating_sub(h));
+        let more = top + h < content.len();
+        let title = if more {
+            format!("{title} ({})", MORE)
+        } else {
+            title.to_string()
+        };
+        let mut out = vec![Text::own(&format!("+{}+", border_part(&title, cols - 2)))];
+        for r in window(&content, top, h) {
+            out.push(Text::own(&format!("| {} |", padded(&r, w))));
+        }
+        out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
+        out.push(self.key_line(cols, KEYS_BACK, None));
+        (out, top)
+    }
+
+    fn key_line(&self, cols: usize, keys: &str, updated: Option<i64>) -> Text {
+        let mut right = String::new();
+        if let Some(t) = updated {
+            right = fill(UPDATED, &[("time", &clock(t))]);
+        }
+        let legend = LEGEND;
+        let keys_w = pezate_i18n::width(keys) + 1;
+        if cols > usize::from(MIN_SIZE.cols)
+            && keys_w + pezate_i18n::width(legend) + pezate_i18n::width(&right) + 4 <= cols
+        {
+            right = format!("{legend}    {right}");
+        }
+        let right_w = pezate_i18n::width(&right);
+        if keys_w + right_w + 1 > cols {
+            right.clear();
+        }
+        let gap = cols.saturating_sub(keys_w + pezate_i18n::width(&right));
+        let line = format!(" {keys}{}{right}", " ".repeat(gap));
+        Text::own(line.trim_end())
+    }
+
+    fn heights_for(rows: usize) -> [usize; 4] {
+        // Server and Flow, Waiting, Apply, Events: 5, 5, 4 and 4 rows on
+        // 24 rows; more rows are shared out.
+        let extra = rows - 24;
+        let q = extra / 4;
+        [5 + q, 5 + q, 4 + q, 4 + extra - 3 * q]
+    }
+
+    fn render_main(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        updated: Option<i64>,
+    ) -> (Vec<Text>, Option<(u16, u16)>) {
+        let [sf, wh, ah, eh] = Self::heights_for(rows);
+        let full = cols - 4;
+        let left = (cols - 7) / 2;
+        let right = cols - 7 - left;
+        let stale = self.model.failure.is_some();
+        let focus = self.focus;
+        let title = |pane: Pane, text: String, more: bool| {
+            let mut t = String::new();
+            if focus == pane {
+                t.push_str("> ");
+            }
+            t.push_str(&text);
+            if stale && pane != Pane::Server && pane != Pane::Events {
+                t.push_str(&format!(" ({})", NOT_CURRENT));
+            }
+            if more {
+                t.push_str(&format!(" ({})", MORE));
+            }
+            t
+        };
+        let mut out = Vec::new();
+        let mut cursor = None;
+
+        // Server and Flow, side by side.
+        let server = wrapped(&self.model.server_lines(), left);
+        let flow = wrapped(&self.model.flow_lines(), right);
+        let st_top = self.clamp(Pane::Server, server.len(), sf);
+        let fl_top = self.clamp(Pane::Flow, flow.len(), sf);
+        out.push(Text::own(&format!(
+            "+{}+{}+",
+            border_part(
+                &title(Pane::Server, T_SERVER.into(), st_top + sf < server.len()),
+                left + 2
+            ),
+            border_part(
+                &title(Pane::Flow, T_FLOW.into(), fl_top + sf < flow.len()),
+                right + 2
+            ),
+        )));
+        for (l, r) in window(&server, st_top, sf)
+            .iter()
+            .zip(window(&flow, fl_top, sf))
+        {
+            out.push(Text::own(&format!(
+                "| {} | {} |",
+                padded(l, left),
+                padded(&r, right)
+            )));
+        }
+
+        // Waiting for approval: the header stays, the procedures scroll
+        // and the chosen one stays in view.
+        let (header, plans) = self.model.waiting_lines();
+        let n = self.model.waiting().len();
+        let mut content = Vec::new();
+        let mut starts = Vec::new();
+        for (i, p) in plans.iter().enumerate() {
+            let mark = if header.is_some() && i == self.selected && self.focus == Pane::Waiting {
+                "> "
+            } else {
+                "  "
+            };
+            starts.push(content.len());
+            for (j, r) in p.wrap(full - 2).into_iter().enumerate() {
+                let m = if j == 0 { mark } else { "  " };
+                content.push(Text::own(&format!("{m}{}", r.as_str())));
+            }
+        }
+        let head_rows: Vec<Text> = header
+            .map(|h| {
+                h.wrap(full - 2)
+                    .into_iter()
+                    .map(|r| Text::own(&format!("  {}", r.as_str())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let body_h = wh.saturating_sub(head_rows.len()).max(1);
+        self.heights[Pane::Waiting as usize] = body_h;
+        let mut top = self.tops[Pane::Waiting as usize];
+        if let Some(&s) = starts.get(self.selected) {
+            if s < top {
+                top = s;
+            } else if s >= top + body_h {
+                top = s + 1 - body_h;
+            }
+        }
+        top = top.min(content.len().saturating_sub(body_h));
+        self.tops[Pane::Waiting as usize] = top;
+        let wtitle = fill(T_WAITING, &[("n", &n.to_string())]);
+        out.push(Text::own(&format!(
+            "+{}+",
+            border_part(
+                &title(Pane::Waiting, wtitle, top + body_h < content.len()),
+                cols - 2
+            )
+        )));
+        for r in head_rows.iter().take(wh) {
+            out.push(Text::own(&format!("| {} |", padded(r, full))));
+        }
+        let shown = wh - head_rows.len().min(wh);
+        for (k, r) in window(&content, top, shown).iter().enumerate() {
+            if self.focus == Pane::Waiting && starts.get(self.selected) == Some(&(top + k)) {
+                let row = out.len();
+                cursor = Some((u16::try_from(row).unwrap_or(0), 2));
+            }
+            out.push(Text::own(&format!("| {} |", padded(r, full))));
+        }
+
+        // Apply and rollback, then Recent events.
+        for (pane, text, lines, h) in [
+            (Pane::Apply, T_APPLY, self.model.apply_lines(), ah),
+            (Pane::Events, T_EVENTS, self.model.event_lines(), eh),
+        ] {
+            let content = wrapped(&lines, full);
+            let top = self.clamp(pane, content.len(), h);
+            out.push(Text::own(&format!(
+                "+{}+",
+                border_part(&title(pane, text.into(), top + h < content.len()), cols - 2)
+            )));
+            for r in window(&content, top, h) {
+                out.push(Text::own(&format!("| {} |", padded(&r, full))));
+            }
+        }
+        out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
+        out.push(self.key_line(cols, KEYS_MAIN, updated));
+        (out, cursor)
+    }
+
+    /// Put the top of `pane` back in range for `len` rows shown `h` at a
+    /// time; remember `h`.
+    fn clamp(&mut self, pane: Pane, len: usize, h: usize) -> usize {
+        let i = pane as usize;
+        self.heights[i] = h;
+        self.tops[i] = self.tops[i].min(len.saturating_sub(h));
+        self.tops[i]
+    }
+}
+
+/// Move `top` by the key `k` in `n` rows shown `h` at a time.
+fn scroll(top: &mut usize, k: Key, n: usize, h: usize) {
+    let last = n.saturating_sub(h);
+    *top = match k {
+        Key::Up | Key::Char('k') => top.saturating_sub(1),
+        Key::Down | Key::Char('j') => (*top + 1).min(last),
+        Key::PageUp => top.saturating_sub(h),
+        Key::PageDown | Key::Char(' ') => (*top + h).min(last),
+        Key::Home | Key::Char('g') => 0,
+        Key::End | Key::Char('G') => last,
+        _ => *top,
+    };
+}
+
+/// The full screen on `dev` until a key ends it or the terminal goes
+/// away; `first` is the read made before it. `now` is the clock the
+/// reads are timed by (the device's in tests). Gives the device back
+/// after giving the terminal back.
+pub fn run<D: Device, S: Source>(
+    dev: D,
+    src: &mut S,
+    first: Snapshot,
+    interval: Duration,
+    mut now: impl FnMut() -> Instant,
+) -> io::Result<D> {
+    let mut term = Term::enter(dev)?;
+    let mut model = Model::new();
+    model.update(first, &*src);
+    let mut app = App::new(model);
+    app.after_read();
+    let mut last_read = now();
+    let mut next = last_read + interval;
+    paint(&mut term, &mut app)?;
+    loop {
+        let left = next.saturating_duration_since(now());
+        let mut read_now = left.is_zero();
+        let mut open = None;
+        if !read_now {
+            match term.next_event(Some(left))? {
+                Event::Timeout | Event::Paste(_) => {}
+                Event::Closed => break,
+                Event::Resize(_) => {}
+                Event::Key(k) => match app.key(k) {
+                    Action::Quit => break,
+                    Action::None => {}
+                    Action::Refresh => read_now = now().duration_since(last_read) >= REFRESH_MIN,
+                    Action::Open(id) => {
+                        read_now = true;
+                        open = Some(id);
+                    }
+                },
+            }
+            read_now |= next.saturating_duration_since(now()).is_zero();
+        }
+        if read_now {
+            let snap = read(src);
+            app.model.update(snap, &*src);
+            app.after_read();
+            app.check_open();
+            last_read = now();
+            next = last_read + interval;
+        }
+        if let Some(id) = open {
+            app.open(id);
+        }
+        paint(&mut term, &mut app)?;
+    }
+    Ok(term.hand_back()?.into_device())
+}
+
+fn paint<D: Device>(term: &mut Term<D>, app: &mut App) -> io::Result<()> {
+    let Some(size) = term.size() else {
+        return Ok(());
+    };
+    let updated = app.model.good_at;
+    let (rows, cursor) = app.render(size, updated);
+    term.paint(&rows, cursor)
+}
+
+#[cfg(test)]
+#[path = "dashboard_tests.rs"]
+mod tests;

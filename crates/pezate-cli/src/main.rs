@@ -19,6 +19,7 @@
 //! pezate check [--json]
 //! pezate audit [--json] [--prev-head <file>:<seq>:<hash>]
 //! pezate audit --planner <plan_id|plan_hash> [--json]
+//! pezate dashboard [--plain] [--interval <seconds>]
 //! pezate --version
 //! pezate setup
 //! pezate
@@ -26,8 +27,10 @@
 //!
 //! Until the first-time setup is done, `pezate` with no arguments starts
 //! it, as `pezate setup` does: see [`pezate_cli::setup`]. Once it is done,
-//! `pezate` alone prints the usage as before, and `pezate setup` prints
-//! that a configuration exists.
+//! `pezate` alone opens `pezate dashboard` when standard input and output
+//! are a terminal ([`pezate_cli::dashboard`]) and prints the usage as
+//! before otherwise, and `pezate setup` prints that a configuration
+//! exists.
 //!
 //! Common option: `--socket <path>` (default `/run/pezate-exec/admin/admin.sock`).
 //!
@@ -91,6 +94,7 @@ const USAGE: &str = "usage:
   pezate check [--json]
   pezate audit [--json] [--prev-head <file>:<seq>:<hash>]
   pezate audit --planner <plan_id|plan_hash> [--json]
+  pezate dashboard [--plain] [--interval <seconds>]
   pezate --version
   pezate setup
   pezate help
@@ -1295,7 +1299,10 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
     use pezate_cli::setup::{self as s, Entry};
     let paths = s::Paths::production();
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    match s::decide(typed_setup, s::marker(&paths.marker, paths.owner), terminal) {
+    let mark = s::marker(&paths.marker, paths.owner);
+    match s::decide(typed_setup, mark, terminal) {
+        // After the setup, on a terminal: the dashboard.
+        Entry::Usage if terminal && mark == s::Mark::Done => dashboard(Vec::new()),
         Entry::Usage => {
             eprintln!("pezate: no command\n{USAGE}");
             ExitCode::from(2)
@@ -1359,6 +1366,120 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
     }
 }
 
+/// What `pezate dashboard` reads: the executor's admin socket, one
+/// request per connection ([`call`]), and the same files and units as
+/// `pezate status`.
+struct DashboardSource {
+    socket: PathBuf,
+}
+
+impl pezate_cli::dashboard::Source for DashboardSource {
+    fn call(&mut self, req: &AdminRequest) -> Result<serde_json::Value, String> {
+        call(&self.socket, req)
+    }
+
+    fn local(&mut self) -> pezate_cli::dashboard::Local {
+        let collector = status::collector::load();
+        let mut units = status::units::query();
+        units.fetch_idle = status::units::fetch_idle(
+            units.fetch.as_ref(),
+            collector
+                .status
+                .as_ref()
+                .and_then(|s| s.fetch_last_run.as_ref()),
+        );
+        pezate_cli::dashboard::Local {
+            planner: status::planner::warnings(&status::planner::load()),
+            collector: Some(collector),
+            units,
+            config_sha256: current_config(),
+            now: status::now(),
+        }
+    }
+
+    fn name_of(&self, uid: u32) -> Option<String> {
+        status::who::name_of(std::path::Path::new(status::who::PASSWD), uid)
+    }
+}
+
+/// `pezate dashboard` ([`pezate_cli::dashboard`]): the full screen on a
+/// terminal of at least 80x24, else the line form once: what `pezate
+/// status` prints, the procedures and the lines to type, with the exit
+/// status of `pezate status`. A user the socket refuses gets the
+/// refusal line of `status` and no screen. It has its own parser, as
+/// `audit` has.
+fn dashboard(rest: Vec<String>) -> ExitCode {
+    use pezate_cli::dashboard as d;
+    let o = match d::parse(&rest) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("pezate: {e}\n{}", d::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    let socket = o
+        .socket
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET));
+    let as_status = Args {
+        command: "status".into(),
+        socket: Some(socket.clone()),
+        ..Args::default()
+    };
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let size = rustix::termios::tcgetwinsize(std::io::stdout())
+        .ok()
+        .map(|w| pezate_term::Size {
+            cols: w.ws_col,
+            rows: w.ws_row,
+        });
+    let term = std::env::var("TERM").ok();
+    let mut narrow = false;
+    match d::form(o.plain, terminal, term.as_deref(), size) {
+        d::Form::Lines { narrow: n } => narrow = n,
+        d::Form::Live => {
+            let mut src = DashboardSource {
+                socket: socket.clone(),
+            };
+            let first = d::read(&mut src);
+            if let Err(e) = &first.exec {
+                if d::access_refused(e) {
+                    eprintln!("pezate: {e}");
+                    return ExitCode::from(exit_status(&as_status, e));
+                }
+            }
+            // Not the same terminal after all: the line form.
+            if let Ok(tty) = pezate_term::Tty::stdio() {
+                return match d::run(tty, &mut src, first, o.interval, std::time::Instant::now) {
+                    Ok(_) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("pezate: {e}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+        }
+    }
+    let r = show_status(&as_status, &socket);
+    if r.is_ok() {
+        if let Ok(plans) =
+            call::<Vec<pezate_ipc::PlanStatus>>(&socket, &AdminRequest::List { state: None })
+        {
+            print!("{}", d::line_form(&plans, status::now()));
+        }
+    }
+    if narrow {
+        println!("{}", d::NARROW_LINE);
+    }
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("pezate: {e}");
+            ExitCode::from(exit_status(&as_status, &e))
+        }
+    }
+}
+
 /// `setup` after an option (`pezate --socket x setup`): the command
 /// must come first and `setup` takes no options, so this is a wrong
 /// command line (exit 2), not an unknown command.
@@ -1390,6 +1511,9 @@ fn main() -> ExitCode {
     let first = all.next();
     if first.as_deref() == Some("audit") {
         return audit(all.collect());
+    }
+    if first.as_deref() == Some("dashboard") {
+        return dashboard(all.collect());
     }
     // Not in the help: install_pezate.sh's next steps in a language.
     if first.as_deref() == Some("install-message") {
