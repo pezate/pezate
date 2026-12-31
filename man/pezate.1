@@ -2697,13 +2697,19 @@ when
 and
 .B pezate\-scan.timer
 next start the fetcher and the scanner, a UTC time (the timer's
-.BR NextElapseUSecRealtime ,
-read in the same
-.B "systemctl show"
-as the units above; the scanner's random delay is already in it).
+.B NextElapseUSecRealtime
+property, read with one
+.B "/usr/bin/busctl get\-property"
+for each timer, by the timer's fixed object path; the scanner's random
+delay is already in it).
+Only the answer
+.BI "t " microseconds
+is used.
 A line is left out when its timer is not loaded or not active, has no
-next start, or could not be read; that is not an error, and the exit
-status does not change.
+calendar start, or could not be read (also when
+.B busctl
+is missing); that is not an error, and the exit status does not
+change.
 With
 .BR \-\-json ,
 .B next_fetch

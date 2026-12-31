@@ -1193,6 +1193,7 @@ fn the_next_start_lines_are_documented() {
         units::FETCH_TIMER,
         units::SCAN_TIMER,
         "NextElapseUSecRealtime",
+        units::BUSCTL,
     ] {
         assert!(commands.contains(w), "{w}");
     }
