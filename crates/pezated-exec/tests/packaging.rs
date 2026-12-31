@@ -1157,10 +1157,16 @@ fn collector_unit_has_no_network() {
         key(u, "StartLimitBurst"),
         key(FETCH_UNIT, "StartLimitBurst")
     );
-    assert_eq!(key(u, "RestrictAddressFamilies"), ["AF_UNIX"]);
+    // No socket family at all, and the system bus socket hidden as well
+    // (PrivateNetwork=yes does not cover a socket reached by a path).
+    assert_eq!(key(u, "RestrictAddressFamilies"), ["none"]);
     assert_eq!(key(u, "IPAddressDeny"), ["any"]);
     assert_eq!(key(u, "PrivateNetwork"), ["yes"]);
     assert!(key(u, "IPAddressAllow").is_empty());
+    assert_eq!(
+        key(u, "InaccessiblePaths"),
+        ["-/run/dbus/system_bus_socket -/var/run/dbus/system_bus_socket"]
+    );
     assert!(has(u, "NoNewPrivileges=yes"));
     assert!(has(u, "CapabilityBoundingSet="));
     let exec = key(u, "ExecStart");
@@ -2001,7 +2007,8 @@ fn scanner_units() {
     assert_eq!(key(u, "ProtectHome"), ["read-only"]);
     assert!(key(u, "PrivateUsers").is_empty(), "owners must stay real");
     assert_eq!(key(u, "PrivateNetwork"), ["yes"]);
-    assert_eq!(key(u, "RestrictAddressFamilies"), ["AF_UNIX"]);
+    // No socket family at all: the ELF parser child uses pipes.
+    assert_eq!(key(u, "RestrictAddressFamilies"), ["none"]);
     assert_eq!(key(u, "SystemCallFilter"), ["@system-service"]);
     assert_eq!(key(u, "MemoryMax").len(), 1);
     assert_eq!(key(u, "TasksMax").len(), 1);

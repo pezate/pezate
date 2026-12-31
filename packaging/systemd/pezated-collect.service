@@ -54,6 +54,11 @@ ReadWritePaths=/var/lib/pezate-collect
 # this unit writes nothing below /run.
 ReadOnlyPaths=/run
 ProtectHome=yes
+# It never reaches the system bus: no socket family is allowed (below),
+# and the bus socket is hidden as well, since PrivateNetwork=yes does not
+# cover a socket reached by a path. "-": no error where a path does not
+# exist.
+InaccessiblePaths=-/run/dbus/system_bus_socket -/var/run/dbus/system_bus_socket
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectProc=invisible
@@ -62,8 +67,11 @@ ProcSubset=pid
 # Network: none, and it stays so: fetching is pezate-fetch.service's job,
 # so that the parser never runs with a network. The kernel enforces it
 # here, since a dependency check cannot see the standard library's
-# sockets.
-RestrictAddressFamilies=AF_UNIX
+# sockets. It opens no socket of any family, not even AF_UNIX (no
+# child, no syslog(3), no name service lookup), so socket(2) is refused
+# for all of them; journald gets the stdout and stderr systemd opened.
+# "none" needs systemd 249 or newer; the package depends on 252.
+RestrictAddressFamilies=none
 IPAddressDeny=any
 PrivateNetwork=yes
 

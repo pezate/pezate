@@ -65,7 +65,12 @@ PrivateNetwork=yes
 # No PrivateUsers=: it would map every owner it checks to nobody.
 ProtectProc=invisible
 ProcSubset=pid
-RestrictAddressFamilies=AF_UNIX
+# It opens no socket of any family, not even AF_UNIX (its ELF parser
+# child talks over pipes; no syslog(3), no name service lookup), so
+# socket(2) is refused for all of them and the system bus and the other
+# path sockets cannot be reached. "none" needs systemd 249 or newer; the
+# package depends on 252.
+RestrictAddressFamilies=none
 
 NoNewPrivileges=yes
 CapabilityBoundingSet=
