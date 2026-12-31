@@ -113,6 +113,10 @@ impl SetupSystem for Real {
         std::env::var_os(from_setup::LOCK_FD_ENV)
     }
 
+    fn review_nonce(&self) -> Result<[u8; 32], ()> {
+        from_setup::real::random_bytes()
+    }
+
     fn sudo_uid_env(&self) -> Option<std::ffi::OsString> {
         std::env::var_os("SUDO_UID")
     }

@@ -107,9 +107,24 @@
 //!     question (`tcflush(TCIFLUSH)`), and the last question drops again
 //!     what is typed in the first [`QUIET_BEFORE_READ`] after it is on
 //!     the screen. Any other answer, a line the end of input cuts before
-//!     its newline, or the end of input, writes nothing (`declined`);
+//!     its newline, or the end of input, writes nothing (`declined`).
+//!     Before the screen, the files this run writes are taken as one
+//!     value, and so is everything under `/etc/pezate` with the polkit
+//!     rules in place ([`review`]); both are made again in item 11.
+//!     When the launcher left a draw-only role running
+//!     ([`SetupSystem::draw_role`]; never in this version) and there is
+//!     no proposal of the setup's own to ask, the screen is not shown
+//!     by this program: it goes to the role as one review with that
+//!     value as its check value, exactly one answer is read, the role
+//!     is stopped, and root prints its own few lines and asks once,
+//!     where only `y` writes ([`review`], which names every refusal);
 //! 11. turns off `ISIG` on the terminal, checks the base hash and the
-//!     marker again, then writes, each atomically: the AI key
+//!     marker again, reads the polkit rules again, and refuses unless
+//!     the files to write and everything under `/etc/pezate` with those
+//!     rules are what they were before the screen
+//!     (`config_changed_since_setup` with the detail `since_review`;
+//!     in the record, under the step `rules_read`); then writes, each
+//!     atomically: the AI key
 //!     `ai.d/api-key` (root:root 0600, checked after the write; put back
 //!     as it was if a later step fails), `signers.d/<name>.pub` (root
 //!     0644; `signers.d` made 0755 if missing, and taken away again,
@@ -193,7 +208,7 @@
 //! Behaviour taken from the manual pages only: flock(2), open(2),
 //! fstat(2), fstatat(2), statfs(2), termios(3), prctl(2), setrlimit(2),
 //! proc_locks(5), syslog(3) (the priority prefix of a message to
-//! `/dev/log`). snapper is looked at as a file ([`real::program_ok`])
+//! `/dev/log`), random(4), readlink(2), getdents(2) through readdir(3). snapper is looked at as a file ([`real::program_ok`])
 //! and run only by the snapper step after the group
 //! ([`crate::setup_snapper`], which names the manual pages it follows);
 //! systemctl only by the restart ([`crate::setup_restart`], likewise).
@@ -220,6 +235,8 @@ use crate::{
     check_config_mode, fsio, host_warnings, open_dir_or, parse_config, prepare, read_config_file,
     snapshot_warnings, write_prepared_counted, Error, Options, Paths, System, Warning,
 };
+
+pub mod review;
 
 /// The snapper program whose presence offers Protect-1
 /// ([`SetupSystem::snapper_installed`]); the executor's path.
@@ -577,6 +594,18 @@ pub trait SetupSystem: System {
     }
     /// Open the terminal (`/dev/tty`).
     fn terminal(&self) -> Result<Box<dyn Terminal>, ()>;
+    /// 32 random bytes for this run ([`review::Nonce`]), from the
+    /// kernel's generator. `Err` when they cannot be had; the default,
+    /// so that a system which gives none writes nothing.
+    fn review_nonce(&self) -> Result<[u8; 32], ()> {
+        Err(())
+    }
+    /// The draw-only role the launcher left running, once; `None` when
+    /// there is none, the default. Then the root screen is shown by
+    /// this program itself, in line form.
+    fn draw_role(&self) -> Option<Box<dyn review::DrawRole>> {
+        None
+    }
     /// Send one record line to the system log.
     fn audit(&self, line: &str) -> Result<(), ()>;
     /// The process id, as `/proc/locks` shows it.
@@ -2309,6 +2338,9 @@ struct Writes<'a> {
     approver: Option<&'a ApproverPlan>,
     /// The snapper step, when there is one.
     snapper: Option<&'a SnapperPlan>,
+    /// What was shown, checked again before the first write
+    /// ([`review::Reviewed::recheck`]).
+    review: Option<&'a review::Reviewed>,
 }
 
 /// A failure after the final `y`.
@@ -2475,6 +2507,12 @@ fn write_steps(
 
     reached.push(Step::RulesRead);
     before.previous_rules = previous_rules(w.prepared, paths)?;
+    // The files to write, everything under the configuration directory
+    // and the rules just read must be what they were when the change
+    // was shown; otherwise nothing is written.
+    if let Some(r) = w.review {
+        r.recheck(w, current_raw.as_deref(), before.previous_rules.as_deref())?;
+    }
 
     if let Some((key, dir)) = w.key {
         let name = pezate_config::ai_key_file::AI_KEY_FILE;
@@ -3226,6 +3264,52 @@ pub fn run_from_setup(
     out: &mut dyn Write,
     progress: &mut Progress,
 ) -> Result<SetupReport, Error> {
+    let held = std::cell::Cell::new(false);
+    let mut role = match sys.euid() {
+        0 => sys.draw_role(),
+        _ => None,
+    };
+    if role.is_none() {
+        // No draw-only role: the root screen in line form, as before.
+        return run_with_role(
+            paths, spaths, sys, input, proc_locks, out, progress, &mut role, &held,
+        );
+    }
+    // A draw-only role may hold the terminal: what root prints is kept
+    // until the role was stopped, and the role is stopped whatever
+    // happens, before this returns and before the caller prints why.
+    held.set(true);
+    let mut gate = review::Held::new(out, &held);
+    let result = run_with_role(
+        paths, spaths, sys, input, proc_locks, &mut gate, progress, &mut role, &held,
+    );
+    // A role still running here means the run ended before the review
+    // was sent (nothing is written while a role runs). Its stop is
+    // tried; the run's own result stands either way.
+    if let Some(r) = role.take() {
+        let _ = review::stop_role(r, &held);
+    }
+    held.set(false);
+    let _ = gate.release();
+    result
+}
+
+/// [`run_from_setup`] with the draw-only role, if any, in `role`; it is
+/// taken out and stopped before root asks anything on the terminal and
+/// before anything is written. `held` is whether root's lines are kept
+/// back ([`review::Held`]).
+#[allow(clippy::too_many_arguments)]
+fn run_with_role(
+    paths: &Paths,
+    spaths: &SetupPaths,
+    sys: &dyn SetupSystem,
+    input: &mut dyn Read,
+    proc_locks: &mut dyn FnMut() -> String,
+    out: &mut dyn Write,
+    progress: &mut Progress,
+    role: &mut Option<Box<dyn review::DrawRole>>,
+    held: &std::cell::Cell<bool>,
+) -> Result<SetupReport, Error> {
     if sys.euid() != 0 {
         return Err(Error::new("not_root"));
     }
@@ -3410,6 +3494,14 @@ pub fn run_from_setup(
         None => None,
     };
 
+    // The setup's own proposal is a question root asks itself on the
+    // terminal, before the whole change: with it, the draw-only role is
+    // stopped first and the screen is shown in line form.
+    if offer.is_some() {
+        if let Some(r) = role.take() {
+            review::stop_role(r, held)?;
+        }
+    }
     let mut term: Box<dyn Terminal> = Box::new(crate::setup_texts::Translated::new(
         sys.terminal().map_err(|()| Error::new("no_terminal"))?,
         lang,
@@ -3457,8 +3549,6 @@ pub fn run_from_setup(
         Declaration::Declared(l) => Some(level_note(l)),
         _ => None,
     };
-    approve_with(term.as_mut(), &d, key_plan, restore.as_deref(), &extra)?;
-
     // pezate.toml is written when it changes, or when there is none yet;
     // an unchanged file is left as it is (the rules and the marker are
     // still written, so that the setup is finished).
@@ -3474,7 +3564,50 @@ pub fn run_from_setup(
         prepared: &prepared,
         approver: approver_plan.as_ref(),
         snapper: snapper.plan.as_ref(),
+        review: None,
     };
+    // What is about to be shown, as two values: the files to write and
+    // what the decision was made from. Both are made again just before
+    // the first write.
+    let nonce = review::Nonce::new(sys.review_nonce().map_err(|()| Error::new("io"))?);
+    let reviewed = review::Reviewed::take(&w, current_raw.as_deref(), paths, nonce)?;
+    let w = Writes {
+        review: Some(&reviewed),
+        ..w
+    };
+    // With a draw-only role: the review goes to it, it is stopped
+    // whatever it answered, and root asks once itself. Without one, or
+    // when the review cannot be built, the root screen in line form.
+    let mut asked = false;
+    if let Some(mut r) = role.take() {
+        let facts = review::Facts::new(
+            approver_plan.as_ref(),
+            endpoint.as_ref(),
+            proposed.host.protection_level,
+            reviewed.manifest(),
+        );
+        let files = review::planned(&w, current_raw.as_deref());
+        let screen = review::screen_text(&d, key_plan, restore.as_deref(), &extra);
+        let built = review::build(&screen, &files, &facts, reviewed.manifest().h());
+        drop(files);
+        match built {
+            Ok(rv) => {
+                let answer = review::exchange(r.as_mut(), &rv);
+                // Root touches the terminal only after this.
+                review::stop_role(r, held)?;
+                if let Err(e) = answer {
+                    let _ = term.write_str(&format!("{DECLINED_LINE}\n"));
+                    return Err(e);
+                }
+                review::final_check(term.as_mut(), &facts)?;
+                asked = true;
+            }
+            Err(_) => review::stop_role(r, held)?,
+        }
+    }
+    if !asked {
+        approve_with(term.as_mut(), &d, key_plan, restore.as_deref(), &extra)?;
+    }
     let new_hash = pezate_plan_model::hash_bytes(rendered_bytes);
     // No signal from the terminal while the files are written, and while
     // they are put back after a failure.
@@ -3898,6 +4031,19 @@ pub mod real {
         } else {
             Err(())
         }
+    }
+
+    /// 32 bytes from `/dev/urandom` (random(4)), which must be a
+    /// character device.
+    pub fn random_bytes() -> Result<[u8; 32], ()> {
+        use std::os::unix::fs::FileTypeExt;
+        let mut f = std::fs::File::open("/dev/urandom").map_err(|_| ())?;
+        if !f.metadata().map_err(|_| ())?.file_type().is_char_device() {
+            return Err(());
+        }
+        let mut b = [0u8; 32];
+        f.read_exact(&mut b).map_err(|_| ())?;
+        Ok(b)
     }
 
     /// Send `line` to `/dev/log` as one datagram with the priority

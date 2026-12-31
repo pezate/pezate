@@ -340,6 +340,11 @@ struct Sys {
     pauses: RefCell<usize>,
     /// The renames done when `systemctl restart` was asked for.
     renames_at_restart: RefCell<Option<Vec<String>>>,
+    /// The draw-only role the launcher left running, given out once.
+    pub(crate) draw: RefCell<Option<Box<dyn review::DrawRole>>>,
+    /// The first byte of the next nonce (each run gets another one);
+    /// `None`: the system has no random bytes.
+    pub(crate) nonce: std::cell::Cell<Option<u8>>,
 }
 
 /// One request to the fake signing child.
@@ -408,6 +413,8 @@ impl Sys {
             inactive_for: 0,
             pauses: RefCell::new(0),
             renames_at_restart: RefCell::new(None),
+            draw: RefCell::new(None),
+            nonce: std::cell::Cell::new(Some(1)),
         }
     }
 
@@ -492,6 +499,14 @@ impl SetupSystem for Sys {
         }
         self.term.borrow_mut().opened = true;
         Ok(Box::new(FakeTerm(self.term.clone())))
+    }
+    fn review_nonce(&self) -> Result<[u8; 32], ()> {
+        let n = self.nonce.get().ok_or(())?;
+        self.nonce.set(Some(n.wrapping_add(1)));
+        Ok([n; 32])
+    }
+    fn draw_role(&self) -> Option<Box<dyn review::DrawRole>> {
+        self.draw.borrow_mut().take()
     }
     fn audit(&self, line: &str) -> Result<(), ()> {
         self.audit.borrow_mut().push(line.to_string());
@@ -5435,6 +5450,9 @@ mod setup_restart_tests;
 
 #[path = "tests_setup_texts.rs"]
 mod setup_texts_tests;
+
+#[path = "tests_setup_review.rs"]
+mod setup_review_tests;
 
 // --- the line that nothing of the setup was saved -------------------------
 

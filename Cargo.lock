@@ -426,6 +426,7 @@ dependencies = [
  "pezate-ipc",
  "pezate-plan-input",
  "pezate-plan-model",
+ "pezate-review",
  "pezate-safe-open",
  "pezate-setup-proposal",
  "pezate-setup-root",

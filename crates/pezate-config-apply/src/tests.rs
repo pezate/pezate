@@ -1496,6 +1496,12 @@ fn links_only_the_config_and_plan_model_checks() {
         // --from-setup: the built-in translation tables of the root
         // screen (standard library only, nothing read at run time).
         "pezate-i18n",
+        // --from-setup: the review sent to the setup's draw-only role
+        // and the one payload that answers it: the types and their
+        // frames only (no I/O of its own, no terminal, no AI code; it
+        // links pezate-render only). Never pezate-review-read, the
+        // paging state (tests/linked_crates.rs).
+        "pezate-review",
     ];
     let me = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut seen: std::collections::BTreeSet<String> = Default::default();

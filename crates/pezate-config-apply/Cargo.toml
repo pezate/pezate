@@ -54,6 +54,12 @@ pezate-setup-proposal = { path = "../pezate-setup-proposal" }
 # nothing is read at run time.
 pezate-i18n = { path = "../pezate-i18n" }
 
+# --from-setup: the review sent to the setup's draw-only role and the
+# one payload that answers it (the types and their frames only; no I/O
+# beyond the buffer it is handed, no terminal, no AI code). Links only
+# pezate-render (standard library only). Never pezate-review-read.
+pezate-review = { path = "../pezate-review" }
+
 [dev-dependencies]
 # The tests check that the line and the variable name agree with the
 # launcher's (never linked into the binary).
