@@ -1110,6 +1110,7 @@ fn the_decision_to_not_count_the_plans_stopped_units_is_told() {
         units: vec!["legacy-ftp.service".into()],
         failed_before: 1,
         failed_now: 2,
+        own_fetch: None,
     };
     // Once for the first health check (after its last look).
     assert_eq!(x.host.excused, std::slice::from_ref(&want));
@@ -1427,6 +1428,7 @@ fn the_decision_is_told_even_when_the_health_check_fails() {
             units: vec!["legacy-ftp.service".into()],
             failed_before: 1,
             failed_now: 2,
+            own_fetch: None,
         }]
     );
     // The unit stays marked too, also after a restart.

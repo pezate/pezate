@@ -26,8 +26,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pezate_exec::{
-    Definitions, FileInfo, Host, HostError, Packages, Placement, Resolution, Rollback,
-    RootSubvolume, SnapshotPosition, UnitState, UnitStatus,
+    Definitions, FileInfo, Host, HostError, OwnFetchState, Packages, Placement, Resolution,
+    Rollback, RootSubvolume, SnapshotPosition, UnitState, UnitStatus,
 };
 use pezate_pkgdb::Db;
 use pezate_plan_model::{CheckKind, CheckStep, UnitAction};
@@ -162,6 +162,37 @@ pub fn unit_status_of(st: Option<&crate::systemd::UnitStatus>) -> UnitStatus {
         oneshot: svc.is_some_and(|s| s.kind == "oneshot" && !s.remain_after_exit),
         success: svc.is_some_and(|s| s.result == "success"),
         main_start: svc.map_or(0, |s| s.main_start),
+    }
+}
+
+/// `ExecMainCode` of a service whose main process exited (not killed by
+/// a signal, nor dumped core): the `si_code` `CLD_EXITED` of waitid(2),
+/// whose numeric value is 1 on Linux. Seen as `ExecMainCode=1` with
+/// systemd 255 for a service that exited, both with 0 and with 193.
+pub const EXEC_MAIN_CODE_EXITED: i32 = 1;
+
+/// What the default check `failed_units_increased` sees of the
+/// executor's own fetch unit read from systemd ([`crate::systemd::MainExit`];
+/// `None`: not loaded, so not failed). Only `ActiveState` `failed`,
+/// `Result` `exit-code` (systemd.exec(5): "A service process exited with
+/// a non-zero exit code"), `ExecMainCode` [`EXEC_MAIN_CODE_EXITED`] and
+/// `ExecMainStatus` [`pezate_exec::OWN_FETCH_UNREACHABLE_STATUS`] is
+/// [`OwnFetchState::FailedUnreachable`]; any other `failed` unit,
+/// including a value not known here, is [`OwnFetchState::FailedOther`].
+pub fn own_fetch_state_of(st: Option<&crate::systemd::MainExit>) -> OwnFetchState {
+    let Some(st) = st else {
+        return OwnFetchState::NotFailed;
+    };
+    if st.active_state != "failed" {
+        return OwnFetchState::NotFailed;
+    }
+    if st.result == "exit-code"
+        && st.code == EXEC_MAIN_CODE_EXITED
+        && st.status == pezate_exec::OWN_FETCH_UNREACHABLE_STATUS
+    {
+        OwnFetchState::FailedUnreachable
+    } else {
+        OwnFetchState::FailedOther
     }
 }
 
@@ -668,6 +699,14 @@ impl Host for RealHost {
         self.systemd()?
             .active_service_timestamps(max)
             .map_err(|e| no(e.code))
+    }
+
+    fn own_fetch_state(&mut self) -> Result<Option<OwnFetchState>, HostError> {
+        let st = self
+            .systemd()?
+            .main_exit(pezate_exec::OWN_FETCH_UNIT)
+            .map_err(|e| no(e.code))?;
+        Ok(Some(own_fetch_state_of(st.as_ref())))
     }
 
     fn healthcheck_definitions(&mut self, profiles: &[String]) -> Definitions {
@@ -1311,6 +1350,67 @@ mod tests {
         };
         let t = unit_status_of(Some(&timer));
         assert!(t.state == UnitState::Active && !t.oneshot);
+    }
+
+    /// Only `failed`, `exit-code`, exited and 193 is "unreachable".
+    /// ExecMainCode 1 = exited, 2 = killed, 3 = dumped (the si_code
+    /// values of waitid(2) on Linux); any other value is not known here.
+    #[test]
+    fn the_fetch_unit_is_unreachable_only_for_its_own_exit_status() {
+        use crate::systemd::MainExit;
+        let ex = |state: &str, result: &str, code: i32, status: i32| MainExit {
+            active_state: state.into(),
+            result: result.into(),
+            code,
+            status,
+        };
+        assert_eq!(own_fetch_state_of(None), OwnFetchState::NotFailed);
+        assert_eq!(
+            own_fetch_state_of(Some(&ex("failed", "exit-code", 1, 193))),
+            OwnFetchState::FailedUnreachable
+        );
+        for st in ["active", "activating", "inactive", "deactivating"] {
+            // Not failed: whatever the last run's values say.
+            assert_eq!(
+                own_fetch_state_of(Some(&ex(st, "exit-code", 1, 193))),
+                OwnFetchState::NotFailed,
+                "{st}"
+            );
+        }
+        for (result, code, status) in [
+            // Other exit statuses of the fetcher (1: on this host; 2: a
+            // source failed other than by being unreachable, TLS
+            // included), a panic, and a status near 193.
+            ("exit-code", 1, 1),
+            ("exit-code", 1, 2),
+            ("exit-code", 1, 101),
+            ("exit-code", 1, 192),
+            ("exit-code", 1, 194),
+            // Command not found, and systemd's own codes.
+            ("exit-code", 1, 127),
+            ("exit-code", 1, 203),
+            // Killed or dumped (the status is then a signal).
+            ("signal", 2, 9),
+            ("core-dump", 3, 6),
+            ("exit-code", 2, 193),
+            ("exit-code", 3, 193),
+            // A code not known here, and none.
+            ("exit-code", 0, 193),
+            ("exit-code", 4, 193),
+            // Other results with the same status.
+            ("timeout", 1, 193),
+            ("oom-kill", 1, 193),
+            ("watchdog", 1, 193),
+            ("start-limit-hit", 1, 193),
+            ("resources", 1, 193),
+            ("", 1, 193),
+        ] {
+            assert_eq!(
+                own_fetch_state_of(Some(&ex("failed", result, code, status))),
+                OwnFetchState::FailedOther,
+                "{result} {code} {status}"
+            );
+        }
     }
 
     /// V1 with this host over a temporary root: a file step is accepted

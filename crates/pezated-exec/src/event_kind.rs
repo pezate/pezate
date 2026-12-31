@@ -63,7 +63,7 @@
 //! | `boot_watch_unavailable` | the watch of `/boot` while a plan is `awaiting_reboot` started or stopped being able to take its look, once per change and never for each try: `unavailable` (`true` when it cannot look now), `code` (why, a fixed code such as `boot_inventory_limits`, `boot_inventory_unreadable`, `boot_inventory_unstable` or `boot_id_unreadable`; `null` when it can look again). Also once, under the switch's operation, when the look right after a rollback's switch could not be taken (`unavailable` `true`, `code` one of `pezate_exec::BOOT_LOOK_FAILURES`, also kept with the plan as `boot_inventory_at_switch_unavailable`): that plan is then never watched, and no event with `unavailable` `false` follows for it. The status warning of the same name is given while it cannot look, and while such a plan is `awaiting_reboot` in the boot of its switch |
 //! | `signers_changed` | `signers.d`, read again before a signature was verified (an approval of either stage, a manual rollback, or just before a run and its snapshot), holds another set of keys than the last read (`op` `request` or `run`; `added`, `removed`: SHA-256 key fingerprints, sorted; `signers_hash` of the files now; `key_count`, how many keys are trusted now, 0 when none is left). Never the keys themselves. A read that fails refuses with `signers_unreadable` and logs nothing here |
 //! | `check_marks` | a `unit_inactive` check passed with marks, or without its process list read (the procedure's own check, at the first or the second health check; a plain pass writes nothing): `plan_hash`, `check` (`unit_inactive`), `unit`, `marks` (`unit_stopped_failed`: the unit is `failed`; `unit_masked`: it is masked, which the procedure does not do; `unit_can_be_triggered`: a unit in its `TriggeredBy` is not stopped, so it may be started again; empty when there are none), `active_state`, `sub_state` and `result` (the service's `Result`) when read and plain words, and `processes_read` `not_loaded` when systemd no longer had the stopped unit loaded, so its processes could not be listed (never written as 0 processes; also kept with the procedure for `status`, as `processes_read` of its `check_marks`). `marks` also holds `unit_stopped_failed` when the executor already kept it for the unit (its stop or an earlier look found it `failed`), even when this look read it `inactive` (systemd may have released it since); a pass that read nothing else is then written with `plan_hash`, `check`, `unit` and `marks` only. Also written for a `stop` step that passed whose unit was seen to end `failed` in its own signals (systemd may release such a unit at once, and the stop job still ends `done`): `check` `unit_stop`, `unit`, `marks` (`unit_stopped_failed`), `active_state` (`failed`) and `result` (one of the ten words of `check_unit_failed_to_start`, else `other`) when seen; the step's verdict is unchanged. That mark is put whether or not the procedure has a `unit_inactive` check of the unit. Its failures are not logged here: `unit_still_active` and `unit_processes_remain` are the `failure` of the `state_changed` that follows, like any other check's verdict |
-//! | `failed_units_excused` | at a health check (the first or the second), the default check `failed_units_increased` found more `failed` units than at the baseline, but passed because the only new ones were the procedure's own stopped units that ended `failed` (see `pezate_exec`), so nothing is rolled back for it. Once per health check, after its last look: `plan_hash`, `check` (`failed_units_increased`), `decision` (the fixed word `own_stopped_units_not_counted`), `units` (the units not counted, the procedure's names), `failed_before` (systemd's count at the baseline), `failed_now` (at the last look) and `failed_counted` (`failed_now` without them). Each unit is also marked `unit_stopped_failed` for `status`. A separate item from the health check's verdict: written, and the marks kept, even when the health check then fails on another default check (a unit not active, a port closed) |
+//! | `failed_units_excused` | at a health check (the first or the second), the default check `failed_units_increased` found more `failed` units than at the baseline, but passed because the only new ones were the procedure's own stopped units that ended `failed`, or the executor's own fetch unit `pezate-fetch.service` that failed only because its sources could not be reached (see `pezate_exec`), so nothing is rolled back for it. Once per health check, after its last look: `plan_hash`, `check` (`failed_units_increased`), `decision` (the fixed word `own_stopped_units_not_counted`, or `own_fetch_unreachable_not_counted` when the fetch unit alone was not counted), `units` (the units not counted: the procedure's names, then `pezate-fetch.service`), `failed_before` (systemd's count at the baseline), `failed_now` (at the last look) and `failed_counted` (`failed_now` without them, and without the fetch unit when it was left out). When the fetch unit was left out of the counts, also `own_fetch_unit` (`pezate-fetch.service`), `own_fetch_decision` (`own_fetch_unreachable_not_counted`, or `own_fetch_failed_before_not_counted`: it was failed at the baseline, and is left out of that count and of the count now when failed now, so that it hides no other unit's failure) and `failed_before_counted` (the baseline's count without it). Each stopped unit is also marked `unit_stopped_failed` for `status`. A separate item from the health check's verdict: written, and the marks kept, even when the health check then fails on another default check (a unit not active, a port closed) |
 //! | `check_requested` | a member of `pezate-admin` asked for `check` (`pezate check`: start `pezate-fetch.service` and `pezate-scan.service` once now), after the limit of one in 10 minutes for everyone allowed it and both timers were then found `enabled` (`op`, `uid`). Written before anything is started: if it cannot be written, nothing is. A refusal before it is a `request_refused` with `code` `check_rate_limited`, or `check_timer_disabled` or `check_timer_unreadable` (with `timer`, and `error` for the second), each at most once per uid, code and timer in 10 minutes (the two timers counted apart), the next line for that uid, code and timer adding `suppressed`: how many were not written, a line that could not be written included. When the executor's table of these counters is full, the refusals that find no counter share one window (at most one of them written in 10 minutes), and those not written, a line that could not be written included, are counted for their code alone: the next line with that code, for any uid, adds `suppressed_untracked`: how many; any such line written, of any code, also adds `suppressed_untracked_by_code`, an object of code and count for the other codes holding such a count (at most 32 in one line, the others in the next) |
 //! | `check_started` | after `check_requested`, the start job of both units was seen to end `done` within the short look (`units`, in order). Not written when a job was still running then (`check_running`) |
 //! | `check_running` | after `check_requested`, both units were asked to start and neither job failed within the short look of a few seconds, but at least one had not ended then, so its run goes on and its result is not known yet (`units`: both, in order; `running`: those whose job had not ended). Never a success: `pezate status` shows how the runs end |
@@ -421,12 +421,90 @@ mod tests {
         assert!(row(BUDGET_EXCEEDED).contains("while the executor is paused"));
     }
 
+    /// The executor's own fetch unit left out of the counts: the decision
+    /// and the counts written, fixed words and numbers only.
+    #[test]
+    fn the_fetch_unit_left_out_is_written_with_its_counts() {
+        use pezate_exec::{
+            FailedUnitsExcused, OwnFetchNotCounted, OWN_FETCH_FAILED_BEFORE_NOT_COUNTED,
+            OWN_FETCH_UNIT, OWN_FETCH_UNREACHABLE_NOT_COUNTED,
+        };
+        use serde_json::json;
+        let unreachable = |before, now| {
+            Some(OwnFetchNotCounted {
+                decision: OWN_FETCH_UNREACHABLE_NOT_COUNTED,
+                failed_before_counted: before,
+                failed_now_counted: now,
+            })
+        };
+        // The fetch unit alone.
+        let f = crate::dhost::failed_units_excused_fields(&FailedUnitsExcused {
+            units: vec![OWN_FETCH_UNIT.into()],
+            failed_before: 1,
+            failed_now: 2,
+            own_fetch: unreachable(1, 1),
+        });
+        assert_eq!(f["decision"], OWN_FETCH_UNREACHABLE_NOT_COUNTED);
+        assert_eq!(f["units"], json!([OWN_FETCH_UNIT]));
+        assert_eq!(f["failed_counted"], 1);
+        assert_eq!(f["own_fetch_unit"], OWN_FETCH_UNIT);
+        assert_eq!(f["own_fetch_decision"], OWN_FETCH_UNREACHABLE_NOT_COUNTED);
+        assert_eq!(f["failed_before_counted"], 1);
+        // With a stopped unit of the procedure: that decision, and both
+        // left out of the count.
+        let f = crate::dhost::failed_units_excused_fields(&FailedUnitsExcused {
+            units: vec!["ftp.service".into(), OWN_FETCH_UNIT.into()],
+            failed_before: 1,
+            failed_now: 3,
+            own_fetch: unreachable(1, 2),
+        });
+        assert_eq!(f["decision"], crate::dhost::OWN_STOPPED_UNITS_NOT_COUNTED);
+        assert_eq!(f["failed_counted"], 1);
+        assert_eq!(f["own_fetch_decision"], OWN_FETCH_UNREACHABLE_NOT_COUNTED);
+        // Failed at the baseline and now, with a stopped unit.
+        let f = crate::dhost::failed_units_excused_fields(&FailedUnitsExcused {
+            units: vec!["ftp.service".into()],
+            failed_before: 2,
+            failed_now: 3,
+            own_fetch: Some(OwnFetchNotCounted {
+                decision: OWN_FETCH_FAILED_BEFORE_NOT_COUNTED,
+                failed_before_counted: 1,
+                failed_now_counted: 2,
+            }),
+        });
+        assert_eq!(f["decision"], crate::dhost::OWN_STOPPED_UNITS_NOT_COUNTED);
+        assert_eq!(f["failed_counted"], 1);
+        assert_eq!(f["failed_before_counted"], 1);
+        assert_eq!(f["own_fetch_decision"], OWN_FETCH_FAILED_BEFORE_NOT_COUNTED);
+        // Without it: none of these fields.
+        let f = crate::dhost::failed_units_excused_fields(&FailedUnitsExcused {
+            units: vec!["ftp.service".into()],
+            failed_before: 1,
+            failed_now: 2,
+            own_fetch: None,
+        });
+        assert_eq!(f["failed_counted"], 1);
+        assert!(f.get("own_fetch_unit").is_none() && f.get("failed_before_counted").is_none());
+        // An unknown decision word is written as null, never as given.
+        let f = crate::dhost::own_fetch_fields(&OwnFetchNotCounted {
+            decision: "something_else",
+            failed_before_counted: 0,
+            failed_now_counted: 0,
+        });
+        assert_eq!(f["own_fetch_decision"], serde_json::Value::Null);
+    }
+
     #[test]
     fn the_table_names_the_fields_of_failed_units_excused() {
         let e = pezate_exec::FailedUnitsExcused {
-            units: vec!["a.service".into()],
+            units: vec!["a.service".into(), pezate_exec::OWN_FETCH_UNIT.into()],
             failed_before: 1,
-            failed_now: 2,
+            failed_now: 3,
+            own_fetch: Some(pezate_exec::OwnFetchNotCounted {
+                decision: pezate_exec::OWN_FETCH_UNREACHABLE_NOT_COUNTED,
+                failed_before_counted: 1,
+                failed_now_counted: 1,
+            }),
         };
         let fields = crate::dhost::failed_units_excused_fields(&e);
         for k in fields.keys() {
@@ -438,6 +516,13 @@ mod tests {
             crate::dhost::OWN_STOPPED_UNITS_NOT_COUNTED
         )));
         assert!(row(FAILED_UNITS_EXCUSED).contains("`unit_stopped_failed`"));
+        for d in [
+            pezate_exec::OWN_FETCH_UNREACHABLE_NOT_COUNTED,
+            pezate_exec::OWN_FETCH_FAILED_BEFORE_NOT_COUNTED,
+            pezate_exec::OWN_FETCH_UNIT,
+        ] {
+            assert!(row(FAILED_UNITS_EXCUSED).contains(&format!("`{d}`")), "{d}");
+        }
         // Told apart from the verdict (pezate_exec's test
         // `the_decision_is_told_even_when_the_health_check_fails`).
         assert!(row(FAILED_UNITS_EXCUSED).contains("even when the health check then fails"));

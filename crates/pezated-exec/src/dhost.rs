@@ -206,22 +206,59 @@ pub const CHECK_UNIT_STOP: &str = "unit_stop";
 
 /// The audit fields of the decision [`pezate_exec::FailedUnitsExcused`]:
 /// the check (`failed_units_increased`), the fixed decision
-/// (`own_stopped_units_not_counted`), the units not counted, and the
-/// counts of failed units at the baseline, now, and now without them.
+/// (`own_stopped_units_not_counted` when a stopped unit of the procedure
+/// was not counted, else `own_fetch_unreachable_not_counted`), the units
+/// not counted, and the counts of failed units at the baseline, now, and
+/// now without them; with [`own_fetch_fields`] when the executor's own
+/// fetch unit was left out of the counts.
 pub fn failed_units_excused_fields(
     e: &pezate_exec::FailedUnitsExcused,
 ) -> serde_json::Map<String, Value> {
     use serde_json::json;
-    let not_counted = u32::try_from(e.units.len()).unwrap_or(u32::MAX);
+    let fetch_listed = e
+        .own_fetch
+        .is_some_and(|o| o.decision == pezate_exec::OWN_FETCH_UNREACHABLE_NOT_COUNTED);
+    let stopped = e.units.len().saturating_sub(usize::from(fetch_listed));
+    let stopped = u32::try_from(stopped).unwrap_or(u32::MAX);
+    let decision = if stopped == 0 && fetch_listed {
+        pezate_exec::OWN_FETCH_UNREACHABLE_NOT_COUNTED
+    } else {
+        OWN_STOPPED_UNITS_NOT_COUNTED
+    };
+    let now = e.own_fetch.map_or(e.failed_now, |o| o.failed_now_counted);
     let mut m = serde_json::Map::new();
     m.insert("check".into(), json!(pezate_exec::FAILED_UNITS_INCREASED));
-    m.insert("decision".into(), json!(OWN_STOPPED_UNITS_NOT_COUNTED));
+    m.insert("decision".into(), json!(decision));
     m.insert("units".into(), json!(e.units));
     m.insert("failed_before".into(), json!(e.failed_before));
     m.insert("failed_now".into(), json!(e.failed_now));
+    m.insert("failed_counted".into(), json!(now.saturating_sub(stopped)));
+    if let Some(o) = &e.own_fetch {
+        m.extend(own_fetch_fields(o));
+    }
+    m
+}
+
+/// The audit fields of how the executor's own fetch unit
+/// ([`pezate_exec::OWN_FETCH_UNIT`]) was left out of the counts of the
+/// check `failed_units_increased`: `own_fetch_unit` (that fixed name),
+/// `own_fetch_decision` (one of two fixed words) and
+/// `failed_before_counted` (the baseline's count without it). Fixed words
+/// and counts only.
+pub fn own_fetch_fields(o: &pezate_exec::OwnFetchNotCounted) -> serde_json::Map<String, Value> {
+    use serde_json::json;
+    let decision = [
+        pezate_exec::OWN_FETCH_UNREACHABLE_NOT_COUNTED,
+        pezate_exec::OWN_FETCH_FAILED_BEFORE_NOT_COUNTED,
+    ]
+    .into_iter()
+    .find(|d| *d == o.decision);
+    let mut m = serde_json::Map::new();
+    m.insert("own_fetch_unit".into(), json!(pezate_exec::OWN_FETCH_UNIT));
+    m.insert("own_fetch_decision".into(), json!(decision));
     m.insert(
-        "failed_counted".into(),
-        json!(e.failed_now.saturating_sub(not_counted)),
+        "failed_before_counted".into(),
+        json!(o.failed_before_counted),
     );
     m
 }
@@ -1597,6 +1634,9 @@ impl<H: Inner> Host for DaemonHost<H> {
     }
     fn failed_units(&mut self) -> Result<u32, HostError> {
         self.inner.failed_units()
+    }
+    fn own_fetch_state(&mut self) -> Result<Option<pezate_exec::OwnFetchState>, HostError> {
+        self.inner.own_fetch_state()
     }
     fn active_service_timestamps(
         &mut self,

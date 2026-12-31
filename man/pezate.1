@@ -3453,9 +3453,31 @@ to its audit log, once per health check, after its last look, with
 without those units).
 It is written, and the units stay marked, even when the health check
 then fails on another default check.
-Any other unit that became
+pezate's own hourly fetch,
+.BR pezate-fetch.service ,
+is not counted when all of these hold: it failed only
+because no source could be reached (exit status 193); it had not failed
+before the plan started; and the plan does not change pezate, a package
+used for name resolution or TLS,
+.B pezate-fetch.service
+or
+.BR systemd-resolved.service ,
+and has no file, script, sshd option, kernel parameter or module block
+step; and the server has not been rebooted since the plan started.
+If it had already failed before the plan started, on the same boot, it
+is left out of both counts.
+Any other unit that becomes
 .B failed
 still counts.
+When
+.B pezate-fetch.service
+is left out this way,
+.B failed_units_excused
+also carries
+.BR own_fetch_unit ,
+.B own_fetch_decision
+and
+.BR failed_before_counted .
 .B unit_masked
 means the unit is masked, which a procedure does not do: a change made
 outside it.

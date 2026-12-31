@@ -61,6 +61,25 @@ pub struct ServiceStatus {
     pub main_start: u64,
 }
 
+/// What [`Systemd::main_exit`] reads of a service: its `ActiveState`
+/// and, when that is `failed`, how its main process ended (the
+/// `org.freedesktop.systemd1.Service` properties `Result`,
+/// `ExecMainCode` and `ExecMainStatus`, org.freedesktop.systemd1(5)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainExit {
+    /// `ActiveState`, one of the known values.
+    pub active_state: String,
+    /// `Result` (`success`, `exit-code`, `signal`, ...); empty when not
+    /// read (`ActiveState` is not `failed`).
+    pub result: String,
+    /// `ExecMainCode`: how the main process ended, as a `si_code` of
+    /// waitid(2) (exited, killed, dumped); 0 when not read.
+    pub code: i32,
+    /// `ExecMainStatus`: its exit status when it exited, else the
+    /// signal; 0 when not read.
+    pub status: i32,
+}
+
 /// The failure of a `unit_inactive` check: the unit still runs (or is
 /// still stopping when the settle time ran out, or is masked and not
 /// stopped).
@@ -452,6 +471,54 @@ impl Systemd {
                 result,
                 main_start,
             }),
+        }))
+    }
+
+    /// How service `unit` ended its last run ([`MainExit`]), for the
+    /// default check `failed_units_increased`. `None` when systemd has
+    /// not loaded it. `Result`, `ExecMainCode` and `ExecMainStatus` are
+    /// read only when `ActiveState` is `failed` (while it runs they may
+    /// describe the run in progress). Reads only, within [`TIMEOUT`].
+    /// Retried once on a new connection, as [`Systemd::active_state`].
+    pub fn main_exit(&mut self, unit: &str) -> Result<Option<MainExit>, SystemdError> {
+        match self.main_exit_once(unit) {
+            Err(e) if e.code == "systemd_call_failed" => {
+                *self = Systemd::connect()?;
+                self.main_exit_once(unit)
+            }
+            other => other,
+        }
+    }
+
+    fn main_exit_once(&self, unit: &str) -> Result<Option<MainExit>, SystemdError> {
+        let active_state = match self.active_state_once(unit) {
+            Ok(s) => s,
+            Err(e) if e.code == "no_such_unit" => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if active_state != "failed" || !unit.ends_with(".service") {
+            return Ok(Some(MainExit {
+                active_state,
+                result: String::new(),
+                code: 0,
+                status: 0,
+            }));
+        }
+        let manager = self.conn.with_proxy(self.owner.as_str(), MANAGER, TIMEOUT);
+        let (path,): (Path<'static>,) = manager
+            .method_call("org.freedesktop.systemd1.Manager", "GetUnit", (unit,))
+            .map_err(|_| err("systemd_call_failed"))?;
+        let p = self.conn.with_proxy(self.owner.as_str(), path, TIMEOUT);
+        const SERVICE: &str = "org.freedesktop.systemd1.Service";
+        let call = |_| err("systemd_call_failed");
+        let result: String = p.get(SERVICE, "Result").map_err(call)?;
+        let code: i32 = p.get(SERVICE, "ExecMainCode").map_err(call)?;
+        let status: i32 = p.get(SERVICE, "ExecMainStatus").map_err(call)?;
+        Ok(Some(MainExit {
+            active_state,
+            result,
+            code,
+            status,
         }))
     }
 

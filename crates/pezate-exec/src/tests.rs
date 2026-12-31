@@ -136,6 +136,14 @@ struct Fake {
     failed: u32,
     /// The units whose `ActiveState` is `failed` now.
     failed_names: Vec<String>,
+    /// What [`Host::own_fetch_state`] answers; `None` as a host that
+    /// cannot tell.
+    own_fetch: Option<OwnFetchState>,
+    /// Called after each [`Host::own_fetch_state`] (the count may move
+    /// between the reads).
+    on_own_fetch: Option<fn(&mut Fake)>,
+    /// How many times [`Host::own_fetch_state`] was asked.
+    own_fetch_asked: u32,
     /// The `[healthcheck]` settings hash now; empty: `sha256:settings`.
     settings: String,
     /// A profile's file hash now; not listed: `sha256:<name>`.
@@ -747,6 +755,15 @@ impl Host for Fake {
     fn failed_units(&mut self) -> Result<u32, HostError> {
         self.fact("failed_units")?;
         Ok(self.failed)
+    }
+    fn own_fetch_state(&mut self) -> Result<Option<OwnFetchState>, HostError> {
+        self.fact("own_fetch_state")?;
+        self.own_fetch_asked += 1;
+        let st = self.own_fetch;
+        if let Some(f) = self.on_own_fetch {
+            f(self);
+        }
+        Ok(st)
     }
     fn healthcheck_definitions(&mut self, profiles: &[String]) -> Definitions {
         self.defs_asked.push(format!("defs {}", profiles.join(",")));
@@ -4012,6 +4029,9 @@ fn conffiles_unread_is_left_out_of_the_wire_when_zero() {
 
 /// The default health checks.
 mod defaults;
+/// The executor's own fetch unit in the default check
+/// `failed_units_increased`.
+mod own_fetch;
 
 /// The manual rollback a person signs.
 mod manual_rollback;

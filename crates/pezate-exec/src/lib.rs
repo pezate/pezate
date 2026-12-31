@@ -1510,6 +1510,17 @@ pub trait Host {
     fn listening_ports(&mut self) -> Result<Vec<u16>, HostError>;
     /// systemd's count of failed units (`NFailedUnits`).
     fn failed_units(&mut self) -> Result<u32, HostError>;
+    /// The state of the executor's own fetch unit [`OWN_FETCH_UNIT`] now
+    /// ([`OwnFetchState`]), read from the same source as
+    /// [`Host::failed_units`], for the default check
+    /// [`FAILED_UNITS_INCREASED`]. An error means it could not be read
+    /// (not a verdict).
+    ///
+    /// The default, for a host that cannot tell, is `Ok(None)`: the unit
+    /// is then counted as any other, at the baseline and at every look.
+    fn own_fetch_state(&mut self) -> Result<Option<OwnFetchState>, HostError> {
+        Ok(None)
+    }
     /// The health-check definitions now, read afresh from disk: the hash
     /// of the `[healthcheck]` settings and of each profile's file in
     /// `profiles`, in that order.
@@ -1704,12 +1715,99 @@ pub trait Host {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedUnitsExcused {
     /// The procedure's stopped units that ended `failed`, not counted, in
-    /// the order of [`Baseline::stopped`] (sorted).
+    /// the order of [`Baseline::stopped`] (sorted); then
+    /// [`OWN_FETCH_UNIT`] when it was not counted as
+    /// [`OWN_FETCH_UNREACHABLE_NOT_COUNTED`].
     pub units: Vec<String>,
     /// systemd's count of failed units at the baseline.
     pub failed_before: u32,
     /// systemd's count of failed units at the last look.
     pub failed_now: u32,
+    /// How [`OWN_FETCH_UNIT`] was left out of the counts, when it was.
+    pub own_fetch: Option<OwnFetchNotCounted>,
+}
+
+/// The executor's own fetch unit: the one unit the default check
+/// [`FAILED_UNITS_INCREASED`] may leave out, and only when it failed
+/// because the sources could not be reached
+/// ([`OwnFetchState::FailedUnreachable`]). Fixed: no setting, procedure
+/// or plan can name another.
+pub const OWN_FETCH_UNIT: &str = "pezate-fetch.service";
+
+/// The exit status with which the fetcher ends a run whose only
+/// failures are sources it could not reach (no name resolution, no
+/// connection, or a time limit before a connection was made): the
+/// fetcher's `EXIT_SOURCES_UNREACHABLE`. A value no C library, LSB,
+/// sysexits.h or systemd exit code gives a meaning (systemd.exec(5),
+/// "PROCESS EXIT CODES").
+pub const OWN_FETCH_UNREACHABLE_STATUS: i32 = 193;
+
+/// The packages whose change can break name resolution or TLS for the
+/// fetcher, and the executor's own package: a procedure whose
+/// transaction changes any of them never leaves [`OWN_FETCH_UNIT`] out
+/// ([`Baseline::own_fetch_ok`]). Debian and Ubuntu names. Fixed: not a
+/// setting.
+pub const OWN_FETCH_GUARDED_PACKAGES: &[&str] = &[
+    // The executor itself, and so the fetcher and its unit.
+    "pezate",
+    // Name resolution: the C library and its NSS modules, the files it
+    // reads, the resolver service and its NSS module.
+    "libc6",
+    "libc-bin",
+    "libnss-resolve",
+    "systemd",
+    "systemd-resolved",
+    // TLS: the library the fetcher links, its configuration, and the
+    // trusted certificates.
+    "libssl3",
+    "libssl3t64",
+    "openssl",
+    "ca-certificates",
+];
+
+/// The state of [`OWN_FETCH_UNIT`] ([`Host::own_fetch_state`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnFetchState {
+    /// Its `ActiveState` is not `failed`, or systemd has not loaded it.
+    NotFailed,
+    /// Its `ActiveState` is `failed`, its `Result` is `exit-code`, and
+    /// its main process exited (not killed or dumped) with
+    /// [`OWN_FETCH_UNREACHABLE_STATUS`].
+    FailedUnreachable,
+    /// Its `ActiveState` is `failed`, for any other reason, or one the
+    /// host cannot tell.
+    FailedOther,
+}
+
+impl OwnFetchState {
+    /// `ActiveState` is `failed`.
+    pub fn failed(self) -> bool {
+        self != OwnFetchState::NotFailed
+    }
+}
+
+/// The decision, in the audit, that [`OWN_FETCH_UNIT`] failed after the
+/// baseline only because the sources could not be reached, and was not
+/// counted by [`FAILED_UNITS_INCREASED`].
+pub const OWN_FETCH_UNREACHABLE_NOT_COUNTED: &str = "own_fetch_unreachable_not_counted";
+
+/// The decision, in the audit, that [`OWN_FETCH_UNIT`] was failed at the
+/// baseline and was left out of its count, and of the count now when it
+/// is failed now, so that it can hide no other unit's failure.
+pub const OWN_FETCH_FAILED_BEFORE_NOT_COUNTED: &str = "own_fetch_failed_before_not_counted";
+
+/// How [`OWN_FETCH_UNIT`] was left out of the counts of
+/// [`FAILED_UNITS_INCREASED`] at the last look, for the audit log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnFetchNotCounted {
+    /// [`OWN_FETCH_UNREACHABLE_NOT_COUNTED`] or
+    /// [`OWN_FETCH_FAILED_BEFORE_NOT_COUNTED`].
+    pub decision: &'static str,
+    /// systemd's count of failed units at the baseline, without it.
+    pub failed_before_counted: u32,
+    /// systemd's count of failed units at the last look, without it
+    /// (the procedure's own stopped units still in).
+    pub failed_now_counted: u32,
 }
 
 /// What the executor does after a step fails once a snapshot was taken
@@ -2912,6 +3010,34 @@ pub struct Baseline {
     pub ports_truncated: bool,
     /// systemd's count of failed units.
     pub failed_units: u32,
+    /// [`OWN_FETCH_UNIT`] was `failed` ([`Baseline::failed_units`] counts
+    /// it): the check [`FAILED_UNITS_INCREASED`] leaves it out of that
+    /// count, and of the count at a look that reads it failed, so that it
+    /// hides no other unit's failure. False when the host could not tell,
+    /// and in a baseline saved before it was kept: then it is counted as
+    /// any other unit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_fetch_failed: bool,
+    /// [`OWN_FETCH_UNIT`] may be left out at a look where it failed only
+    /// because the sources could not be reached
+    /// ([`OwnFetchState::FailedUnreachable`]): it was read, not failed,
+    /// with the same count read before and after it; the transaction
+    /// changes none of [`OWN_FETCH_GUARDED_PACKAGES`]; and the procedure
+    /// has no step but snapshot, check, package steps of other packages
+    /// and unit steps on units other than it and
+    /// `systemd-resolved.service` ([`touches_own_fetch`]). Only on the
+    /// same boot ([`Baseline::own_fetch_boot`]). False otherwise, and in a
+    /// baseline saved before it was kept: never left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_fetch_ok: bool,
+    /// The boot id read with [`Baseline::own_fetch_failed`] and
+    /// [`Baseline::own_fetch_ok`], kept only when either is true (both
+    /// are false when it cannot be read). A look on another boot, or one
+    /// that cannot read the boot id, leaves nothing out: the unit's state
+    /// then is not the one measured. `None` in a baseline saved before it
+    /// was kept: never left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_fetch_boot: Option<String>,
     /// The units the procedure stops and checks stopped
     /// ([`plan_stopped_units`]), sorted, each with whether it was `failed`
     /// at the baseline. One not failed then that is failed later is not
@@ -4331,6 +4457,36 @@ fn upgrades(proc: &Procedure) -> Vec<(String, String)> {
         .into_iter()
         .map(|(_, name, to)| (name, to))
         .collect()
+}
+
+/// Whether `proc` may change what [`OWN_FETCH_UNIT`] relies on, so that
+/// its failure is never left out ([`Baseline::own_fetch_ok`]): its
+/// transaction (`resolution`, else its package steps) or a package step
+/// names a package of [`OWN_FETCH_GUARDED_PACKAGES`] (an architecture
+/// after `:` ignored), a unit step acts on [`OWN_FETCH_UNIT`] or on
+/// `systemd-resolved.service`, or any other step changes the machine (a
+/// file, a script, an sshd option, a kernel parameter, a blocked module:
+/// each may change how the sources are reached). Only snapshot and check
+/// steps never count. The match names every kind, so that a kind added
+/// later must be decided here.
+fn touches_own_fetch(proc: &Procedure, resolution: Option<&Resolution>) -> bool {
+    let guarded = |name: &str| {
+        let bare = name.split(':').next().unwrap_or(name);
+        OWN_FETCH_GUARDED_PACKAGES.contains(&bare)
+    };
+    if resolution.is_some_and(|r| r.changes.iter().any(|c| guarded(&c.name))) {
+        return true;
+    }
+    proc.steps.iter().any(|s| match s {
+        Step::Package(p) => guarded(&p.name),
+        Step::Unit(u) => u.name == OWN_FETCH_UNIT || u.name == "systemd-resolved.service",
+        Step::File(_)
+        | Step::LevelB(_)
+        | Step::SshdOption(_)
+        | Step::Sysctl(_)
+        | Step::ModuleBlock(_) => true,
+        Step::Snapshot {} | Step::Check(_) => false,
+    })
 }
 
 /// The upgrades of `proc` as [`upgrades`] gives them, in the same order,
@@ -9604,6 +9760,8 @@ impl<H: Host> Executor<H> {
         let ports_truncated = ports.len() > MAX_BASELINE_PORTS;
         ports.truncate(MAX_BASELINE_PORTS);
         let failed_units = self.host.failed_units()?;
+        let (own_fetch_failed, own_fetch_ok, own_fetch_boot) =
+            self.own_fetch_baseline(proc, resolution, failed_units)?;
         let mut stopped_units = Vec::new();
         for name in plan_stopped_units(proc) {
             let failed = self.host.unit_status(&name)?.failed;
@@ -9641,10 +9799,38 @@ impl<H: Host> Executor<H> {
             ports,
             ports_truncated,
             failed_units,
+            own_fetch_failed,
+            own_fetch_ok,
+            own_fetch_boot,
             stopped: stopped_units,
             profiles,
             healthcheck,
         })
+    }
+
+    /// [`Baseline::own_fetch_failed`], [`Baseline::own_fetch_ok`] and
+    /// [`Baseline::own_fetch_boot`], read after systemd's count of failed
+    /// units `count`: the boot id, the state of [`OWN_FETCH_UNIT`], then
+    /// the count again. A boot id that cannot be read, a host that cannot
+    /// tell, or a count that moved meanwhile, gives none.
+    fn own_fetch_baseline(
+        &mut self,
+        proc: &Procedure,
+        resolution: Option<&Resolution>,
+        count: u32,
+    ) -> Result<(bool, bool, Option<String>), HostError> {
+        let Ok(boot) = self.host.boot_id() else {
+            return Ok((false, false, None));
+        };
+        let Some(st) = self.host.own_fetch_state()? else {
+            return Ok((false, false, None));
+        };
+        if self.host.failed_units()? != count {
+            return Ok((false, false, None));
+        }
+        let ok = !st.failed() && !touches_own_fetch(proc, resolution);
+        let boot = (st.failed() || ok).then_some(boot);
+        Ok((st.failed(), ok, boot))
     }
 
     /// Run each `config_test` profile in `names` once, with the
@@ -9952,8 +10138,34 @@ impl<H: Host> Executor<H> {
         }
         stopped_failed.clear();
         *excused = None;
-        let failed = self.host.failed_units()?;
-        if failed > b.failed_units {
+        let count = self.host.failed_units()?;
+        let fetch = self.own_fetch_look(b, count)?;
+        // Failed at the baseline: out of both counts when it is failed
+        // now, out of the baseline's alone when it is not.
+        let before_out = b.own_fetch_failed && fetch.is_some();
+        let now_failed = fetch.is_some_and(OwnFetchState::failed);
+        // Failed since the baseline only because the sources could not
+        // be reached: out of the count now.
+        let unreachable_out = !b.own_fetch_failed
+            && b.own_fetch_ok
+            && fetch == Some(OwnFetchState::FailedUnreachable);
+        let base = b.failed_units.saturating_sub(u32::from(before_out));
+        let counted =
+            count.saturating_sub(u32::from((before_out && now_failed) || unreachable_out));
+        let own_fetch = if unreachable_out {
+            Some(OWN_FETCH_UNREACHABLE_NOT_COUNTED)
+        } else if before_out {
+            Some(OWN_FETCH_FAILED_BEFORE_NOT_COUNTED)
+        } else {
+            None
+        }
+        .map(|decision| OwnFetchNotCounted {
+            decision,
+            failed_before_counted: base,
+            failed_now_counted: counted,
+        });
+        let mut count_excused = false;
+        if counted > base {
             // The procedure's own stopped units that became failed are
             // not counted; only asked about when the count went up.
             for s in b.stopped.iter().filter(|s| !s.failed) {
@@ -9961,15 +10173,26 @@ impl<H: Host> Executor<H> {
                     stopped_failed.push(s.name.clone());
                 }
             }
-            let own = u32::try_from(stopped_failed.len()).unwrap_or(u32::MAX);
-            if failed.saturating_sub(own) > b.failed_units {
+            let n = u32::try_from(stopped_failed.len()).unwrap_or(u32::MAX);
+            if counted.saturating_sub(n) > base {
                 return Ok(Look::Fail(FAILED_UNITS_INCREASED));
             }
+            count_excused = true;
+        } else if unreachable_out && count > base {
+            // Not up only because the fetch unit was not counted.
+            count_excused = true;
+        }
+        if count_excused {
             // Passed only because they were not counted.
+            let mut units = stopped_failed.clone();
+            if unreachable_out {
+                units.push(OWN_FETCH_UNIT.to_string());
+            }
             *excused = Some(FailedUnitsExcused {
-                units: stopped_failed.clone(),
+                units,
                 failed_before: b.failed_units,
-                failed_now: failed,
+                failed_now: count,
+                own_fetch,
             });
         }
         if !b.ports.is_empty() {
@@ -9982,6 +10205,38 @@ impl<H: Host> Executor<H> {
             Some(code) => Look::Wait(code),
             None => Look::Pass,
         })
+    }
+
+    /// The state of [`OWN_FETCH_UNIT`] at a look whose count of failed
+    /// units is `count`, when the baseline may leave it out
+    /// ([`Baseline::own_fetch_failed`] or [`Baseline::own_fetch_ok`]):
+    /// read, then the count again. `None` when the baseline leaves it in,
+    /// when the machine is on another boot than the baseline's
+    /// ([`Baseline::own_fetch_boot`]; also when either boot id is
+    /// unknown), when the host cannot tell, or when the count moved
+    /// meanwhile (the state may not be the one counted): then it is
+    /// counted as any other unit at this look.
+    fn own_fetch_look(
+        &mut self,
+        b: &Baseline,
+        count: u32,
+    ) -> Result<Option<OwnFetchState>, HostError> {
+        if !(b.own_fetch_failed || b.own_fetch_ok) {
+            return Ok(None);
+        }
+        let Some(then) = b.own_fetch_boot.as_deref() else {
+            return Ok(None);
+        };
+        if self.host.boot_id().ok().as_deref() != Some(then) {
+            return Ok(None);
+        }
+        let Some(st) = self.host.own_fetch_state()? else {
+            return Ok(None);
+        };
+        if self.host.failed_units()? != count {
+            return Ok(None);
+        }
+        Ok(Some(st))
     }
 
     /// Save the running procedure as `state` (`rolling_back`, before a
