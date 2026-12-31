@@ -2,8 +2,8 @@
 # Copyright The pezate Authors
 """Terminal tests of `pezate dashboard` on a pseudo-terminal
 (tui_drive.py), against the TUI specification (dashboard section,
-acceptance criteria 1, 2, 4, 5, 8, 10, 11, 14, 15 and 36, the bare
-`pezate` on a terminal).
+acceptance criteria 1, 2, 4, 5, 8, 10, 11, 14, 15, 36 and 55 to 61, the
+bare `pezate` on a terminal).
 
 The cases run the installed `pezate` (PEZATE_DASHBOARD, for example
 /usr/bin/pezate) against the running executor, in practice inside a
@@ -11,6 +11,12 @@ disposable test VM with the package installed and a procedure waiting
 for approval (the synthetic plan of a scenario). Without
 PEZATE_DASHBOARD every case is skipped. They only read: no key sent
 approves or rejects anything.
+
+For the cases of criteria 55 to 61 the relay changes the executor's
+answers before the screen reads them: it puts synthetic procedures
+(made up here, never submitted) in place of the real ones, sets the
+executor's warnings, or closes a connection without an answer, so the
+screen meets a read that fails. The executor itself is never changed.
 
 The screen's requests go through a small relay in this file (--socket
 <relay>), which passes each connection on to the executor's admin
@@ -71,9 +77,36 @@ NARROW_LINE = "The live view needs a terminal of at least 80x24."
 TOO_SMALL = "The terminal is too small: the live view needs at least 80x24."
 # What fits on one line of a 60-column terminal.
 TOO_SMALL_START = "The terminal is too small"
-OPEN_APPROVE = "To approve it, leave this screen and type:"
+OPEN_APPROVE = "To read it in full and approve it, leave this screen and type:"
+OPEN_SECOND = ("It waits for its second stage. The command below shows only the "
+               "marked steps, one at a time; any answer other than yes rejects the "
+               "whole plan. To go on, leave this screen and type:")
 L_TYPE = "To approve one, type the line under it:"
 NO_COMMAND = "pezate: no command"
+NOT_CURRENT = "(not current)"
+FROM_THAT_READ = "Values from that read:"
+NOT_READ = "STOP The executor could not be read:"
+NEVER_GOOD = "Last good read: none"
+NO_DATA = "- no data"
+DETAILS = "Details: quit and run pezate status"
+LABELS = ("OK", "WARN", "STOP", "-")
+PARTS = ("Collector", "Planner", "Executor", "Scanner")
+# The names the Notes line gives the planner's two warnings this version
+# always gives, in the order of the line.
+NOTE_NAMES = (("planner_network_not_narrowed", "network not narrowed"),
+              ("ai_sending", "data goes to an AI"))
+
+# Synthetic procedures (criteria 55 and 58): ids of the real length (27
+# characters), a long summary and both waiting states.
+ID_A = "pp-20270115-070000-1a2b3c4d"
+ID_B = "pp-20270115-060000-5e6f7a8b"
+ID_C = "pp-20270115-075000-9c0d1e2f"
+LONG_SUMMARY = "3 packages: linux-modules-extra-6.8.0-51-generic +2"
+SHORT_SUMMARY = "1 package: openssl"
+# Two labelled STOP and three WARN (the specification's table), STOP
+# given last so that the screen has to put them first.
+WARNINGS_GIVEN = ["host_id_cloned", "running_kernel_older", "protection_level_not_preview",
+                  "polkit_rules_outdated", "state_inside_snapshot"]
 ALT_ON = b"\x1b[?1049h"
 
 # The requests the screen may send (the "op" of the request line).
@@ -123,6 +156,9 @@ class Relay:
         os.chmod(self.path, 0o666)
         self.srv.listen(16)
         self.stop = False
+        # rewrite(op, answer) -> answer, or None to close the connection
+        # without one (a read that fails). None: answers pass unchanged.
+        self.rewrite = None
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
 
@@ -164,9 +200,14 @@ class Relay:
                 u.connect(self.upstream)
                 u.sendall(req)
                 u.shutdown(socket.SHUT_WR)
-                c.sendall(self._read_all(u))
+                answer = self._read_all(u)
             finally:
                 u.close()
+            rewrite = self.rewrite
+            if rewrite is not None:
+                answer = self._rewritten(rewrite, op, answer)
+            if answer is not None:
+                c.sendall(answer)
         except OSError:
             pass
         finally:
@@ -175,6 +216,18 @@ class Relay:
             with self.lock:
                 self.open_now -= 1
             c.close()
+
+    @staticmethod
+    def _rewritten(rewrite, op, answer):
+        try:
+            obj = json.loads(answer.decode("utf-8"))
+        except ValueError:
+            return answer
+        new = rewrite(op, obj)
+        if new is None:
+            return None
+        end = b"\n" if answer.endswith(b"\n") else b""
+        return json.dumps(new).encode("utf-8") + end
 
     def ops(self):
         with self.lock:
@@ -228,6 +281,98 @@ def waiting_ids(socket_path):
         return []
     return [p["plan_id"] for p in json.loads(r.stdout)["plans"]
             if p.get("state") in ("pending", "awaiting_second")]
+
+
+def utc(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def synthetic_plan(plan_id, state, summary):
+    """A procedure made up for the screen only: never submitted to the
+    executor, so nothing can approve or apply it."""
+    now = int(time.time())
+    return {"plan_id": plan_id, "plan_hash": "sha256:" + "0123456789abcdef" * 4,
+            "state": state, "created_at": utc(now - 3600),
+            "expires_at": utc(now + 2 * 86400), "summary": summary}
+
+
+def answers_with(plans=None, warnings=None):
+    """A rewrite for the relay: the executor's real answers, with
+    <plans> in place of its procedures (status and list) and <warnings>
+    in place of its warnings (status)."""
+    def rewrite(op, obj):
+        if not obj.get("ok"):
+            return obj
+        r = obj.get("result")
+        if op == "list" and plans is not None:
+            if isinstance(r, dict) and "plans" in r:
+                r["plans"] = json.loads(json.dumps(plans))
+            else:
+                obj["result"] = json.loads(json.dumps(plans))
+        if op == "status" and isinstance(r, dict):
+            if plans is not None:
+                r["plans"] = json.loads(json.dumps(plans))
+            if warnings is not None:
+                r["warnings"] = list(warnings)
+        return obj
+    return rewrite
+
+
+def no_answer(op, obj):
+    """A rewrite for the relay: every read fails (no answer)."""
+    return None
+
+
+def panes(lines):
+    """The panes of a full screen: {title: [rows]}, each row without the
+    frame. The first band of rows holds two panes side by side (Server
+    and Flow); the others are one pane each. A title keeps its marks,
+    such as "(more)" or "(not current)"."""
+    borders = [i for i, l in enumerate(lines) if l.startswith("+")]
+    out = {}
+    for a, b in zip(borders, borders[1:]):
+        top = lines[a]
+        if a == borders[0]:
+            split = top.index("+", 1)
+            names = [top[:split], top[split:]]
+            cuts = [(1, split), (split + 1, len(top) - 1)]
+        else:
+            names = [top]
+            cuts = [(1, len(top) - 1)]
+        for name, (x, y) in zip(names, cuts):
+            title = name.strip("+").strip("-").strip()
+            title = re.sub(r"-{2,}.*$", "", title).strip()
+            # The pane that has the focus is marked "> " before its title.
+            if title.startswith("> "):
+                title = title[2:]
+            rows = []
+            for l in lines[a + 1:b]:
+                cell = l[x:y] if len(l) > x else ""
+                rows.append(cell[1:].rstrip() if cell.startswith(" ") else cell.rstrip())
+            out[title] = rows
+    return out, borders
+
+
+def pane(ps, start):
+    """The pane whose title starts with <start>: (title, rows)."""
+    for title, rows in ps.items():
+        if title.startswith(start):
+            return title, rows
+    raise AssertionError("no pane %r in %r" % (start, list(ps)))
+
+
+def unit_show(unit):
+    r = subprocess.run(["systemctl", "show", "-p", "Result,ExecMainExitTimestampMonotonic,"
+                        "ActiveState", unit], capture_output=True, text=True, timeout=30)
+    return dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
+
+
+def planner_codes():
+    r = cli("status", "--json")
+    try:
+        return [w.get("code") for w in json.loads(r.stdout).get("planner_warnings") or []]
+    except ValueError:
+        return []
 
 
 def run_off_terminal(argv, stdin_tty, stdout_tty, ctty=True, env=None, limit=20.0):
@@ -324,7 +469,9 @@ class Dashboard(unittest.TestCase):
         return p
 
     def assert_given_back(self, p, code=0):
-        self.assertEqual(p.wait_exit(), code)
+        got = p.wait_exit()
+        if code is not None:
+            self.assertEqual(got, code)
         s = p.screen(final=True)  # strict: an unexpected sequence fails
         self.assertEqual(s.restored(), [])
         self.assertFalse(s.in_alt)
@@ -535,6 +682,325 @@ class Dashboard(unittest.TestCase):
         print("programs started: %s" % sorted(programs))
         self.assertTrue(programs <= allowed, sorted(programs))
         self.assertEqual(bad, [])
+
+    # ---------------------- criteria 55 to 61, with synthetic answers
+
+    def full(self, p):
+        p.wait_screen(KEYS_MAIN)
+        settle(p, 1.0)
+        s = p.screen()
+        return s, s.lines()
+
+    def test_rows_that_do_not_fit_are_two_rows_each_from_the_start(self):
+        plans = [synthetic_plan(ID_B, "awaiting_second", SHORT_SUMMARY),
+                 synthetic_plan(ID_A, "pending", LONG_SUMMARY)]
+        self.relay.rewrite = answers_with(plans)
+        p = self.start()
+        p.wait_screen(ID_A)
+        s, lines = self.full(p)
+        all_text = "\n".join(lines)
+        ps, borders = panes(lines)
+        title, rows = pane(ps, "Waiting for approval (2)")
+        self.assertNotIn("(more)", title, all_text)
+        self.assertEqual(len(rows), 5, all_text)
+        self.assertEqual(rows[0].split(), ["ID", "STATE", "EXPIRES"], all_text)
+        col = rows[0].index("STATE")
+        for i, plan in enumerate(plans):
+            first, second = rows[1 + 2 * i], rows[2 + 2 * i]
+            words = first.lstrip("> ").split()
+            self.assertEqual(words, [plan["plan_id"], plan["state"], plan["expires_at"]],
+                             all_text)
+            self.assertEqual(first.find(plan["state"]), col, all_text)
+            self.assertEqual(second.strip(), plan["summary"], all_text)
+        self.assertTrue(rows[1].startswith("> " + ID_B), all_text)
+        self.assertTrue(lines[s.row].lstrip("| ").startswith("> " + ID_B), all_text)
+        # The second chosen: both its rows in view, the cursor on its first.
+        key(p, b"j")
+        p.wait_screen("> " + ID_A)
+        s, lines = self.full(p)
+        all_text = "\n".join(lines)
+        _, rows = pane(panes(lines)[0], "Waiting for approval (2)")
+        at = [i for i, r in enumerate(rows) if r.startswith("> " + ID_A)]
+        self.assertEqual(len(at), 1, all_text)
+        self.assertLess(at[0] + 1, len(rows), all_text)
+        self.assertEqual(rows[at[0] + 1].strip(), LONG_SUMMARY, all_text)
+        self.assertIn("> " + ID_A, lines[s.row], all_text)
+        key(p, b"q")
+        self.assert_given_back(p)
+        self.assertTrue(set(self.relay.ops()) <= READ_ONLY, self.relay.ops())
+
+    def test_80x24_bands_are_8_5_3_2_and_flow_has_one_line_per_part(self):
+        self.relay.rewrite = answers_with([synthetic_plan(ID_A, "pending", SHORT_SUMMARY)], [])
+        p = self.start()
+        p.wait_screen(ID_A)
+        _, lines = self.full(p)
+        all_text = "\n".join(lines)
+        ps, borders = panes(lines)
+        heights = [b - a - 1 for a, b in zip(borders, borders[1:])]
+        self.assertEqual(heights, [8, 5, 3, 2], all_text)
+        self.assertIn(KEYS_MAIN, lines[23], all_text)
+        title, flow = pane(ps, "Flow")
+        flow_all = self.flow_lines()
+        # One line for each part, each with a label, in the order of the
+        # flow; the next starts of the timers on one line.
+        at = []
+        for part in PARTS:
+            hits = [i for i, l in enumerate(flow_all)
+                    if l.split()[1:2] == [part] and l.split()[0] in LABELS]
+            self.assertEqual(len(hits), 1, (part, flow_all))
+            at.append(hits[0])
+        self.assertEqual(at, sorted(at), flow_all)
+        self.assertEqual(len([l for l in flow_all if l.startswith("Next:")]), 1, flow_all)
+        if "(more)" not in title:
+            for part in PARTS:
+                self.assertTrue(any(l.split()[1:2] == [part] for l in flow if l.split()),
+                                all_text)
+            self.assertTrue(any(l.startswith("Next:") for l in flow), all_text)
+        # Criterion 61: a part that never ran is "-" (or the label of the
+        # warnings under it, never OK), a result that is not success is
+        # STOP, from systemd's own values for the two units.
+        for part, unit in (("Collector", "pezate-fetch.service"),
+                           ("Scanner", "pezate-scan.service")):
+            v = unit_show(unit)
+            i = [i for i, l in enumerate(flow_all) if l.split()[1:2] == [part]][0]
+            line = flow_all[i]
+            under = []
+            for l in flow_all[i + 1:]:
+                if l.split()[1:2] and l.split()[1] in PARTS or l.startswith(("Next:", "Notes:")):
+                    break
+                under.append(l)
+            print("\n%s: %s %s | %s" % (part, line, under, v))
+            if v.get("Result", "success") != "success":
+                self.assertEqual(line.split()[0], "STOP", (line, v))
+            elif v.get("ExecMainExitTimestampMonotonic", "0") == "0" and \
+                    v.get("ActiveState") != "activating":
+                self.assertEqual(line.split(None, 1)[1], "%s  never ran" % part, (line, v))
+                if under:
+                    self.assertIn(line.split()[0], ("WARN", "STOP"), (line, under))
+                    self.assertEqual(line.split()[0],
+                                     "STOP" if any(u.startswith("STOP") for u in under)
+                                     else "WARN", (line, under))
+                else:
+                    self.assertEqual(line.split()[0], "-", (line, v))
+        key(p, b"q")
+        self.assert_given_back(p)
+
+    def flow_lines(self):
+        """Every line of the Flow pane, on a terminal tall enough to show
+        all of them, with a Notes line of two rows joined."""
+        p = self.start(cols=80, rows=60)
+        p.wait_screen(KEYS_MAIN)
+        settle(p, 1.0)
+        lines = p.screen().lines()
+        title, rows = pane(panes(lines)[0], "Flow")
+        key(p, b"q")
+        self.assert_given_back(p)
+        rows = [r for r in rows if r.strip()]
+        out = []
+        for r in rows:
+            if out and out[-1].startswith("Notes:") and not out[-1].endswith(")"):
+                out[-1] += " " + r.strip()
+            else:
+                out.append(r.strip())
+        return out
+
+    def test_notes_name_the_two_notices_and_nothing_else(self):
+        self.relay.rewrite = answers_with([], [])
+        codes = planner_codes()
+        flow = self.flow_lines()
+        notes = [l for l in flow if l.startswith("Notes:")]
+        names = [name for code, name in NOTE_NAMES if code in codes]
+        print("\nplanner warnings %s; flow %s" % (codes, flow))
+        if not names:
+            self.assertEqual(notes, [], flow)
+            return
+        self.assertEqual(notes, ["Notes: %s (see pezate status)" % "; ".join(names)], flow)
+        # The two notices are no WARN line of their own.
+        for code, _ in NOTE_NAMES:
+            self.assertFalse(any(l.endswith(" " + code) for l in flow), flow)
+        # Any other warning of the planner is a code under it.
+        for code in codes:
+            if code not in dict(NOTE_NAMES):
+                self.assertTrue(any(l.split()[-1:] == [code] and l.split()[0] in LABELS
+                                    for l in flow), (code, flow))
+
+    def test_a_failed_read_after_a_good_one_marks_the_old_values(self):
+        plans = [synthetic_plan(ID_A, "pending", SHORT_SUMMARY),
+                 synthetic_plan(ID_B, "awaiting_second", SHORT_SUMMARY)]
+        good = answers_with(plans, [])
+        self.relay.rewrite = good
+        p = self.start()
+        p.wait_screen(ID_A)
+        settle(p, 1.0)
+        self.relay.rewrite = no_answer
+        key(p, b"r")
+        p.wait_screen(NOT_READ)
+        _, lines = self.full(p)
+        all_text = "\n".join(lines)
+        ps, _ = panes(lines)
+        title, server = pane(ps, "Server")
+        self.assertIn(NOT_CURRENT, title, all_text)
+        self.assertEqual(server[0], NOT_READ, all_text)
+        # In the 8 rows of 80x24: the mark, then the old values indented.
+        self.assertIn(FROM_THAT_READ, server, all_text)
+        at = server.index(FROM_THAT_READ)
+        self.assertTrue(any(l.startswith("Last good read: ") and l != NEVER_GOOD
+                            for l in server[:at]), all_text)
+        old = [l for l in server[at + 1:] if l.startswith("  ") and l.strip()]
+        self.assertTrue(old, all_text)
+        self.assertTrue(old[0].strip().startswith("Executor: "), all_text)
+        wt, wrows = pane(ps, "Waiting for approval (2)")
+        self.assertIn(NOT_CURRENT, wt, all_text)
+        self.assertIn(ID_A, all_text)
+        at_title, _ = pane(ps, "Apply and rollback")
+        self.assertIn(NOT_CURRENT, at_title, all_text)
+        ft, _ = pane(ps, "Flow")
+        self.assertIn(NOT_CURRENT, ft, all_text)
+        et, _ = pane(ps, "Recent events")
+        self.assertNotIn(NOT_CURRENT, et, all_text)
+        # Read again: the marks go.
+        self.relay.rewrite = good
+        key(p, b"r")
+        deadline = time.monotonic() + 20
+        while NOT_CURRENT in p.screen().text() and time.monotonic() < deadline:
+            p._pump(0.2)
+        self.assertNotIn(NOT_CURRENT, p.screen().text())
+        key(p, b"q")
+        self.assert_given_back(p)
+
+    def tall_pane(self, start):
+        """The rows of a pane on a terminal tall enough to show them all,
+        with the relay as it is now."""
+        p = self.start(cols=80, rows=60)
+        p.wait_screen(KEYS_MAIN)
+        settle(p, 1.5)
+        _, rows = pane(panes(p.screen().lines())[0], start)
+        key(p, b"q")
+        self.assert_given_back(p)
+        return rows
+
+    def test_never_read_claims_nothing(self):
+        self.relay.rewrite = no_answer
+        p = self.start()
+        p.wait_screen(NOT_READ)
+        _, lines = self.full(p)
+        all_text = "\n".join(lines)
+        ps, _ = panes(lines)
+        self.assertNotIn("Nothing is", all_text)
+        self.assertNotIn(FROM_THAT_READ, all_text)
+        self.assertNotIn("Waiting for approval (0", all_text)
+        wt, wrows = pane(ps, "Waiting for approval")
+        self.assertIn(NOT_CURRENT, wt, all_text)
+        self.assertEqual(wrows[0].strip(), NO_DATA, all_text)
+        _, arows = pane(ps, "Apply and rollback")
+        self.assertEqual(arows[0].strip(), NO_DATA, all_text)
+        self.assertIn(NEVER_GOOD, self.tall_pane("Server"))
+        key(p, b"q")
+        # The exit status after a failed read is not part of these criteria.
+        self.assert_given_back(p, code=None)
+
+    def test_the_chosen_procedure_is_kept_by_its_id(self):
+        def ids(*names):
+            return answers_with([synthetic_plan(i, "pending", SHORT_SUMMARY) for i in names], [])
+        self.relay.rewrite = ids(ID_A, ID_B)
+        p = self.start()
+        p.wait_screen(ID_B)
+        key(p, b"j")
+        p.wait_screen("> " + ID_B)
+        for names in ((ID_C, ID_A, ID_B), (ID_C, ID_B)):
+            self.relay.rewrite = ids(*names)
+            key(p, b"r")
+            want = [i for i in names if i not in (ID_B,)]
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                p._pump(0.2)
+                if "Waiting for approval (%d)" % len(names) in p.screen().text():
+                    break
+            settle(p, 0.5)
+            s = p.screen()
+            lines = s.lines()
+            _, rows = pane(panes(lines)[0], "Waiting for approval (%d)" % len(names))
+            listed = "\n".join(rows)
+            self.assertIn("> " + ID_B, listed, names)
+            self.assertIn("> " + ID_B, lines[s.row], ("\n".join(lines), names))
+            # Three procedures of two rows each do not fit in five rows:
+            # the list scrolls so that the chosen one stays in view.
+            for i in want:
+                self.assertNotIn("> " + i, listed, names)
+        # It went away: the one nearest its place.
+        self.relay.rewrite = ids(ID_C)
+        key(p, b"r")
+        p.wait_screen("> " + ID_C)
+        settle(p, 0.5)
+        _, rows = pane(panes(p.screen().lines())[0], "Waiting for approval (1)")
+        self.assertNotIn(ID_B, "\n".join(rows))
+        key(p, KEY_ENTER)
+        p.wait_screen(OPEN_APPROVE)
+        self.assertIn("pezate approve " + ID_C, p.screen().text())
+        key(p, b"q")
+        p.wait_screen(KEYS_MAIN)
+        key(p, b"q")
+        self.assert_given_back(p)
+        self.assertTrue(set(self.relay.ops()) <= READ_ONLY, self.relay.ops())
+
+    def test_warnings_are_codes_stop_first_up_to_three(self):
+        self.relay.rewrite = answers_with([], WARNINGS_GIVEN)
+        server = self.tall_pane("Server")
+        print("\nserver %s" % server)
+        at = [i for i, l in enumerate(server) if re.match(r"^(OK|WARN|STOP) Warnings: \d+$", l)]
+        self.assertEqual(len(at), 1, server)
+        head = server[at[0]].split()
+        self.assertEqual(head[0], "STOP", server)
+        self.assertIn(int(head[2]), (len(WARNINGS_GIVEN), len(WARNINGS_GIVEN) + 1), server)
+        codes = server[at[0] + 1:at[0] + 4]
+        self.assertEqual(codes[:2], ["  STOP polkit_rules_outdated",
+                                     "  STOP state_inside_snapshot"], server)
+        self.assertTrue(codes[2].startswith("  WARN "), server)
+        self.assertEqual(server[at[0] + 4], DETAILS, server)
+        # Only WARN ones: the count is WARN; none: OK and no Details line.
+        self.relay.rewrite = answers_with([], ["host_id_cloned"])
+        server = self.tall_pane("Server")
+        self.assertTrue(any(re.match(r"^WARN Warnings: [12]$", l) for l in server), server)
+        self.relay.rewrite = answers_with([], [])
+        server = self.tall_pane("Server")
+        if any(re.match(r"^OK Warnings: 0$", l) for l in server):
+            self.assertNotIn(DETAILS, server)
+
+    def test_an_open_procedure_says_its_packages_and_what_approve_does(self):
+        plans = [synthetic_plan(ID_A, "pending", LONG_SUMMARY),
+                 synthetic_plan(ID_B, "awaiting_second", SHORT_SUMMARY)]
+        self.relay.rewrite = answers_with(plans, [])
+        p = self.start()
+        p.wait_screen(ID_A)
+        key(p, KEY_ENTER)
+        p.wait_screen(OPEN_APPROVE)
+        settle(p, 0.5)
+        lines = [l.strip("| ").rstrip("|").rstrip() for l in p.screen().lines()]
+        self.assertEqual(lines[1], "Packages: " + LONG_SUMMARY, lines)
+        at = lines.index(OPEN_APPROVE)
+        self.assertEqual(lines[at + 1].strip(), "pezate approve " + ID_A, lines)
+        key(p, b"q")
+        p.wait_screen(KEYS_MAIN)
+        key(p, b"j")
+        p.wait_screen("> " + ID_B)
+        key(p, KEY_ENTER)
+        p.wait_screen("Packages: " + SHORT_SUMMARY)
+        settle(p, 1.0)
+        text = p.screen().text()
+        lines = [l.strip("| ").rstrip("|").rstrip() for l in p.screen().lines()]
+        self.assertEqual(lines[1], "Packages: " + SHORT_SUMMARY, lines)
+        self.assertNotIn("in full", text)
+        joined = " ".join(l.strip() for l in lines if l.strip())
+        self.assertIn(OPEN_SECOND, joined, text)
+        typed = [i for i, l in enumerate(lines) if l.strip().startswith("pezate approve")]
+        self.assertTrue(typed, text)
+        self.assertGreater(joined.index(" ".join(lines[typed[0]].split())),
+                           joined.index(OPEN_SECOND), text)
+        key(p, b"q")
+        p.wait_screen(KEYS_MAIN)
+        key(p, b"q")
+        self.assert_given_back(p)
+        self.assertTrue(set(self.relay.ops()) <= READ_ONLY, self.relay.ops())
 
     # ------------------------------------------------- who and how
 
