@@ -169,6 +169,8 @@ root.key_recheck = pezate setup: comprobando la clave nueva con ssh-keygen -y co
 root.key_check = pezate setup: comprobando su clave de aprobación ~/.config/pezate/approval_ed25519 con ssh-keygen -y como usted (no como root); escriba su frase de contraseña si ssh-keygen la pide. pezate no lee la clave privada (la lee ssh-keygen).
 root.key_step_heading = pezate setup: paso de la clave de aprobación
 root.step_key = Clave de aprobación
+root.draw_opening = Opening the next screen. This can take up to 10 seconds.
+root.draw_fallback = The full-screen view did not start. The setup continues here as text.
 
 apply.screen_header = pezate setup: revise el cambio en /etc/pezate/pezate.toml.
 apply.step_review = Revisar y guardar

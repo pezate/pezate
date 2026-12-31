@@ -13,7 +13,7 @@
 
 use pezate_i18n::Lang;
 
-use crate::{aistop, approver, last_lines, MANUAL_LINE};
+use crate::{aistop, approver, draw, last_lines, MANUAL_LINE};
 
 /// The key and English text of each line the launcher translates. A
 /// template that another one could also match comes first.
@@ -44,6 +44,8 @@ pub const KEYED: &[(&str, &str)] = &[
         "root.ai_proposal_not_allowed",
         aistop::PROPOSAL_NOT_ALLOWED_REASON,
     ),
+    ("root.draw_opening", draw::OPENING_LINE),
+    ("root.draw_fallback", draw::FALLBACK_LINE),
     ("root.key_no_ssh_keygen", approver::KEY_NO_SSH_KEYGEN_LINE),
     ("root.key_unusable", approver::KEY_UNUSABLE_LINE),
     ("root.key_no_openat2", approver::KEY_NO_OPENAT2_LINE),

@@ -169,6 +169,8 @@ root.key_recheck = pezate setup: 사용자 본인으로 ssh-keygen -y를 사용�
 root.key_check = pezate setup: 사용자 본인으로(root가 아니라) ssh-keygen -y를 사용해 승인 키 ~/.config/pezate/approval_ed25519를 확인합니다. ssh-keygen이 물으면 그 암호 문구를 입력하십시오. pezate는 개인 키를 읽지 않습니다(ssh-keygen이 읽습니다).
 root.key_step_heading = pezate setup: 승인 키 단계
 root.step_key = 승인 키
+root.draw_opening = Opening the next screen. This can take up to 10 seconds.
+root.draw_fallback = The full-screen view did not start. The setup continues here as text.
 
 apply.screen_header = pezate setup: /etc/pezate/pezate.toml의 변경을 확인하십시오.
 apply.step_review = 확인하고 저장

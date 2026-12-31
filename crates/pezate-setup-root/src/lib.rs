@@ -346,6 +346,10 @@ pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the front has to report that it is not dumpable, and the AI
 /// role to become not dumpable.
 pub const DUMPABLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the launcher waits for the draw-only role's first frame
+/// before it prints [`draw::OPENING_LINE`] (the wait goes on, up to
+/// [`DUMPABLE_TIMEOUT`] in all).
+pub const DRAW_NOTICE_AFTER: Duration = Duration::from_secs(1);
 /// How long the draw-only role has, after it was sent the terminal, to
 /// say that it can show the pages ([`draw::READY`]).
 pub const DRAW_READY_TIMEOUT: Duration = Duration::from_secs(10);

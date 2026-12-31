@@ -169,6 +169,8 @@ root.key_recheck = pezate setup: あなたとして ssh-keygen -y で新しい�
 root.key_check = pezate setup: あなたとして（root ではなく）ssh-keygen -y で承認の鍵 ~/.config/pezate/approval_ed25519 を確かめます。ssh-keygen にたずねられたら、そのパスフレーズを入力してください。pezate は秘密鍵を読みません（読むのは ssh-keygen です）。
 root.key_step_heading = pezate setup: 承認の鍵の手順
 root.step_key = 承認の鍵
+root.draw_opening = 次の画面を開いています。10 秒ほどかかることがあります。
+root.draw_fallback = 全画面の表示を開けませんでした。ここから文字だけの形で続けます。
 
 apply.screen_header = pezate setup: /etc/pezate/pezate.toml への変更を確かめてください。
 apply.step_review = 確かめて保存

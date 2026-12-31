@@ -63,6 +63,26 @@
 //! in line form, as it does on a terminal that cannot show the pages
 //! ([`wanted`]). Only a `pezate-setup` process that cannot be stopped
 //! ends the setup.
+//!
+//! # What the person sees while the role starts
+//!
+//! A role that works answers at once, and nothing is printed. Two fixed
+//! lines of the launcher cover the other cases:
+//!
+//! - while the launcher waits for [`DUMPABLE`], the terminal is still
+//!   its own (it is sent only with [`HELLO`]). When that wait passes
+//!   [`crate::DRAW_NOTICE_AFTER`], the launcher prints [`OPENING_LINE`]
+//!   once, so that a cleared screen does not stand still without a
+//!   word. Nothing is printed while it waits for [`READY`]: the role
+//!   holds the terminal then;
+//! - when the role was started and the setup goes on in line form
+//!   after all ([`Started::Fallback`]), the caller prints
+//!   [`FALLBACK_LINE`] after the terminal was put back and before the
+//!   first question.
+//!
+//! What is typed while the launcher waits answers no later question:
+//! putting the terminal back drops typed-ahead input
+//! ([`Host::restore_terminal`]).
 
 use std::io::Read;
 
@@ -122,6 +142,17 @@ pub fn read_frame<R: Read>(
     Ok((tag, payload))
 }
 
+/// Printed once when the wait for [`DUMPABLE`] passes
+/// [`crate::DRAW_NOTICE_AFTER`]. The ten seconds are
+/// [`crate::DUMPABLE_TIMEOUT`] (a test holds the number in the text
+/// equal to it).
+pub const OPENING_LINE: &str = "Opening the next screen. This can take up to 10 seconds.";
+
+/// Printed before the first question when the role was started and the
+/// setup goes on in line form after all ([`Started::Fallback`]).
+pub const FALLBACK_LINE: &str =
+    "The full-screen view did not start. The setup continues here as text.";
+
 /// The smallest terminal, in columns and rows, on which the role is
 /// started: the smallest one the full-screen pages are drawn on (a test
 /// of `pezate-setup-draw` holds it equal to the pages' own value).
@@ -151,10 +182,14 @@ pub enum Started {
     /// The caller must [`stop`] it before root reads the terminal again
     /// and before anything is written.
     Ready,
-    /// No role runs: it was not started ([`wanted`]), or it could not be
-    /// started and was stopped again (no `pezate-setup` process is left
-    /// and the terminal was put back). The screens stay in line form.
+    /// No role runs and none was started ([`wanted`]). The screens stay
+    /// in line form, and nothing is said about it.
     LineForm,
+    /// No role runs: one was started, could not be taken and was
+    /// stopped again (no `pezate-setup` process is left and the terminal
+    /// was put back). The screens stay in line form; the caller prints
+    /// [`FALLBACK_LINE`] before the first question.
+    Fallback,
 }
 
 /// Start the draw-only role. Call only after [`stop_all`] succeeded.
@@ -184,7 +219,7 @@ pub fn start<H: Host + ?Sized>(
         return Ok(Started::Ready);
     }
     stop(h, user)?;
-    Ok(Started::LineForm)
+    Ok(Started::Fallback)
 }
 
 /// The start itself, in the order of the module documentation. `false`
@@ -194,7 +229,16 @@ fn confirmed<H: Host + ?Sized>(h: &mut H, user: SetupUser, lang: &str, term: Opt
     if h.start_draw(user, term).is_err() {
         return false;
     }
-    match h.draw_recv(&[DUMPABLE], crate::DUMPABLE_TIMEOUT) {
+    // The terminal is still the launcher's: say once that the next
+    // screen is on its way when the role is slow to speak. Nothing is
+    // read from the socket here, so the frame is read whole below; the
+    // two waits together are DUMPABLE_TIMEOUT.
+    let mut wait = crate::DUMPABLE_TIMEOUT;
+    if !h.draw_spoke(crate::DRAW_NOTICE_AFTER) {
+        h.say(OPENING_LINE);
+        wait = wait.saturating_sub(crate::DRAW_NOTICE_AFTER);
+    }
+    match h.draw_recv(&[DUMPABLE], wait) {
         Ok((_, p)) if p == PROTOCOL.as_bytes() => {}
         _ => return false,
     }

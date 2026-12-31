@@ -169,6 +169,8 @@ root.key_recheck = pezate setup: Der neue Schlüssel wird mit ssh-keygen -y als 
 root.key_check = pezate setup: Ihr Freigabeschlüssel ~/.config/pezate/approval_ed25519 wird mit ssh-keygen -y als Sie (nicht als root) geprüft; geben Sie seine Passphrase ein, wenn ssh-keygen danach fragt. pezate liest den privaten Schlüssel nicht (ssh-keygen liest ihn).
 root.key_step_heading = pezate setup: Schritt Freigabeschlüssel
 root.step_key = Freigabeschlüssel
+root.draw_opening = Opening the next screen. This can take up to 10 seconds.
+root.draw_fallback = The full-screen view did not start. The setup continues here as text.
 
 apply.screen_header = pezate setup: Prüfen Sie die Änderung an /etc/pezate/pezate.toml.
 apply.step_review = Prüfen und speichern

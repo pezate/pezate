@@ -188,6 +188,27 @@ impl Read for Timed<'_> {
     }
 }
 
+/// Whether `fd` becomes readable (data, or the end of the stream)
+/// within `wait`: poll(2) with `POLLIN`; nothing is read. An error
+/// counts as readable, so that the read that follows reports it.
+pub fn readable_within(fd: BorrowedFd<'_>, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        let ms = i32::try_from(left.as_millis().max(1)).unwrap_or(i32::MAX);
+        let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+        match poll(&mut fds, ms) {
+            Ok(0) => return false,
+            Ok(_) => return true,
+            Err(Errno::INTR) => {}
+            Err(_) => return true,
+        }
+    }
+}
+
 /// A writer on a descriptor, straight to `write(2)` (std's `Stdout` would
 /// report a closed fd 1 as success).
 pub struct FdWriter<F: AsFd>(pub F);
@@ -1513,6 +1534,13 @@ impl crate::flow::Host for RealHost {
         self.draw = Some(pid);
         self.draw_ctl = Some(root_end);
         Ok(())
+    }
+
+    fn draw_spoke(&mut self, wait: Duration) -> bool {
+        match self.draw_ctl.as_ref() {
+            Some(fd) => readable_within(fd.as_fd(), wait),
+            None => true,
+        }
     }
 
     fn draw_recv(

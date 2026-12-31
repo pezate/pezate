@@ -169,6 +169,8 @@ root.key_recheck = pezate setup: 正在以您的身份用 ssh-keygen -y 检查�
 root.key_check = pezate setup: 正在以您的身份（不是 root）用 ssh-keygen -y 检查您的批准密钥 ~/.config/pezate/approval_ed25519；如果 ssh-keygen 询问，请输入其密码短语。pezate 不会读取私钥（由 ssh-keygen 读取）。
 root.key_step_heading = pezate setup: 批准密钥步骤
 root.step_key = 批准密钥
+root.draw_opening = Opening the next screen. This can take up to 10 seconds.
+root.draw_fallback = The full-screen view did not start. The setup continues here as text.
 
 apply.screen_header = pezate setup: 请查看对 /etc/pezate/pezate.toml 的更改。
 apply.step_review = 检查并保存

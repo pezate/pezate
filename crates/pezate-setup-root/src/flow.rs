@@ -127,6 +127,11 @@ pub trait Host: Stopper {
     /// ([`crate::real::nothing_held`]). Only [`crate::draw::start`]
     /// calls it, after its count of the `pezate-setup` processes.
     fn start_draw(&mut self, user: SetupUser, term: Option<&str>) -> Result<(), ()>;
+    /// Whether the draw-only role wrote anything (or closed its socket)
+    /// within `wait`: poll(2) on the launcher's end, nothing is read.
+    /// `true` at once when there is no role (the read that follows then
+    /// says so).
+    fn draw_spoke(&mut self, wait: std::time::Duration) -> bool;
     /// Read one frame from the draw-only role, tag in `allowed`, within
     /// `timeout` ([`crate::draw::read_frame`]).
     fn draw_recv(
@@ -786,6 +791,12 @@ fn with_children<H: Host + ?Sized>(h: &mut H, c: Checked) -> End {
     // asks. When it cannot be started the setup goes on without it.
     match crate::draw::start(h, user, lang, term.as_deref()) {
         Ok(crate::draw::Started::LineForm) => {}
+        // The terminal was put back and cleared: one line, a paragraph
+        // of its own, before the key step's heading or the root screen.
+        Ok(crate::draw::Started::Fallback) => {
+            h.say(crate::draw::FALLBACK_LINE);
+            h.say("");
+        }
         Ok(crate::draw::Started::Ready) => {
             if let Err(code) = crate::draw::stop(h, user) {
                 drop(bundle);

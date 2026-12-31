@@ -846,6 +846,9 @@ struct Fake {
     draw_checks: usize,
     /// What `draw_hello` answers.
     draw_hello: Result<(), ()>,
+    /// Whether the draw-only role says nothing in the first wait
+    /// (`draw_spoke` answers no).
+    draw_slow: bool,
     /// Whether `/proc` shows the draw-only role as the only process of
     /// its uid after it said it is ready.
     draw_alone: bool,
@@ -958,6 +961,7 @@ impl Fake {
             draw_ok_second: true,
             draw_checks: 0,
             draw_hello: Ok(()),
+            draw_slow: false,
             draw_alone: true,
             inspect: Ok(b"{\"schema\":\"pezate-setup-facts/1\"}".to_vec()),
             frames: [
@@ -1193,6 +1197,11 @@ impl Host for Fake {
         assert_eq!(term, self.want_term);
         self.log.push("draw".into());
         self.draw_start
+    }
+    fn draw_spoke(&mut self, wait: Duration) -> bool {
+        assert_eq!(wait, crate::DRAW_NOTICE_AFTER);
+        self.log.push("draw spoke".into());
+        !self.draw_slow
     }
     fn draw_recv(
         &mut self,
@@ -1715,6 +1724,7 @@ const DRAW_STEPS: &[&str] = &[
     // Counted once more right before the start.
     "count",
     "draw",
+    "draw spoke",
     "draw recv 10s",
     "check draw",
     "draw hello ja",
@@ -1854,7 +1864,10 @@ fn a_draw_role_that_cannot_be_started_falls_back_to_line_form() {
         assert_eq!(end, End::Refused("handoff_failed"), "{name}");
         assert_eq!(h.handed, plain.handed, "{name}");
         assert_eq!(h.launcher, plain.launcher, "{name}");
-        assert_eq!(h.said, plain.said, "{name}");
+        // One fixed line says so, before the key step's first line.
+        let mut said = vec![draw::FALLBACK_LINE.to_string(), String::new()];
+        said.extend(plain.said.iter().cloned());
+        assert_eq!(h.said, said, "{name}");
         assert_eq!(h.keys, plain.keys, "{name}");
         // Whatever was started was stopped and counted, and the terminal
         // put back, before the key step: the last step of the role, then
@@ -1883,6 +1896,117 @@ fn a_draw_role_that_cannot_be_started_falls_back_to_line_form() {
             assert!(h.draw_ok && check.is_some_and(|c| c < hello), "{name}");
         }
     }
+}
+
+#[test]
+fn a_slow_draw_role_gets_one_line_while_the_terminal_is_root_s() {
+    // A role that works says nothing to the person.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    run(&mut h, &os(&["en"]));
+    assert!(!h.said.iter().any(|l| l == draw::OPENING_LINE));
+    assert!(!h.said.iter().any(|l| l == draw::FALLBACK_LINE));
+
+    // Silent for the first wait, then it starts: the one line, said
+    // after the start and before the first frame is read, that is
+    // before the terminal is sent; the rest of the wait is what is left
+    // of DUMPABLE_TIMEOUT. No fallback line.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.draw_slow = true;
+    run(&mut h, &os(&["en"]));
+    assert_eq!(
+        h.said.iter().filter(|l| *l == draw::OPENING_LINE).count(),
+        1
+    );
+    assert!(!h.said.iter().any(|l| l == draw::FALLBACK_LINE));
+    let steps = steps_from_the_bundle(&h);
+    let spoke = steps.iter().position(|l| *l == "draw spoke").unwrap();
+    assert_eq!(steps[spoke + 1], "draw recv 9s");
+    assert!(steps[..spoke].iter().all(|l| !l.starts_with("draw hello")));
+    assert_eq!(
+        crate::DRAW_NOTICE_AFTER + Duration::from_secs(9),
+        crate::DUMPABLE_TIMEOUT
+    );
+    // The number in the line is that timeout.
+    assert!(draw::OPENING_LINE.contains(&format!(
+        "up to {} seconds",
+        crate::DUMPABLE_TIMEOUT.as_secs()
+    )));
+
+    // Silent to the end: the first line while it waits, then, with the
+    // terminal put back, the second before the first line of the key
+    // step. The screen has them in that order, each on its own line.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.draw_slow = true;
+    h.draw_frames = [Err(ReadError::Timeout)].into();
+    run(&mut h, &os(&["en"]));
+    let opening = h.said.iter().position(|l| l == draw::OPENING_LINE);
+    let fallback = h.said.iter().position(|l| l == draw::FALLBACK_LINE);
+    let heading = h
+        .said
+        .iter()
+        .position(|l| *l == approver::key_step_heading());
+    assert!(opening < fallback && fallback < heading, "{:?}", h.said);
+    assert!(opening.is_some() && heading.is_some());
+    assert_eq!(h.said[fallback.unwrap() + 1], "");
+    // Nothing was said between the hand-over of the terminal and its
+    // return: no hello was sent here at all.
+    assert!(!h.log.iter().any(|l| l.starts_with("draw hello")));
+
+    // In Japanese, as the tables have them.
+    let ja = pezate_i18n::Lang::Ja;
+    assert_ne!(
+        crate::texts::shown(ja, draw::OPENING_LINE),
+        draw::OPENING_LINE
+    );
+    assert_ne!(
+        crate::texts::shown(ja, draw::FALLBACK_LINE),
+        draw::FALLBACK_LINE
+    );
+    assert!(crate::texts::shown(ja, draw::OPENING_LINE).contains("10"));
+}
+
+#[test]
+fn nothing_is_said_while_the_draw_role_holds_the_terminal() {
+    // The role took the terminal and then says nothing: the launcher
+    // waits for READY without a word, and says the fallback line only
+    // after the stop put the terminal back.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.draw_frames.pop_back();
+    h.draw_frames.push_back(Err(ReadError::Timeout));
+    let before = h.said.len();
+    run(&mut h, &os(&["en"]));
+    assert_eq!(before, 0);
+    assert!(!h.said.iter().any(|l| l == draw::OPENING_LINE));
+    assert_eq!(h.said[0], draw::FALLBACK_LINE);
+    let hello = h.log.iter().position(|l| l.starts_with("draw hello"));
+    let restore = h.log.iter().rposition(|l| l == "restore");
+    assert!(hello.is_some() && hello < restore);
+}
+
+#[test]
+fn the_real_wait_for_the_role_reads_nothing() {
+    use std::io::Write as _;
+    use std::os::unix::net::UnixStream;
+    let (a, mut b) = UnixStream::pair().unwrap();
+    let a: std::os::fd::OwnedFd = a.into();
+    use std::os::fd::AsFd as _;
+    assert!(!real::readable_within(a.as_fd(), Duration::from_millis(50)));
+    b.write_all(b"DMPS").unwrap();
+    assert!(real::readable_within(a.as_fd(), Duration::from_secs(5)));
+    // Still there to be read as a frame.
+    let mut got = [0u8; 4];
+    assert_eq!(rustix::io::read(&a, &mut got), Ok(4));
+    assert_eq!(&got, b"DMPS");
+    // The end of the stream counts as spoken.
+    drop(b);
+    assert!(real::readable_within(a.as_fd(), Duration::from_secs(5)));
+    // No role: the read that follows says so.
+    let mut h = real::RealHost::new(Paths::production());
+    assert!(Host::draw_spoke(&mut h, Duration::from_secs(60)));
 }
 
 #[test]
@@ -1941,7 +2065,10 @@ fn the_real_count_takes_only_the_role_alone() {
     // The rule of the real host on a fake /proc: exactly the role's pid.
     let alone = fake_proc(&[(50, &status([991; 4])), (51, &status([0; 4]))]);
     assert_eq!(procs::uid_pids(&alone, 991, None).unwrap(), [50]);
-    let two = fake_proc(&[(50, &status([991; 4])), (52, &status([1000, 991, 1000, 1000]))]);
+    let two = fake_proc(&[
+        (50, &status([991; 4])),
+        (52, &status([1000, 991, 1000, 1000])),
+    ]);
     assert_eq!(procs::uid_pids(&two, 991, None).unwrap(), [50, 52]);
     let mut h = real::RealHost::new(Paths {
         proc: alone.to_str().unwrap().to_string(),
@@ -3746,9 +3873,14 @@ mod languages {
         assert!(errors.is_empty(), "{errors:#?}");
     }
 
+    /// The lines whose tables hold the English text in every language
+    /// but Japanese: the two lines of the draw-only role's start.
+    const ENGLISH_BUT_JA: [&str; 2] = [crate::draw::OPENING_LINE, crate::draw::FALLBACK_LINE];
+
     /// Every line, in each language, is translated (none is left in
-    /// English), keeps its codes and statuses, and does not start with
-    /// "AI>"; English and `other` are unchanged.
+    /// English, but [`ENGLISH_BUT_JA`] outside Japanese), keeps its
+    /// codes and statuses, and does not start with "AI>"; English and
+    /// `other` are unchanged.
     #[test]
     fn every_line_after_the_argv_check_is_translated() {
         let lines = english_lines();
@@ -3759,6 +3891,10 @@ mod languages {
         for lang in TRANSLATED {
             for line in &lines {
                 let t = shown(lang, line);
+                if lang != Lang::Ja && ENGLISH_BUT_JA.contains(&line.as_str()) {
+                    assert_eq!(&t, line, "{lang:?}: {line}");
+                    continue;
+                }
                 assert_ne!(&t, line, "{lang:?}: {line}");
                 assert!(!t.starts_with("AI>"), "{lang:?}: {t}");
                 for word in line.split([' ', '(', ')', ';', ',']) {
