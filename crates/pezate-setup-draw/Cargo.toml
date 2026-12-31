@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+
+[package]
+name = "pezate-setup-draw"
+description = "The draw-only part of the first-time setup: started by pezate-setup-root after every part that talked to the AI was stopped, it takes the terminal by descriptor and says whether it can show full-screen pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pezate-setup-draw"
+path = "src/main.rs"
+
+# Unprivileged (started by pezate-setup-root lowered to pezate-setup).
+# No AI client, no reader of the AI's proposal, no configuration parser,
+# no network crate, no executor, IPC or root crate: it talks to the
+# launcher over the socket it was started on and holds the terminal it
+# was sent, nothing else.
+[dependencies]
+# Whether a terminal of this TERM and size can show full-screen pages
+# (the rule of the pages themselves), and the terminal's size.
+pezate-term = { path = "../pezate-term" }
+# PR_SET_DUMPABLE, RLIMIT_CORE, the ids, fstat of fd 0 and 1, recvmsg
+# with SCM_RIGHTS, isatty, poll(2) for the deadlines.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "net", "event"] }
+
+[dev-dependencies]
+# Reading this crate's own Cargo.toml in `dependencies_stay_small`.
+toml = { version = "0.8.8", default-features = false, features = ["parse"] }
+# Tests only, never linked into the binary: the launcher's end of the
+# contract is called as it is.
+pezate-setup-root = { path = "../pezate-setup-root" }
+
+[lints]
+workspace = true

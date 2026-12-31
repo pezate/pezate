@@ -955,6 +955,46 @@ pub fn send_hello(
         .map_err(|_| "front_failed")
 }
 
+/// Send the [`crate::draw::HELLO`] frame with exactly one descriptor,
+/// the terminal.
+pub fn send_draw_hello(sock: &OwnedFd, lang: &str, tty: &OwnedFd) -> Result<(), ()> {
+    let payload = crate::draw::hello_payload(lang);
+    let mut frame = ctl::header(crate::draw::HELLO, payload.len())
+        .map_err(|_| ())?
+        .to_vec();
+    frame.extend_from_slice(payload.as_bytes());
+    let fds = [tty.as_fd()];
+    let mut space = [0u8; rustix::cmsg_space!(ScmRights(1))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
+        return Err(());
+    }
+    let sent = loop {
+        match rustix::net::sendmsg(
+            sock,
+            &[io::IoSlice::new(&frame)],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        ) {
+            Err(Errno::INTR) => continue,
+            r => break r.map_err(|_| ())?,
+        }
+    };
+    FdWriter(sock).write_all(&frame[sent..]).map_err(|_| ())
+}
+
+/// Whether the launcher holds nothing a new part could reach or meet:
+/// none of `sockets` (its ends of the socket pairs of the front, of the
+/// AI role and of an earlier draw-only role) is open, and no child it
+/// started is still to be waited for (`known`). True after
+/// [`crate::stop::stop_all`]: [`Stopper::kill_known`] closes the
+/// sockets and [`Stopper::reap_all`] waits for every child. The
+/// draw-only role is started only then, so that no descriptor of the AI
+/// side exists in the process that starts it.
+pub fn nothing_held(sockets: &[&Option<OwnedFd>], known: &[u32]) -> bool {
+    sockets.iter().all(|s| s.is_none()) && known.is_empty()
+}
+
 /// The launcher on the real system.
 pub struct RealHost {
     paths: Paths,
@@ -967,6 +1007,9 @@ pub struct RealHost {
     ai_child: Option<OwnedFd>,
     front: Option<u32>,
     ai: Option<u32>,
+    /// The launcher's end of the draw-only role's socket pair.
+    draw_ctl: Option<OwnedFd>,
+    draw: Option<u32>,
     /// See [`Host::set_key_kept`].
     key_kept: bool,
     /// See [`Host::say_reason`].
@@ -1005,6 +1048,8 @@ impl RealHost {
             ai_child: None,
             front: None,
             ai: None,
+            draw_ctl: None,
+            draw: None,
             key_kept: false,
             reasons: Vec::new(),
             lang: pezate_i18n::Lang::En,
@@ -1092,6 +1137,7 @@ impl Stopper for RealHost {
         self.ctl = None;
         self.ai_front = None;
         self.ai_child = None;
+        self.draw_ctl = None;
     }
 
     fn sweep(&mut self, user: SetupUser) {
@@ -1419,6 +1465,79 @@ impl crate::flow::Host for RealHost {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn draw_wanted(&mut self, term: Option<&str>) -> bool {
+        let size = rustix::termios::tcgetwinsize(io::stdout())
+            .ok()
+            .map(|w| (w.ws_col, w.ws_row));
+        crate::draw::wanted(term, size, program_ok(&self.paths.draw))
+    }
+
+    fn start_draw(&mut self, user: SetupUser, term: Option<&str>) -> Result<(), ()> {
+        // Every earlier child was stopped and waited for, and its
+        // sockets closed: the role can inherit or be sent nothing of
+        // the AI side, as no such descriptor is left in this process.
+        if !nothing_held(
+            &[&self.ctl, &self.ai_front, &self.ai_child, &self.draw_ctl],
+            &self.known,
+        ) {
+            return Err(());
+        }
+        // Made here and nowhere else: both ends close-on-exec; the
+        // role's end reaches it as its fd 0 and fd 1 only.
+        let (root_end, draw_end) = socketpair(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .map_err(|_| ())?;
+        rustix::net::sockopt::set_socket_timeout(
+            &root_end,
+            rustix::net::sockopt::Timeout::Send,
+            Some(Duration::from_secs(60)),
+        )
+        .map_err(|_| ())?;
+        let draw_in = draw_end.try_clone().map_err(|_| ())?;
+        let pid = self.spawn(
+            Role::Draw,
+            user,
+            Stdio::from(draw_in),
+            Stdio::from(draw_end),
+            term,
+        )?;
+        self.draw = Some(pid);
+        self.draw_ctl = Some(root_end);
+        Ok(())
+    }
+
+    fn draw_recv(
+        &mut self,
+        allowed: &[[u8; 4]],
+        timeout: Duration,
+    ) -> Result<([u8; 4], Vec<u8>), ctl::ReadError> {
+        let fd = self.draw_ctl.as_ref().ok_or(ctl::ReadError::Closed)?;
+        let mut r = Timed {
+            fd,
+            deadline: Instant::now() + timeout,
+        };
+        crate::draw::read_frame(&mut r, allowed)
+    }
+
+    fn draw_not_dumpable(&mut self, user: SetupUser) -> bool {
+        self.draw.is_some_and(|pid| {
+            procs::not_dumpable(self.proc(), pid, user.uid, 0)
+                && procs::runs(self.proc(), pid, &self.paths.draw)
+        })
+    }
+
+    fn draw_hello(&mut self, lang: &str) -> Result<(), ()> {
+        let sock = self.draw_ctl.as_ref().ok_or(())?;
+        // A new open file description, as for the front: flags the role
+        // sets on it do not reach the launcher's descriptors.
+        let tty = open_terminal("/dev/tty", "/proc/self/stat", io::stdin().as_fd())?;
+        send_draw_hello(sock, lang, &tty)
     }
 
     fn key_state(&mut self, human: &Human) -> Result<KeyState, ()> {

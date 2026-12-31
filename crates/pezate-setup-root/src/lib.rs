@@ -43,7 +43,13 @@
 //!    written) with [`terminal_clear`], which scrolls the screen up into
 //!    the scrollback and clears it: the approval key step then starts on
 //!    a clean screen under its heading ([`approver::key_step_heading`]), or the hand-off
-//!    follows at once;
+//!    follows at once. Before either, on a terminal that can show
+//!    full-screen pages, the draw-only role is started ([`draw`]): a new
+//!    `pezate-setup` process that never talked to the AI, started only
+//!    when no other `pezate-setup` process is left. No screen is given
+//!    to it yet, so it is stopped again at once, with the same checks as
+//!    in item 7 and the terminal put back again; when it cannot be
+//!    started the setup goes on without it;
 //! 9. for the person sudo named, when [`account::approver_refusal`]
 //!    accepts them, runs the approval key child as that person (a new
 //!    key is made and then checked with `ssh-keygen -y`, an existing one
@@ -178,6 +184,7 @@ pub mod aistop;
 pub mod approver;
 pub mod args;
 pub mod ctl;
+pub mod draw;
 pub mod flow;
 pub mod last_lines;
 pub mod lower;
@@ -338,6 +345,9 @@ pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the front has to report that it is not dumpable, and the AI
 /// role to become not dumpable.
 pub const DUMPABLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the draw-only role has, after it was sent the terminal, to
+/// say that it can show the pages ([`draw::READY`]).
+pub const DRAW_READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the whole conversation in the front may take.
 pub const FRONT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// How long to look for a stop the front already sent, when the AI role
@@ -360,6 +370,8 @@ pub struct Paths {
     pub front: String,
     /// The AI role.
     pub ai: String,
+    /// The draw-only role ([`draw`]).
+    pub draw: String,
     /// The root writer executed at the end.
     pub config_apply: String,
     /// The setup marker (written by `pezate-config-apply`).
@@ -393,6 +405,7 @@ impl Paths {
             inspect: "/usr/libexec/pezate/pezate-setup-inspect".into(),
             front: "/usr/libexec/pezate/pezate-setup-front".into(),
             ai: "/usr/libexec/pezate/pezate-setup-ai".into(),
+            draw: "/usr/libexec/pezate/pezate-setup-draw".into(),
             config_apply: "/usr/sbin/pezate-config-apply".into(),
             marker: "/etc/pezate/polkit-applied".into(),
             config: "/etc/pezate/pezate.toml".into(),

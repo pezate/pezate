@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The pezate Authors
 
-//! `/usr/libexec/pezate/pezate-setup-lower <inspect|front|ai|sweep>`:
+//! `/usr/libexec/pezate/pezate-setup-lower <inspect|front|ai|draw|sweep>`:
 //! started by `pezate-setup-root` only, already lowered to `pezate-setup`;
 //! or `<keygen|keycheck|keypass>` and `keydrop <dev> <ino> <dev> <ino>`,
 //! already lowered to the person who ran the setup.

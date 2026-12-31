@@ -115,6 +115,31 @@ pub trait Host: Stopper {
     /// running [`Paths::ai`] (not the helper before its exec) within
     /// [`crate::DUMPABLE_TIMEOUT`].
     fn ai_not_dumpable(&mut self, user: SetupUser) -> bool;
+    /// Whether the draw-only role is started at all
+    /// ([`crate::draw::wanted`]): `term` is not `dumb`, the terminal on
+    /// stdout is large enough for the full-screen pages, and
+    /// [`Paths::draw`] is a program root may start. Starts nothing.
+    fn draw_wanted(&mut self, term: Option<&str>) -> bool;
+    /// Start the draw-only role lowered to `user`, on a new socket pair
+    /// made here (its end is the role's fd 0 and fd 1). `Err`, with
+    /// nothing started, when the launcher still holds a socket of the
+    /// front or of the AI role or a child it did not wait for
+    /// ([`crate::real::nothing_held`]). Only [`crate::draw::start`]
+    /// calls it, after its count of the `pezate-setup` processes.
+    fn start_draw(&mut self, user: SetupUser, term: Option<&str>) -> Result<(), ()>;
+    /// Read one frame from the draw-only role, tag in `allowed`, within
+    /// `timeout` ([`crate::draw::read_frame`]).
+    fn draw_recv(
+        &mut self,
+        allowed: &[[u8; 4]],
+        timeout: std::time::Duration,
+    ) -> Result<([u8; 4], Vec<u8>), ctl::ReadError>;
+    /// Whether `/proc` shows the draw-only role as `user`, not dumpable,
+    /// and running [`Paths::draw`].
+    fn draw_not_dumpable(&mut self, user: SetupUser) -> bool;
+    /// Send [`crate::draw::HELLO`] with exactly one descriptor, the
+    /// terminal (a new open of it, as for the front).
+    fn draw_hello(&mut self, lang: &str) -> Result<(), ()>;
     /// What the fixed place of the approval key in `human`'s home holds
     /// ([`approver::KeyState`]), by its type only: every directory walked
     /// with no link, owned by the person and not writable by group or
@@ -747,6 +772,26 @@ fn with_children<H: Host + ?Sized>(h: &mut H, c: Checked) -> End {
     if h.restore_terminal(Screen::Clear).is_err() {
         drop(bundle);
         return End::Refused("terminal_unwritable");
+    }
+    // The draw-only role: a new pezate-setup process that never talked
+    // to the AI, started only now that none of the others is left. No
+    // screen is given to it yet (the key step and the root screen are
+    // still drawn by root, in line form), so it is stopped again before
+    // either: as before, no unprivileged process is alive while root
+    // asks. When it cannot be started the setup goes on without it.
+    match crate::draw::start(h, user, lang, term.as_deref()) {
+        Ok(crate::draw::Started::LineForm) => {}
+        Ok(crate::draw::Started::Ready) => {
+            if let Err(code) = crate::draw::stop(h, user) {
+                drop(bundle);
+                return End::Refused(code);
+            }
+        }
+        Err(code) => {
+            drop(bundle);
+            let _ = h.restore_terminal(Screen::Clear);
+            return End::Refused(code);
+        }
     }
     // The key child starts only now: no process that touched the AI is
     // alive, and none starts again.

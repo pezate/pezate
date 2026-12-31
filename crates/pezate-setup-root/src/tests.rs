@@ -17,7 +17,7 @@ use crate::flow::{run, End, Host};
 use crate::lower::{self, Creds, Ids, Role};
 use crate::secret::Secret;
 use crate::stop::{stop_all, Stopper};
-use crate::{args, procs, real, Paths, ALREADY_DONE_LINE};
+use crate::{args, draw, procs, real, Paths, ALREADY_DONE_LINE};
 
 mod keypass;
 mod pause;
@@ -794,8 +794,19 @@ struct Fake {
     files: HashMap<String, Result<Option<Vec<u8>>, ()>>,
     marker: bool,
     lock: Result<(), &'static str>,
-    /// `remaining` answers, in order; then 0.
+    /// `remaining` answers, in order; then 0. `usize::MAX` stands for
+    /// a `/proc` that cannot be read.
     left: VecDeque<usize>,
+    /// Whether the draw-only role is started at all (`draw_wanted`).
+    draw_wanted: bool,
+    /// What `start_draw` answers.
+    draw_start: Result<(), ()>,
+    /// The frames the draw-only role sends, in order; then it is gone.
+    draw_frames: VecDeque<Result<Frame, ReadError>>,
+    /// Whether `/proc` shows the draw-only role as not dumpable.
+    draw_ok: bool,
+    /// What `draw_hello` answers.
+    draw_hello: Result<(), ()>,
     inspect: Result<Vec<u8>, &'static str>,
     frames: VecDeque<Result<Frame, ReadError>>,
     front_ok: bool,
@@ -894,6 +905,15 @@ impl Fake {
             marker: false,
             lock: Ok(()),
             left: VecDeque::new(),
+            draw_wanted: false,
+            draw_start: Ok(()),
+            draw_frames: [
+                Ok((draw::DUMPABLE, draw::PROTOCOL.as_bytes().to_vec())),
+                Ok((draw::READY, Vec::new())),
+            ]
+            .into(),
+            draw_ok: true,
+            draw_hello: Ok(()),
             inspect: Ok(b"{\"schema\":\"pezate-setup-facts/1\"}".to_vec()),
             frames: [
                 Ok((ctl::DUMPABLE, ctl::PROTOCOL.as_bytes().to_vec())),
@@ -941,7 +961,9 @@ impl Fake {
     }
 
     fn children(&self) -> bool {
-        ["inspect", "front", "ai"].iter().any(|c| self.started(c))
+        ["inspect", "front", "ai", "draw"]
+            .iter()
+            .any(|c| self.started(c))
     }
 }
 
@@ -959,7 +981,10 @@ impl Stopper for Fake {
     }
     fn remaining(&mut self, _uid: u32) -> Result<usize, ()> {
         self.log.push("count".into());
-        Ok(self.left.pop_front().unwrap_or(0))
+        match self.left.pop_front().unwrap_or(0) {
+            usize::MAX => Err(()),
+            n => Ok(n),
+        }
     }
 }
 
@@ -1113,6 +1138,45 @@ impl Host for Fake {
     fn ai_not_dumpable(&mut self, _: SetupUser) -> bool {
         self.log.push("check ai".into());
         self.ai_ok
+    }
+    fn draw_wanted(&mut self, term: Option<&str>) -> bool {
+        assert_eq!(term, self.want_term);
+        self.draw_wanted
+    }
+    fn start_draw(&mut self, u: SetupUser, term: Option<&str>) -> Result<(), ()> {
+        assert_eq!(u, user());
+        assert_eq!(term, self.want_term);
+        self.log.push("draw".into());
+        self.draw_start
+    }
+    fn draw_recv(
+        &mut self,
+        allowed: &[[u8; 4]],
+        timeout: Duration,
+    ) -> Result<([u8; 4], Vec<u8>), ReadError> {
+        self.log.push(format!("draw recv {}s", timeout.as_secs()));
+        match self
+            .draw_frames
+            .pop_front()
+            .unwrap_or(Err(ReadError::Closed))
+        {
+            Ok((tag, p))
+                if allowed.contains(&tag) && draw::limit(tag).is_some_and(|m| p.len() <= m) =>
+            {
+                Ok((tag, p))
+            }
+            Ok(_) => Err(ReadError::Protocol),
+            Err(e) => Err(e),
+        }
+    }
+    fn draw_not_dumpable(&mut self, u: SetupUser) -> bool {
+        assert_eq!(u, user());
+        self.log.push("check draw".into());
+        self.draw_ok
+    }
+    fn draw_hello(&mut self, lang: &str) -> Result<(), ()> {
+        self.log.push(format!("draw hello {lang}"));
+        self.draw_hello
     }
     fn key_state(&mut self, h: &Human) -> Result<KeyState, ()> {
         self.log.push(format!("key_state {}", h.name));
@@ -1583,6 +1647,411 @@ fn a_process_left_before_the_root_screen_means_nothing_is_written() {
         End::Refused("setup_child_survived")
     );
     assert!(!h.started("front"));
+}
+
+// ------------------------------------------------- the draw-only role
+
+/// The steps from the front's bundle to the key step when the draw-only
+/// role starts and is stopped again.
+const DRAW_STEPS: &[&str] = &[
+    "recv 3600s",
+    // Every part that talked to the AI is stopped and counted.
+    "kill",
+    "sweep",
+    "reap",
+    "count",
+    "restore",
+    // Counted once more right before the start.
+    "count",
+    "draw",
+    "draw recv 10s",
+    "check draw",
+    "draw hello ja",
+    "draw recv 10s",
+    // No screen is given to it yet: stopped and counted again, and the
+    // terminal it held put back, before root asks anything.
+    "kill",
+    "sweep",
+    "reap",
+    "count",
+    "restore",
+    "key_state alice",
+];
+
+fn steps_from_the_bundle(h: &Fake) -> Vec<&str> {
+    let from = h.log.iter().position(|l| l == "recv 3600s").unwrap();
+    h.log[from..].iter().map(String::as_str).collect()
+}
+
+#[test]
+fn the_draw_role_starts_only_after_everything_else_was_stopped() {
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    let end = run(&mut h, &os(&["ja"]));
+    assert_eq!(end, End::Refused("handoff_failed"));
+    let steps = steps_from_the_bundle(&h);
+    assert_eq!(&steps[..DRAW_STEPS.len()], DRAW_STEPS);
+    // The rest is the run without the role: the key step, the hand-off.
+    let mut plain = Fake::new();
+    run(&mut plain, &os(&["ja"]));
+    let plain_steps = steps_from_the_bundle(&plain);
+    let key = plain_steps
+        .iter()
+        .position(|l| *l == "key_state alice")
+        .unwrap();
+    assert_eq!(steps[DRAW_STEPS.len()..], plain_steps[key + 1..]);
+    assert_eq!(h.handed, plain.handed);
+    assert_eq!(h.launcher, plain.launcher);
+    // Nothing of the role is said to the person.
+    assert_eq!(h.said, plain.said);
+}
+
+#[test]
+fn the_draw_role_is_not_started_where_the_pages_cannot_be_shown() {
+    // The fake's default; the whole run's order is in
+    // the_whole_run_in_order.
+    let mut h = Fake::new();
+    run(&mut h, &os(&["en"]));
+    assert!(h
+        .log
+        .iter()
+        .all(|l| !l.starts_with("draw") && l != "check draw"));
+    assert!(h.handed.is_some());
+
+    // TERM unset or dumb, a small or unknown screen, no program.
+    let big = Some((120, 40));
+    assert!(draw::wanted(Some("xterm-256color"), big, true));
+    assert!(draw::wanted(Some("linux"), Some((80, 24)), true));
+    assert!(!draw::wanted(None, big, true));
+    assert!(!draw::wanted(Some("dumb"), big, true));
+    assert!(!draw::wanted(Some(""), big, true));
+    assert!(!draw::wanted(Some("xterm\x1b[2J"), big, true));
+    assert!(!draw::wanted(Some("xterm"), Some((79, 24)), true));
+    assert!(!draw::wanted(Some("xterm"), Some((80, 23)), true));
+    assert!(!draw::wanted(Some("xterm"), Some((0, 0)), true));
+    assert!(!draw::wanted(Some("xterm"), None, true));
+    assert!(!draw::wanted(Some("xterm"), big, false));
+}
+
+#[test]
+fn a_setup_process_left_before_the_draw_role_means_nothing_is_written() {
+    // 0 before any child, 0 after the inspector, 0 after the front; then
+    // the count right before the start finds one (or /proc cannot be
+    // read).
+    for left in [1, 7, usize::MAX] {
+        let mut h = Fake::new();
+        h.draw_wanted = true;
+        h.left = [0, 0, 0, left].into();
+        let end = run(&mut h, &os(&["en"]));
+        assert_eq!(end, End::Refused("setup_child_survived"));
+        assert_eq!(end.exit_code(), 30);
+        assert!(!h.started("draw"), "the role was started");
+        assert!(!h.started("hand_off"));
+        assert!(h.handed.is_none());
+        assert!(h.keys.is_empty(), "the key step ran");
+        assert_eq!(h.log.last().unwrap(), "restore");
+    }
+}
+
+#[test]
+fn a_draw_role_that_cannot_be_started_falls_back_to_line_form() {
+    type Break = fn(&mut Fake);
+    let cases: &[(&str, Break)] = &[
+        ("no start", |h| h.draw_start = Err(())),
+        ("nothing said", |h| h.draw_frames.clear()),
+        ("timeout", |h| {
+            h.draw_frames = [Err(ReadError::Timeout)].into()
+        }),
+        ("another protocol", |h| {
+            h.draw_frames = [Ok((draw::DUMPABLE, ctl::PROTOCOL.as_bytes().to_vec()))].into();
+        }),
+        ("another frame first", |h| {
+            h.draw_frames = [Ok((draw::READY, Vec::new()))].into();
+        }),
+        ("/proc disagrees", |h| h.draw_ok = false),
+        ("hello not sent", |h| h.draw_hello = Err(())),
+        ("gone after hello", |h| {
+            h.draw_frames.pop_back();
+        }),
+        ("cannot draw", |h| {
+            h.draw_frames.pop_back();
+            h.draw_frames
+                .push_back(Ok((draw::STOP, b"no_full_screen".to_vec())));
+        }),
+        ("ready with a payload", |h| {
+            h.draw_frames.pop_back();
+            h.draw_frames.push_back(Ok((draw::READY, b"x".to_vec())));
+        }),
+        ("a frame of the front", |h| {
+            h.draw_frames.pop_back();
+            h.draw_frames.push_back(Ok((ctl::BUNDLE, b"{}".to_vec())));
+        }),
+    ];
+    let mut plain = Fake::new();
+    run(&mut plain, &os(&["en"]));
+    for (name, breaks) in cases {
+        let mut h = Fake::new();
+        h.draw_wanted = true;
+        breaks(&mut h);
+        let end = run(&mut h, &os(&["en"]));
+        // The setup went on to the hand-off, in line form.
+        assert_eq!(end, End::Refused("handoff_failed"), "{name}");
+        assert_eq!(h.handed, plain.handed, "{name}");
+        assert_eq!(h.launcher, plain.launcher, "{name}");
+        assert_eq!(h.said, plain.said, "{name}");
+        assert_eq!(h.keys, plain.keys, "{name}");
+        // Whatever was started was stopped and counted, and the terminal
+        // put back, before the key step: the last step of the role, then
+        // the stop sequence, then the key step.
+        let steps = steps_from_the_bundle(&h);
+        let last = steps
+            .iter()
+            .rposition(|l| l.starts_with("draw") || *l == "check draw")
+            .unwrap();
+        assert_eq!(
+            steps[last + 1..last + 7],
+            [
+                "kill",
+                "sweep",
+                "reap",
+                "count",
+                "restore",
+                "key_state alice"
+            ],
+            "{name}"
+        );
+        // The terminal is sent only after /proc agreed.
+        let hello = steps.iter().position(|l| l.starts_with("draw hello"));
+        let check = steps.iter().position(|l| *l == "check draw");
+        if let Some(hello) = hello {
+            assert!(h.draw_ok && check.is_some_and(|c| c < hello), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_draw_role_that_cannot_be_stopped_means_nothing_is_written() {
+    // Started and ready, then one process left in each of the three
+    // rounds of the stop.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.left = [0, 0, 0, 0, 1, 1, 1].into();
+    let end = run(&mut h, &os(&["en"]));
+    assert_eq!(end, End::Refused("setup_child_survived"));
+    assert!(h.started("draw") && !h.started("hand_off"));
+    assert!(h.handed.is_none() && h.keys.is_empty());
+    // The terminal was still put back for the last lines.
+    assert_eq!(h.log.last().unwrap(), "restore");
+
+    // The same when it could not be started and cannot be stopped.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.draw_ok = false;
+    h.left = [0, 0, 0, 0, 1, 1, 1].into();
+    let end = run(&mut h, &os(&["en"]));
+    assert_eq!(end, End::Refused("setup_child_survived"));
+    assert!(h.handed.is_none() && h.keys.is_empty());
+
+    // /proc cannot be read after the stop.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.left = [0, 0, 0, 0, usize::MAX, usize::MAX, usize::MAX].into();
+    let end = run(&mut h, &os(&["en"]));
+    assert_eq!(end, End::Refused("setup_child_survived"));
+    assert!(h.handed.is_none() && h.keys.is_empty());
+}
+
+#[test]
+fn a_terminal_not_put_back_after_the_draw_role_means_nothing_is_written() {
+    // Straight on the functions: the role is ready, the stop succeeds,
+    // the terminal cannot be put back.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.want_term = Some("xterm");
+    assert_eq!(
+        draw::start(&mut h, user(), "en", Some("xterm")),
+        Ok(draw::Started::Ready)
+    );
+    h.restore_ok = false;
+    assert_eq!(draw::stop(&mut h, user()), Err("terminal_unwritable"));
+    // A process left counts before the terminal.
+    h.left = [1, 1, 1].into();
+    assert_eq!(draw::stop(&mut h, user()), Err("setup_child_survived"));
+    assert_eq!(h.log.last().unwrap(), "restore", "still tried");
+
+    // Not started, and the terminal cannot be put back after its stop.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.want_term = Some("xterm");
+    h.draw_ok = false;
+    h.restore_ok = false;
+    assert_eq!(
+        draw::start(&mut h, user(), "en", Some("xterm")),
+        Err("terminal_unwritable")
+    );
+}
+
+#[test]
+fn the_draw_role_gets_one_descriptor_and_its_own_protocol() {
+    // The launcher's HELO for the role: the role's protocol word, one
+    // descriptor.
+    let (launcher, role) = rustix::net::socketpair(
+        rustix::net::AddressFamily::UNIX,
+        rustix::net::SocketType::STREAM,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    let tty: std::os::fd::OwnedFd = std::fs::File::open("/dev/null").unwrap().into();
+    real::send_draw_hello(&launcher, "ko", &tty).unwrap();
+    let mut buf = [0u8; 128];
+    let mut space = [0u8; rustix::cmsg_space!(ScmRights(4))];
+    let mut control = rustix::net::RecvAncillaryBuffer::new(&mut space);
+    let got = rustix::net::recvmsg(
+        &role,
+        &mut [std::io::IoSliceMut::new(&mut buf)],
+        &mut control,
+        rustix::net::RecvFlags::CMSG_CLOEXEC,
+    )
+    .unwrap();
+    let mut fds = Vec::new();
+    for m in control.drain() {
+        if let rustix::net::RecvAncillaryMessage::ScmRights(it) = m {
+            fds.extend(it);
+        }
+    }
+    assert_eq!(fds.len(), 1, "exactly the terminal");
+    let a = rustix::fs::fstat(&fds[0]).unwrap();
+    let b = rustix::fs::fstat(&tty).unwrap();
+    assert_eq!((a.st_dev, a.st_ino), (b.st_dev, b.st_ino));
+    let payload = b"pezate-setup-draw/1 lang=ko";
+    let mut want = b"HELO".to_vec();
+    want.extend((payload.len() as u32).to_be_bytes());
+    want.extend(payload);
+    assert_eq!(&buf[..got.bytes], want);
+    assert_eq!(draw::hello_payload("ko").as_bytes(), payload);
+    assert!(payload.len() <= draw::limit(draw::HELLO).unwrap());
+
+    // The two protocols cannot be taken for each other.
+    assert_ne!(draw::PROTOCOL, ctl::PROTOCOL);
+    assert_eq!(draw::limit(draw::DUMPABLE), Some(draw::PROTOCOL.len()));
+    // The frames of the front's socket are not frames of this one.
+    for tag in [ctl::BUNDLE, ctl::FACTS, ctl::CONFIG, ctl::NO_CONFIG] {
+        assert_eq!(draw::limit(tag), None);
+    }
+}
+
+#[test]
+fn the_draw_socket_reads_only_its_own_small_frames() {
+    let frame = |tag: [u8; 4], p: &[u8]| {
+        let mut v = tag.to_vec();
+        v.extend((p.len() as u32).to_be_bytes());
+        v.extend(p);
+        v
+    };
+    let ok = frame(draw::DUMPABLE, draw::PROTOCOL.as_bytes());
+    assert_eq!(
+        draw::read_frame(&mut ok.as_slice(), &[draw::DUMPABLE]),
+        Ok((draw::DUMPABLE, draw::PROTOCOL.as_bytes().to_vec()))
+    );
+    // Not allowed now.
+    assert_eq!(
+        draw::read_frame(&mut ok.as_slice(), &[draw::READY, draw::STOP]),
+        Err(ReadError::Protocol)
+    );
+    // Over the tag's limit: refused from the header, the payload is not
+    // read (nor is room made for it).
+    let mut big = draw::READY.to_vec();
+    big.extend(u32::MAX.to_be_bytes());
+    assert_eq!(
+        draw::read_frame(&mut big.as_slice(), &[draw::READY]),
+        Err(ReadError::Protocol)
+    );
+    let long = frame(draw::STOP, &[b'a'; 65]);
+    assert_eq!(
+        draw::read_frame(&mut long.as_slice(), &[draw::STOP]),
+        Err(ReadError::Protocol)
+    );
+    // A tag of the front's socket, even when asked for.
+    let bundle = frame(ctl::BUNDLE, b"{}");
+    assert_eq!(
+        draw::read_frame(&mut bundle.as_slice(), &[ctl::BUNDLE]),
+        Err(ReadError::Protocol)
+    );
+    // Cut short.
+    assert_eq!(
+        draw::read_frame(&mut &ok[..10], &[draw::DUMPABLE]),
+        Err(ReadError::Closed)
+    );
+    assert_eq!(
+        draw::read_frame(&mut &b""[..], &[draw::DUMPABLE]),
+        Err(ReadError::Closed)
+    );
+}
+
+#[test]
+fn the_draw_role_is_started_only_when_the_launcher_holds_nothing() {
+    let none: Option<std::os::fd::OwnedFd> = None;
+    let held: Option<std::os::fd::OwnedFd> = Some(std::fs::File::open("/dev/null").unwrap().into());
+    assert!(real::nothing_held(&[&none, &none, &none, &none], &[]));
+    assert!(real::nothing_held(&[], &[]));
+    // A socket of the front or of the AI role still open.
+    assert!(!real::nothing_held(&[&none, &held, &none, &none], &[]));
+    assert!(!real::nothing_held(&[&held, &none, &none, &none], &[]));
+    assert!(!real::nothing_held(&[&none, &none, &none, &held], &[]));
+    // A child not waited for.
+    assert!(!real::nothing_held(&[&none, &none, &none, &none], &[4242]));
+}
+
+#[test]
+fn the_real_host_without_a_draw_role_answers_no() {
+    // No root is needed: the helper is not there, so nothing starts.
+    // (A start that succeeds needs root and the installed helper: the
+    // scenario tests in a VM cover it.)
+    let mut h = real::RealHost::new(Paths {
+        lower: "/nonexistent/pezate-setup-lower".into(),
+        ..Paths::production()
+    });
+    assert_eq!(Host::start_draw(&mut h, user(), Some("xterm")), Err(()));
+    assert!(Host::draw_recv(&mut h, &[draw::DUMPABLE], Duration::from_millis(10)).is_err());
+    assert!(!Host::draw_not_dumpable(&mut h, user()));
+    assert_eq!(Host::draw_hello(&mut h, "en"), Err(()));
+}
+
+#[test]
+fn the_helper_starts_the_draw_role_like_the_front() {
+    let mut c = FakeCreds::new();
+    let st = lower::main(&mut c, &os(&["draw"]), Some("xterm"));
+    assert_eq!(st, lower::status::EXEC_FAILED, "the fake exec returns");
+    let mut want: Vec<String> = STEPS.iter().map(|s| s.to_string()).collect();
+    want.push(format!(
+        "exec /usr/libexec/pezate/pezate-setup-draw PATH={} TERM=xterm",
+        crate::CHILD_PATH
+    ));
+    assert_eq!(c.log, want);
+    // No argument, as every part.
+    let mut c = FakeCreds::new();
+    assert_eq!(
+        lower::main(&mut c, &os(&["draw", "x"]), None),
+        lower::status::USAGE
+    );
+    assert!(c.log.is_empty());
+    // A descriptor that would survive the exec refuses, as for every
+    // part: the role inherits none.
+    let mut c = FakeCreds::new();
+    c.fds = vec![5];
+    assert_eq!(
+        lower::main(&mut c, &os(&["draw"]), Some("xterm")),
+        lower::status::REFUSED
+    );
+    assert!(c.log.iter().all(|l| !l.starts_with("exec")));
+    // It is a role of pezate-setup, not of the person.
+    assert!(!Role::Draw.as_person() && !Role::Draw.quiet());
+    assert_eq!(
+        Role::Draw.program(&Paths::production()),
+        Some("/usr/libexec/pezate/pezate-setup-draw")
+    );
+    assert_eq!(Role::parse("draw"), Some(Role::Draw));
 }
 
 #[test]

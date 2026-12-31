@@ -771,6 +771,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pezate-setup-draw"
+version = "0.5.2"
+dependencies = [
+ "pezate-setup-root",
+ "pezate-term",
+ "rustix",
+ "toml",
+]
+
+[[package]]
 name = "pezate-setup-front"
 version = "0.5.2"
 dependencies = [

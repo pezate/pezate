@@ -4,7 +4,7 @@
 //! `pezate-setup-lower <role>`: started by `pezate-setup-root` only, with
 //! a cleared environment and with fd 0 to 2 already the descriptors the
 //! part must have. It then either executes the part at its fixed path
-//! (`inspect`, `front`, `ai`), or, for `sweep`, kills every other
+//! (`inspect`, `front`, `ai`, `draw`), or, for `sweep`, kills every other
 //! `pezate-setup` process and exits, or, for `keygen` and `keycheck`
 //! (the approval key, [`crate::approver`]), checks that it runs as the
 //! person sudo named ([`lower_human`]) and executes ssh-keygen(1) with
@@ -47,7 +47,7 @@
 //! 7. no descriptor above 2 survives exec: every one must be close-on-exec
 //!    (read from `/proc/self/fdinfo`), otherwise refuse;
 //! 8. `chdir("/")`, then exec with the environment `PATH` (and `TERM` for
-//!    the front only).
+//!    the front and the draw-only role only).
 //!
 //! Any failure exits with a status other than 0 before the exec.
 //!
@@ -67,6 +67,8 @@ pub enum Role {
     Front,
     /// `pezate-setup-ai`.
     Ai,
+    /// `pezate-setup-draw`, the draw-only role ([`crate::draw`]).
+    Draw,
     /// Kill every other process of the lowered uid.
     Sweep,
     /// ssh-keygen makes the approval key, as the person.
@@ -89,6 +91,7 @@ impl Role {
             Role::Inspect => "inspect",
             Role::Front => "front",
             Role::Ai => "ai",
+            Role::Draw => "draw",
             Role::Sweep => "sweep",
             Role::KeyGen => "keygen",
             Role::KeyCheck => "keycheck",
@@ -103,6 +106,7 @@ impl Role {
             Role::Inspect,
             Role::Front,
             Role::Ai,
+            Role::Draw,
             Role::Sweep,
             Role::KeyGen,
             Role::KeyCheck,
@@ -120,6 +124,7 @@ impl Role {
             Role::Inspect => Some(&paths.inspect),
             Role::Front => Some(&paths.front),
             Role::Ai => Some(&paths.ai),
+            Role::Draw => Some(&paths.draw),
             Role::Sweep | Role::KeyDrop => None,
             Role::KeyGen | Role::KeyCheck | Role::KeyPass => Some(&paths.ssh_keygen),
         }
@@ -413,7 +418,7 @@ fn key_main<C: Creds + ?Sized>(
             c.exec(&paths.ssh_keygen, &approver::keycheck_args(&private), &env);
         }
         // Not roles of the person; `main` does not come here with them.
-        Role::Inspect | Role::Front | Role::Ai | Role::Sweep => return status::USAGE,
+        Role::Inspect | Role::Front | Role::Ai | Role::Draw | Role::Sweep => return status::USAGE,
     }
     status::EXEC_FAILED
 }
@@ -457,7 +462,7 @@ pub fn main<C: Creds + ?Sized>(c: &mut C, args: &[std::ffi::OsString], term: Opt
         }
         Some(program) => {
             let mut env = vec![("PATH", CHILD_PATH)];
-            if role == Role::Front {
+            if matches!(role, Role::Front | Role::Draw) {
                 if let Some(t) = term.filter(|t| args::term_ok(t)) {
                     env.push(("TERM", t));
                 }
