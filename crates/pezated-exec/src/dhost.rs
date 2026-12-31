@@ -454,6 +454,9 @@ pub struct DaemonHost<H> {
     /// The last look for the `btrfs` program
     /// ([`pezate_exec::Executor::btrfs_check`]), for `status`.
     btrfs_check: Option<&'static str>,
+    /// The restore method of the settings the executor runs with, for
+    /// `status` (`restore_backend`); none until set.
+    restore_backend: Option<&'static str>,
     /// The last look at the boot configuration
     /// ([`pezate_exec::Executor::boot_check`]), for `status`.
     boot_check: Option<Result<(), pezate_exec::BootFinding>>,
@@ -574,6 +577,7 @@ impl<H: Inner> DaemonHost<H> {
             protection_level: None,
             snapshot_check: None,
             btrfs_check: None,
+            restore_backend: None,
             boot_check: None,
             limits_reopen_at: None,
             held_for_review: None,
@@ -764,6 +768,15 @@ impl<H: Inner> DaemonHost<H> {
     /// as its fixed code, for `status`.
     pub fn set_protection_level(&mut self, d: pezate_exec::Declaration) {
         self.protection_level = Some(d.code());
+        self.update_cache();
+    }
+
+    /// The restore method of the settings the executor runs with
+    /// ([`pezate_exec::Config::restore_backend`]), as its fixed word,
+    /// for `status`. The caller passes the value it hands to the
+    /// executor's core, never a second reading of the configuration.
+    pub fn set_restore_backend(&mut self, b: pezate_exec::RestoreBackend) {
+        self.restore_backend = Some(b.as_str());
         self.update_cache();
     }
 
@@ -1143,6 +1156,7 @@ impl<H: Inner> DaemonHost<H> {
             audit_overdue: self.view.audit_overdue(),
             snapshot_check: self.snapshot_check.map(str::to_string),
             btrfs_check: self.btrfs_check.map(str::to_string),
+            restore_backend: self.restore_backend.map(str::to_string),
             boot_check: self.boot_check.map(|got| match got {
                 Ok(()) => pezate_ipc::BootCheck {
                     eligible: true,

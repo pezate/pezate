@@ -87,6 +87,7 @@ fn a_backend_change_at_start_invalidates_and_none_is_not_run_yet() {
     assert!(!status(&d)
         .warnings
         .contains(&pezate_ipc::warning::BACKEND_NONE_NOT_READY.to_string()));
+    assert_eq!(status(&d).restore_backend.as_deref(), Some("snapper"));
     let _: Empty = call(&d, Kind::Admin, &AdminRequest::Pause {}).unwrap();
     submit(&d, "pp-1", "openssl");
     assert_eq!(approve(&d, &e.key, "pp-1"), State::Approved);
@@ -96,6 +97,9 @@ fn a_backend_change_at_start_invalidates_and_none_is_not_run_yet() {
     set_config(&e, NONE);
     forget_used_ids(&e);
     let d = e.start();
+    // `status` names the method this start runs with, as the start
+    // record does.
+    assert_eq!(status(&d).restore_backend.as_deref(), Some("none"));
     assert_eq!(state_of(&d, "pp-1"), Some(State::Invalid));
     assert!(status(&d)
         .warnings

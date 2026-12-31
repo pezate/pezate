@@ -2599,6 +2599,8 @@ where
     let loaded_at = host.inner.now();
     host.set_config_loaded(config_sha256.clone(), loaded_at);
     host.set_protection_level(cfg.host.protection_level);
+    // The restore method as the settings handed to the core have it.
+    host.set_restore_backend(exec_cfg.restore_backend);
     // Automatic approval on a diff-backup host runs as manual: the
     // policy is not even read, and status says so.
     let auto_restore_partial = cfg.snapshot.auto_restore_partial(cfg.approval.mode);
@@ -2966,6 +2968,7 @@ fn enter_newer(o: &Options, cache: &Arc<Mutex<Cache>>, n: &crate::audit::Newer) 
     c.status = StatusReply {
         auto_approval: None,
         audit_log_space: None,
+        restore_backend: None,
         version: env!("CARGO_PKG_VERSION").to_string(),
         host_id,
         paused: true,
@@ -3026,6 +3029,7 @@ where
         status: StatusReply {
             auto_approval: None,
             audit_log_space: None,
+            restore_backend: None,
             version: env!("CARGO_PKG_VERSION").to_string(),
             host_id: String::new(),
             paused: false,

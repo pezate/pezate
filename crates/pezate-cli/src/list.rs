@@ -62,7 +62,9 @@
 //! With `--json`, exactly one JSON object on one line: `{"plans": [...]}`,
 //! each element the object of `pezate status <plan_id> --json`
 //! ([`crate::status::json_one`]), with `created_at`, `expires_at` and
-//! `summary` (each string or null). With no procedure, `{"plans": []}`.
+//! `summary` (each string or null) and `cves_claimed` (number or null:
+//! the executor's count of the CVE ids the package steps name; the text
+//! form has no column for it). With no procedure, `{"plans": []}`.
 
 use std::fmt::Write;
 

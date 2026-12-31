@@ -219,6 +219,7 @@ pub(crate) fn daemon_host_and_cache(e: &Env) -> (DaemonHost<Fake>, Arc<Mutex<Cac
             held_for_review: None,
             auto_approval: None,
             audit_log_space: None,
+            restore_backend: None,
             version: String::new(),
             host_id: String::new(),
             paused: false,

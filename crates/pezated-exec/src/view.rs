@@ -781,6 +781,26 @@ impl ProcView {
                 .map(|s| s.name.as_deref()),
         )
     }
+
+    /// How many CVE ids its package steps say they fix, for a `list`
+    /// answer ([`pezate_ipc::PlanStatus::cves_claimed`]): the
+    /// well-formed ids, each once, never more than
+    /// [`pezate_ipc::MAX_CVES_CLAIMED`]. Counted as the `total` of
+    /// `cves_claimed` in a notification is
+    /// ([`pezate_plan_model::notify::Listed::build`]), from the same
+    /// steps. Only the ids' form is read: no other step kind, never
+    /// `explain` or a step's `reason`, and no id leaves here.
+    pub fn cves_claimed(&self) -> u64 {
+        pezate_plan_model::notify::Listed::build(
+            self.steps
+                .iter()
+                .filter(|s| s.op == "package")
+                .flat_map(|s| s.cves.iter().map(String::as_str)),
+            pezate_plan_model::is_cve,
+        )
+        .total
+        .min(pezate_ipc::MAX_CVES_CLAIMED)
+    }
 }
 
 /// One step of a saved procedure; only its kind is read, for a package
@@ -886,6 +906,7 @@ impl View {
                     .collect(),
                 left_behind: shown_left_behind(p).0,
                 left_behind_unread: shown_left_behind(p).1,
+                cves_claimed: Some(p.proc.cves_claimed()),
             })
             .collect()
     }
@@ -2278,6 +2299,88 @@ mod tests {
         assert_eq!(l.summary.as_deref(), Some(pezate_ipc::SUMMARY_NO_PACKAGES));
         assert_eq!(l.created_at, None);
         assert_eq!(l.expires_at, None);
+    }
+
+    /// The count of CVE ids in a `list` answer: the package steps'
+    /// well-formed ids, each once; nothing else of the procedure, and a
+    /// save without steps counts none.
+    #[test]
+    fn listed_counts_the_cve_ids_of_the_package_steps() {
+        let one = |steps: Value| {
+            view(json!({
+                "proc": {"plan_id": "pp-1", "steps": steps,
+                         "explain": "fixes CVE-2099-9999 and 4000 more"},
+                "plan_hash": H, "state": "pending",
+            }))
+            .listed()
+            .remove(0)
+            .cves_claimed
+        };
+        let pkg = |cves: Value| {
+            json!({"op": "package", "action": "upgrade", "name": "openssl",
+                   "from": "1", "to": "2", "cves": cves,
+                   "reason": "CVE-2099-7777"})
+        };
+        assert_eq!(one(json!([])), Some(0));
+        assert_eq!(one(json!([{"op": "snapshot"}, pkg(json!([]))])), Some(0));
+        // Once each across steps; an entry that is not a CVE id is not
+        // counted; another kind of step is not read.
+        let steps = json!([
+            {"op": "snapshot"},
+            pkg(json!(["CVE-2099-0002", "CVE-2099-0001"])),
+            pkg(json!(["CVE-2099-0001", "see https://example.org", "cve-2099-0003",
+                       "CVE-2099-0004\u{1b}[2J"])),
+            {"op": "sysctl", "key": "kernel.unprivileged_bpf_disabled", "from": "0",
+             "value": "2", "cves": ["CVE-2099-0005"]},
+            {"op": "check", "name": "CVE-2099-0006"},
+        ]);
+        assert_eq!(one(steps), Some(2));
+        // The most a stored procedure can name is within the bound.
+        let many: Vec<Value> = (0..pezate_plan_model::MAX_STEPS)
+            .map(|s| {
+                pkg(Value::from(
+                    (0..pezate_plan_model::MAX_CVES)
+                        .map(|c| format!("CVE-2099-{:05}", 10_000 + s * 100 + c))
+                        .collect::<Vec<_>>(),
+                ))
+            })
+            .collect();
+        assert_eq!(one(Value::from(many)), Some(pezate_ipc::MAX_CVES_CLAIMED));
+        assert_eq!(
+            pezate_ipc::MAX_CVES_CLAIMED,
+            pezate_plan_model::notify::MAX_INCLUDED_TOTAL
+        );
+        // More than that (a state no plan check would have stored) is
+        // still answered within the bound.
+        let over: Vec<Value> = (0..5000)
+            .map(|c| format!("CVE-2098-{:05}", 10_000 + c).into())
+            .collect();
+        assert_eq!(
+            one(json!([pkg(Value::from(over))])),
+            Some(pezate_ipc::MAX_CVES_CLAIMED)
+        );
+    }
+
+    /// Every restore method the executor can run with has its word in
+    /// the list clients know.
+    #[test]
+    fn every_restore_backend_is_a_word_clients_know() {
+        use pezate_exec::RestoreBackend as B;
+        let all = [B::Snapper, B::None, B::DiffBackup];
+        for b in all {
+            // Exhaustive: a new method does not compile here until listed.
+            match b {
+                B::Snapper | B::None | B::DiffBackup => {}
+            }
+            assert_eq!(
+                pezate_ipc::known_restore_backend(Some(b.as_str())),
+                Some(b.as_str())
+            );
+        }
+        assert_eq!(
+            all.map(B::as_str).to_vec(),
+            pezate_ipc::RESTORE_BACKENDS.to_vec()
+        );
     }
 
     /// The expiry is listed only in the time form, so a client can show a

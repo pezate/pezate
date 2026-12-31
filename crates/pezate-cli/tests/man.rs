@@ -1246,3 +1246,32 @@ fn the_next_start_lines_are_documented() {
         assert!(commands.contains(w), "{w}");
     }
 }
+
+/// The restore method and the count of CVE ids that `status` takes from
+/// the executor's answer are documented as printed, with their JSON keys
+/// and every word of the method.
+#[test]
+fn the_restore_method_and_the_cve_count_are_documented() {
+    let commands = plain(&rendered(&section(PAGE, "COMMANDS")).join("\n"));
+    let read = commands.split_whitespace().collect::<Vec<_>>().join(" ");
+    for w in [
+        "Restore method: word, one of snapper, none or diff-backup:",
+        "the same word is restore_backend, or null when there is no such line.",
+        "never reads it from the configuration file",
+        "each plan also has cves_claimed:",
+        "CVEs the plan says it fixes: n after the Expires at: line",
+        "null from an older executor",
+    ] {
+        assert!(read.contains(w), "{w}\n{read}");
+    }
+    let listed = read
+        .split("Restore method: word, one of ")
+        .nth(1)
+        .and_then(|t| t.split(':').next())
+        .unwrap_or_default();
+    let words: Vec<&str> = listed
+        .split([' ', ','])
+        .filter(|w| !w.is_empty() && *w != "or")
+        .collect();
+    assert_eq!(words, pezate_ipc::RESTORE_BACKENDS);
+}

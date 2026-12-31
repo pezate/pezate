@@ -519,6 +519,7 @@ fn status_genesis_of_the_first_file_holds_after_rotations() {
             held_for_review: None,
             auto_approval: None,
             audit_log_space: None,
+            restore_backend: None,
             version: "0".into(),
             host_id: HOST.into(),
             paused: false,

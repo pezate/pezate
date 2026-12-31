@@ -390,7 +390,12 @@ fn submit(d: &Daemon, id: &str) {
                 name: name.into(),
                 from: from.into(),
                 to: Some(format!("{from}.1")),
-                cves: vec![],
+                // pp-2 says it fixes two CVEs, pp-1 none.
+                cves: if id == "pp-2" {
+                    vec!["CVE-2099-0001".into(), "CVE-2099-0002".into()]
+                } else {
+                    vec![]
+                },
             }),
         ],
         explain: None,
@@ -461,6 +466,17 @@ fn status_carries_each_procedure_with_its_run_fields() {
     submit(&d, "pp-2");
     let s = status(&d);
     assert_eq!(s.plans.len(), 2);
+    // The restore method the executor runs with (no `snapshot.backend`
+    // in the configuration: the default), and for each procedure how
+    // many CVE ids its package steps name.
+    assert_eq!(s.restore_backend.as_deref(), Some("snapper"));
+    assert_eq!(
+        s.plans
+            .iter()
+            .map(|p| (p.plan_id.as_str(), p.cves_claimed))
+            .collect::<Vec<_>>(),
+        [("pp-1", Some(0)), ("pp-2", Some(2))]
+    );
     let p = &s.plans[0];
     assert_eq!((p.plan_id.as_str(), p.state), ("pp-1", State::Pending));
     assert!(plan::is_sha256(&p.plan_hash));

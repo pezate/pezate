@@ -27,13 +27,14 @@
 //! | `paused_at` | string or null | while paused: when the pause in force began, from the executor's clock; `null` when running, from an older executor and when it is not a UTC time. `null` while `paused` is true also for a pause the executor read from a state saved before a pause kept its origin: who or what began it cannot be known (the text form prints `Paused since (unknown) by (unknown)`); a pause the executor made itself always has a time and `paused_by_uid` `null` |
 //! | `running` | string or null | the plan id running or rolling back |
 //! | `log` | object | the audit log head: `file` (string), `seq` (number or null while empty), `hash` (string) |
-//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread` (each as in the table below) |
+//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `cves_claimed`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread` (each as in the table below) |
 //! | `warnings` | array of strings | codes the executor reports (`pezate_ipc::warning`: `state_from_newer_version`, `state_inside_snapshot`, `state_location_unknown`, `journal_inside_snapshot`, `signer_keys_may_have_reverted`, `no_approver_keys`, `polkit_rules_not_applied`, `polkit_rules_outdated`, `second_check_paused`, `units_not_running_after_rollback`, `units_starting_after_rollback`, `host_id_cloned`, `runner_host_id_missing`, `runner_host_id_untrusted`, `running_kernel_older`, `planner_chain_restarted`, `snapshot_not_permitted`, `btrfs_not_found`, `rollback_outcome_unknown`, `backend_none_not_ready`, `auto_restore_partial`, `diff_manual_restore_needed`, `diff_backup_chosen_over_snapshot`, `retain_days_rounded`, `host_rolled_back_not_applying`, `protection_level_not_preview`, `budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`, `consecutive_auto_rollbacks`, `boot_inventory_changed`, `boot_changed_while_awaiting_reboot`, `boot_watch_unavailable`, `boot_watch_partial`, `openat2_fallback`), then `executor_config_stale`, which this command adds when `/etc/pezate/pezate.toml` now differs from what the executor loaded ([`config`]); empty when none |
 //! | `limits_reopen_at` | string or null | while a count limit is reached (`budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`): when the window reopens, from the executor's clock; `null` otherwise, when it cannot be told, and when it is not a UTC time (the text form then prints `(unreadable)`) |
 //! | `held_for_review` | string or null | while the executor warns `package_in_reviewed_plan`: the id of the waiting procedure under review that made it refuse a newer one for the same packages; `null` otherwise, when it is not a plan id, and from an older executor |
 //! | `config_sha256` | string or null | `sha256:<hex>` of the configuration the executor loaded at its start |
 //! | `config_loaded_at` | string or null | when it loaded it, from the executor's clock; `null` when it is not a UTC time |
 //! | `protection_level` | string or null | what the configuration the executor loaded declares in `[host] protection_level`: `PL0` to `PL3`, `not_declared` or `invalid` (both treated as `PL2`); `null` from an older executor or for any other value |
+//! | `restore_backend` | string or null | the restore method the executor runs with, as it answers it (`pezate_ipc::RESTORE_BACKENDS`: `snapper`, `none`, `diff-backup`): what it made of `snapshot.backend` in the configuration it loaded at its start, not whether a restore point can be taken here; `null` from an older executor, while the executor is not reached and for any other value. This command never reads it from `/etc/pezate/pezate.toml` itself. Without `--json`, the line `Restore method: <word>` after `Protection level:`, and no such line when `null` |
 //! | `auto_approval` | object or null | only when the configuration asks for automatic approval: `in_force` (bool: automatic approval can approve, the policy in force and `gate_ready`), `policy_in_force` (bool: the signed policy is in force), `gate_ready` (bool: the executor's security-update gate can find a security update on this host: false on a system other than Ubuntu 24.04, with the archive keyring or gpgv missing, and from an older executor; looked at with every read of the policy, so as of `read_at` or later), `code` (why not, a fixed code, or null; `auto_gate_not_ready` when the policy is in force but the gate is not ready; `policy_expired` also when the policy in force ended since it was read), `stop_reason` (with `code` `auto_stopped`, why automatic approval stopped, a fixed code: `audit_chain_restarted`, `auto_unfinished_at_start`, `auto_post_check_failed`, `auto_deb_unverified`, `auto_facts_changed` or `auto_plan_failed`; null otherwise and from an older executor), `not_after` (when the policy in force ends, or null), `read_at` (when the executor last read the policy, at least every minute, or null), `count_24h` (automatic applies started in the last 24 hours), `max_24h` (the most); `null` otherwise and from an older executor |
 //! | `planner_chain_restarted_at` | string or null | when the executor last saw the planner's audit chain start again (warning `planner_chain_restarted`), from its clock; `null` when it is not a UTC time |
 //! | `boot_check` | object or null | the executor's last look at the boot configuration (gate 1): `eligible` (bool), `code` and `detail` (strings or null, set when not eligible); `null` before its first look and from an older executor |
@@ -65,6 +66,7 @@
 //! | `check_marks` | array of objects | the procedure's `unit_inactive` checks that passed with marks or without their process list read, the last look at each unit, at most 32: `unit` (a unit name), `marks` (codes of `pezate_ipc::check_mark::ALL`: `unit_stopped_failed`, `unit_masked`, `unit_can_be_triggered`, `own_fetch_unreachable` (on `pezate-fetch.service`, not of a check: the default check `failed_units_increased` did not count its failure because no source could be reached); any other value is left out) and, only when the processes were not read, `processes_read` (a word of `pezate_ipc::processes_read::ALL`: `not_loaded`, systemd no longer had the stopped unit loaded; any other value is left out); an entry left with no mark and no `processes_read` is dropped. A notice only: the procedure did not fail or roll back for it. Without `--json`, one `Warning: <mark>: ...` line per mark ([`mark_sentence`]), except `unit_stopped_failed` in a procedure `rolling_back`, `rolled_back` or `awaiting_reboot` (still in the JSON), then one `Processes not read (<word>): <unit> ...` line per word (`pezate_render::heading::PROCESSES_NOT_READ`); empty when there are none |
 //! | `created_at` | string or null | when the planner made the procedure (its `created_at`), from the executor's answer; `null` from an older executor and when it is not a UTC time |
 //! | `expires_at` | string or null | the procedure's expiry (its `expires_at`), from the executor's answer: after it a waiting procedure can no longer be approved or started; `null` from an older executor and when it is not a UTC time. Without `--json`, `status <plan_id>` prints `Expires at: <time>` after `plan_hash` (`(unreadable)` in place of a time that is not a UTC time) and `pezate list` has it in its `EXPIRES` column |
+//! | `cves_claimed` | number or null | how many CVE ids the procedure's package steps say they fix, each id counted once, as the executor counted them in the procedure it stored (at most `pezate_ipc::MAX_CVES_CLAIMED`): the planner's claim, not checked by the host, and the number of ids `pezate show` lists under `CVEs the plan says it fixes`; 0 when they name none; `null` from an older executor and for a larger number. Never worked out from anything else. Without `--json`, `status <plan_id>` prints `CVEs the plan says it fixes: <n>` after `Expires at:`, and no such line when `null`; the text of `status` and of `pezate list` does not show it |
 //! | `rejected_by_uid` | number or null | in `rejected`: the uid of the person who rejected it; `null` otherwise, when not kept, and from an older executor |
 //! | `rejected_at` | string or null | in `rejected`: when, from the executor's clock; `null` otherwise and when it is not a UTC time |
 //! | `was_approved` | bool or null | in `rejected`: whether it was `approved` (both stages signed) when rejected; `null` otherwise and when not kept. Without `--json`, a rejected approved plan is also told at the top: `Approved plan <id> was rejected by <user> at <time>` |
@@ -475,6 +477,7 @@ pub fn json_all(s: &ExecStatus) -> Value {
         "config_sha256": s.config_sha256,
         "config_loaded_at": s.config_loaded_at.as_deref().and_then(utc_time),
         "protection_level": crate::check::known_protection_level(s.protection_level.as_deref()),
+        "restore_backend": pezate_ipc::known_restore_backend(s.restore_backend.as_deref()),
         "auto_approval": s.auto_approval.as_ref().map(|a| json!({
             // Automatic approval can approve: the policy in force and a
             // gate that can find a security update.
@@ -862,6 +865,13 @@ fn boot_refusal_json(p: &PlanStatus) -> Value {
 const APPROVAL: &str = "Approval";
 /// The heading of how a procedure's approval completed.
 const APPROVED_BY: &str = "Approved by";
+/// The heading of the restore method the executor answers
+/// ([`pezate_ipc::ExecStatus::restore_backend`]); its value is one of
+/// [`pezate_ipc::RESTORE_BACKENDS`].
+const RESTORE_METHOD: &str = "Restore method";
+/// The heading of how many CVE ids the procedure's package steps name
+/// ([`pezate_ipc::PlanStatus::cves_claimed`]), in `status <plan_id>`.
+const CVES_CLAIMED: &str = "CVEs the plan says it fixes";
 
 /// Whether `c` is a fixed code the executor sends: lowercase words.
 fn is_fixed_code(c: &str) -> bool {
@@ -1075,6 +1085,7 @@ pub fn json_report_with(s: Option<&ExecStatus>, busy: bool, c: &collector::Colle
             "config_sha256": null,
             "config_loaded_at": null,
             "protection_level": null,
+            "restore_backend": null,
             "planner_chain_restarted_at": null,
             "boot_check": null,
             "hand_offs": null,
@@ -1273,13 +1284,18 @@ pub fn json_one(p: &PlanStatus) -> Value {
     with_left_behind(json_one_rest(p), p)
 }
 
-/// `left_behind` and `left_behind_unread` ([`left_behind`]) added to the
-/// plan object `v`.
+/// `left_behind` and `left_behind_unread` ([`left_behind`]) and
+/// `cves_claimed` (the executor's count, only within its bound) added to
+/// the plan object `v`.
 fn with_left_behind(mut v: Value, p: &PlanStatus) -> Value {
     if let Some(m) = v.as_object_mut() {
         let lb = left_behind(p);
         m.insert("left_behind".into(), json!(lb.and_then(|(n, _)| n)));
         m.insert("left_behind_unread".into(), json!(lb.and_then(|(_, u)| u)));
+        m.insert(
+            "cves_claimed".into(),
+            json!(pezate_ipc::known_cves_claimed(p.cves_claimed)),
+        );
     }
     v
 }
@@ -1564,6 +1580,11 @@ pub fn human_all_named(
     names: &dyn Fn(u32) -> Option<String>,
 ) -> String {
     let mut o = head_lines(s, names);
+    // Only a word of the fixed list, and only when the executor gave
+    // one: never read from the configuration file here.
+    if let Some(b) = pezate_ipc::known_restore_backend(s.restore_backend.as_deref()) {
+        let _ = writeln!(o, "{RESTORE_METHOD}: {b}");
+    }
     if let Some(a) = &s.auto_approval {
         let _ = writeln!(o, "{APPROVAL}: {}", auto_approval_text(a));
         let _ = writeln!(o, "{APPROVAL}: {}", pezate_exec::auto::DATA_PACKAGE_NOTICE);
@@ -1753,6 +1774,11 @@ pub fn human_one_at(p: &PlanStatus, now: Option<i64>) -> String {
         // Only a UTC time is printed; anything else is a fixed mark.
         let shown = utc_time(t).unwrap_or(h::TIME_UNREADABLE);
         let _ = writeln!(o, "{}: {shown}", h::HAND_OFF_EXPIRES_AT);
+    }
+    // Only a number within the bound, and only when the executor gave
+    // one.
+    if let Some(n) = pezate_ipc::known_cves_claimed(p.cves_claimed) {
+        let _ = writeln!(o, "{CVES_CLAIMED}: {n}");
     }
     opt(&mut o, h::APPROVED_AT, &p.approved_at);
     if let Some(t) = approved_by_text(p) {
@@ -2097,6 +2123,7 @@ mod tests {
             held_for_review: None,
             auto_approval: None,
             audit_log_space: None,
+            restore_backend: None,
             version: "0.0.0".into(),
             host_id: "0".repeat(32),
             paused: true,
@@ -2142,6 +2169,7 @@ mod tests {
                     supersedes: vec![],
                     left_behind: None,
                     left_behind_unread: None,
+                    cves_claimed: None,
                 },
                 PlanStatus {
                     plan_id: "pp-2".into(),
@@ -2177,6 +2205,7 @@ mod tests {
                     supersedes: vec![],
                     left_behind: None,
                     left_behind_unread: None,
+                    cves_claimed: None,
                 },
             ],
             warnings: vec![],
@@ -2269,6 +2298,7 @@ mod tests {
                  "boot_refusal": null, "kernel_release": null,
                  "landing_detail": null, "kept_as_is": null, "check_marks": [],
                  "created_at": null, "expires_at": null, "summary": null,
+                 "cves_claimed": null,
                  "rejected_by_uid": null, "rejected_at": null, "was_approved": null,
                  "diff_backup": null, "restore_class": null,
                  "superseded_by": null, "supersedes": [],
@@ -2280,6 +2310,7 @@ mod tests {
                  "landing_detail": null, "kept_as_is": null, "check_marks": [],
                  "created_at": "2026-11-21T03:00:00Z", "expires_at": "2026-11-23T03:00:00Z",
                  "summary": "3 packages: openssl +2",
+                 "cves_claimed": null,
                  "rejected_by_uid": null, "rejected_at": null, "was_approved": null,
                  "diff_backup": null, "restore_class": null,
                  "superseded_by": null, "supersedes": [],
@@ -2289,6 +2320,7 @@ mod tests {
             "config_sha256": null,
             "config_loaded_at": null,
             "protection_level": null,
+            "restore_backend": null,
             "auto_approval": null,
             "planner_chain_restarted_at": null,
             "boot_check": null,
@@ -2329,6 +2361,7 @@ mod tests {
             "created_at": "2026-11-21T03:00:00Z",
             "expires_at": "2026-11-23T03:00:00Z",
             "summary": "3 packages: openssl +2",
+            "cves_claimed": null,
             "rejected_by_uid": null,
             "rejected_at": null,
             "was_approved": null,
@@ -2347,7 +2380,7 @@ mod tests {
         assert_eq!(v["created_at"], Value::Null);
         assert_eq!(v["expires_at"], Value::Null);
         assert_eq!(v["summary"], Value::Null);
-        assert_eq!(v.as_object().unwrap().len(), 33);
+        assert_eq!(v.as_object().unwrap().len(), 34);
     }
 
     #[test]
@@ -3063,6 +3096,140 @@ mod tests {
         assert!(!human_all(&f).contains('\u{1b}'));
     }
 
+    /// The restore method is the executor's word, shown only when it is
+    /// one of the fixed list; an older executor's answer has no line and
+    /// `null`, and nothing here reads the configuration file for it.
+    #[test]
+    fn status_shows_the_restore_method_only_as_the_executor_names_it() {
+        for w in pezate_ipc::RESTORE_BACKENDS {
+            let mut f = fixture();
+            f.restore_backend = Some(w.into());
+            let s = no_head(human_all(&f));
+            let lines: Vec<&str> = s.lines().collect();
+            assert!(lines[1].starts_with("Protection level: "), "{s}");
+            assert_eq!(lines[2], format!("Restore method: {w}"));
+            assert_eq!(json_all(&f)["restore_backend"], json!(w));
+        }
+        // An older executor (no field), and a value that is not a known
+        // word: never the raw value, no line, null.
+        let long = "snapper".repeat(40);
+        for other in [
+            None,
+            Some(""),
+            Some("zfs"),
+            Some("Snapper"),
+            Some("lvm"),
+            Some("diff-backup\u{1b}[2J"),
+            Some("none\nExecutor: running"),
+            Some(long.as_str()),
+        ] {
+            let mut f = fixture();
+            f.restore_backend = other.map(str::to_string);
+            let s = human_all(&f);
+            assert!(!s.contains("Restore method"), "{other:?}\n{s}");
+            assert!(!s.contains('\u{1b}'), "{other:?}");
+            assert_eq!(s, human_all(&fixture()), "{other:?}");
+            assert_eq!(json_all(&f)["restore_backend"], Value::Null, "{other:?}");
+        }
+    }
+
+    /// The two values over the wire, for both ages of the executor: the
+    /// answer of one that does not know them (no such keys) reads and
+    /// prints exactly as before with `null` for both; the answer of one
+    /// that sends them reads and shows them.
+    #[test]
+    fn answers_of_an_older_and_a_newer_executor_both_read() {
+        let read = |s: &ExecStatus| -> (Vec<u8>, ExecStatus) {
+            let line = pezate_ipc::encode_ok(s).unwrap();
+            let back = pezate_ipc::parse_response::<ExecStatus>(&line)
+                .unwrap()
+                .result
+                .unwrap();
+            (line, back)
+        };
+        // An older executor: the keys are not in its answer.
+        let (line, old) = read(&fixture());
+        let text = String::from_utf8(line).unwrap();
+        assert!(!text.contains("restore_backend"), "{text}");
+        assert!(!text.contains("cves_claimed"), "{text}");
+        assert_eq!(old, fixture());
+        let all = human_all(&old);
+        assert!(!all.contains("Restore method"), "{all}");
+        let v = json_all(&old);
+        assert_eq!(v["restore_backend"], Value::Null);
+        for p in v["plans"].as_array().unwrap() {
+            assert_eq!(p["cves_claimed"], Value::Null);
+        }
+        for p in &old.plans {
+            assert!(!human_one(p).contains("CVEs the plan says"));
+        }
+        // A newer executor: the keys are in its answer and are shown.
+        let mut f = fixture();
+        f.restore_backend = Some("diff-backup".into());
+        f.plans[0].cves_claimed = Some(0);
+        f.plans[1].cves_claimed = Some(12);
+        let (line, new) = read(&f);
+        let text = String::from_utf8(line).unwrap();
+        assert!(
+            text.contains(r#""restore_backend":"diff-backup""#),
+            "{text}"
+        );
+        assert!(text.contains(r#""cves_claimed":0"#), "{text}");
+        assert!(text.contains(r#""cves_claimed":12"#), "{text}");
+        assert!(human_all(&new).contains("\nRestore method: diff-backup\n"));
+        let v = json_all(&new);
+        assert_eq!(v["restore_backend"], json!("diff-backup"));
+        assert_eq!(v["plans"][0]["cves_claimed"], json!(0));
+        assert_eq!(v["plans"][1]["cves_claimed"], json!(12));
+        assert!(human_one(&new.plans[1]).contains("\nCVEs the plan says it fixes: 12\n"));
+        // Nothing else of the text changes with them.
+        let without = |t: String| -> String {
+            t.lines()
+                .filter(|l| !l.starts_with("Restore method: "))
+                .filter(|l| !l.starts_with("CVEs the plan says it fixes: "))
+                .map(|l| format!("{l}\n"))
+                .collect()
+        };
+        assert_eq!(without(human_all(&new)), human_all(&old));
+        for (a, b) in new.plans.iter().zip(&old.plans) {
+            assert_eq!(without(human_one(a)), human_one(b));
+        }
+    }
+
+    /// The count of CVE ids is the executor's number, shown only within
+    /// its bound; an older executor's answer has no line and `null`.
+    #[test]
+    fn status_one_shows_the_count_of_cve_ids_only_as_the_executor_gives_it() {
+        let f = fixture();
+        let base = find(&f, "pp-2").unwrap().clone();
+        for n in [0, 1, 7, pezate_ipc::MAX_CVES_CLAIMED] {
+            let mut p = base.clone();
+            p.cves_claimed = Some(n);
+            let s = human_one(&p);
+            assert!(
+                s.contains(&format!(
+                    "Expires at: 2026-11-23T03:00:00Z\nCVEs the plan says it fixes: {n}\n"
+                )),
+                "{s}"
+            );
+            assert_eq!(json_one(&p)["cves_claimed"], json!(n));
+            let mut all = f.clone();
+            all.plans = vec![p.clone()];
+            assert_eq!(json_all(&all)["plans"][0]["cves_claimed"], json!(n));
+            // The list of all procedures does not show it.
+            assert!(!human_all(&all).contains("CVEs the plan says"));
+        }
+        // An older executor (no field) and a number over the bound: no
+        // line, null, and nothing else changes.
+        for other in [None, Some(pezate_ipc::MAX_CVES_CLAIMED + 1), Some(u64::MAX)] {
+            let mut p = base.clone();
+            p.cves_claimed = other;
+            assert_eq!(human_one(&p), human_one(&base), "{other:?}");
+            assert!(!human_one(&p).contains("CVEs the plan says"));
+            assert_eq!(json_one(&p)["cves_claimed"], Value::Null, "{other:?}");
+        }
+    }
+
     #[test]
     fn status_shows_the_protection_level() {
         let w = pezate_ipc::warning::PROTECTION_LEVEL_NOT_PREVIEW;
@@ -3533,6 +3700,7 @@ mod tests {
                 "planner_chain_restarted_at",
                 "plans",
                 "protection_level",
+                "restore_backend",
                 "running",
                 "warnings"
             ]

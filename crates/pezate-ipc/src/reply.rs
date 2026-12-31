@@ -201,6 +201,45 @@ pub struct PlanStatus {
     /// there (`too_many`: the lowest 8 are given).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_behind_unread: Option<String>,
+    /// How many CVE ids the stored procedure's package steps say they
+    /// fix: the well-formed ids (`pezate_plan_model::is_cve`), each
+    /// counted once, at most [`MAX_CVES_CLAIMED`]. The executor counts
+    /// them in the procedure it stored; the ids themselves are the
+    /// planner's claim, which the executor does not check against any
+    /// advisory, so this is a count of claims and never a statement that
+    /// they are fixed. It is the `total` of `cves_claimed` in a
+    /// notification about the same procedure. 0 for a procedure whose
+    /// package steps name none. Absent in an answer from an older
+    /// executor; a client then shows no count and does not work one out
+    /// from anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cves_claimed: Option<u64>,
+}
+
+/// The most [`PlanStatus::cves_claimed`] can be: every step of the
+/// largest procedure with the most CVE ids a step may carry (the bound
+/// of a notification's totals too). A client reads a larger number as
+/// not given.
+pub const MAX_CVES_CLAIMED: u64 =
+    (pezate_plan_model::MAX_STEPS * pezate_plan_model::MAX_CVES) as u64;
+
+/// [`PlanStatus::cves_claimed`] when it is within [`MAX_CVES_CLAIMED`],
+/// else `None`: what a client may show.
+pub fn known_cves_claimed(count: Option<u64>) -> Option<u64> {
+    count.filter(|n| *n <= MAX_CVES_CLAIMED)
+}
+
+/// The words of [`ExecStatus::restore_backend`]: the restore methods as
+/// the configuration spells them (`snapshot.backend`). Stable: they are
+/// never renamed; a new method adds a word.
+pub const RESTORE_BACKENDS: [&str; 3] = ["snapper", "none", "diff-backup"];
+
+/// `word` when it is one of [`RESTORE_BACKENDS`], else `None`: a value
+/// from the executor is never shown as it is, and a word this client
+/// does not know (a newer executor) is read as not given.
+pub fn known_restore_backend(word: Option<&str>) -> Option<&'static str> {
+    let word = word?;
+    RESTORE_BACKENDS.iter().copied().find(|w| *w == word)
 }
 
 /// [`PlanStatus::approved_by`] of a procedure the executor approved
@@ -676,6 +715,18 @@ pub struct ExecStatus {
     /// null), and in an answer from an older executor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit_log_space: Option<AuditLogSpace>,
+    /// The restore method the executor itself runs with: a word of
+    /// [`RESTORE_BACKENDS`], from the settings it made of the
+    /// configuration it loaded at its start (`snapshot.backend`; a
+    /// missing file or key is `snapper`). It is what the executor uses
+    /// until its next start, whatever the file says now, and it does not
+    /// say that a restore point can be taken on this host
+    /// (`snapshot_check`, `btrfs_check` and `boot_check` say that).
+    /// Absent in an answer from an older executor, and while it waits on
+    /// a state from a newer version; a client then shows no method and
+    /// does not read one from the configuration file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_backend: Option<String>,
 }
 
 /// The code of [`AuditLogSpace::code`], and of the executor's refusals

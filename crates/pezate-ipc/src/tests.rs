@@ -440,6 +440,7 @@ fn status_warnings_are_codes_and_left_out_when_empty() {
         held_for_review: None,
         auto_approval: None,
         audit_log_space: None,
+        restore_backend: None,
         version: "0".into(),
         host_id: "h".into(),
         paused: false,
@@ -570,6 +571,7 @@ fn exec_status_config_fields_are_optional() {
         held_for_review: None,
         auto_approval: None,
         audit_log_space: None,
+        restore_backend: None,
         version: "0".into(),
         host_id: String::new(),
         paused: false,
@@ -697,6 +699,7 @@ fn restart_fields_are_optional() {
         held_for_review: None,
         auto_approval: None,
         audit_log_space: None,
+        restore_backend: None,
         version: "0".into(),
         host_id: String::new(),
         paused: false,
@@ -1069,6 +1072,7 @@ fn pause_and_reject_fields_round_trip() {
     let none = ExecStatus {
         auto_approval: None,
         audit_log_space: None,
+        restore_backend: None,
         paused_by_uid: None,
         paused_at: None,
         ..e
@@ -1295,4 +1299,108 @@ fn a_refusal_may_name_the_packages_not_offered() {
     // Still strict inside the field.
     let bad = b"{\"v\":1,\"ok\":false,\"error\":{\"code\":\"target_not_available\",\"detail\":\"x\",\"not_offered\":{\"packages\":[],\"more\":0,\"text\":\"y\"}}}\n";
     assert!(parse_response::<Empty>(bad).is_err());
+}
+
+/// The restore method in `status` and the count of CVE ids of a
+/// procedure are optional: an answer without them (an older executor)
+/// reads as not given and is written back without them, byte for byte;
+/// with them they are carried and read back the same.
+#[test]
+fn restore_backend_and_cves_claimed_are_optional() {
+    let plan = format!(r#"{{"plan_id":"pp-1","plan_hash":"{H}","state":"pending"}}"#);
+    let body = format!(
+        r#"{{"version":"0","host_id":"h","paused":false,"log":{{"file":"audit.jsonl","seq":null,"hash":"{H}"}},"plans":[{plan}]}}"#
+    );
+    let old = format!("{{\"v\":1,\"ok\":true,\"result\":{body}}}\n");
+    let r: Response<ExecStatus> = parse_response(old.as_bytes()).unwrap();
+    let s = r.result.unwrap();
+    assert_eq!(s.restore_backend, None);
+    assert_eq!(s.plans[0].cves_claimed, None);
+    assert_eq!(encode_ok(&s).unwrap(), old.as_bytes());
+
+    let mut new = s.clone();
+    new.restore_backend = Some("diff-backup".into());
+    new.plans[0].cves_claimed = Some(3);
+    let line = encode_ok(&new).unwrap();
+    let text = std::str::from_utf8(&line).unwrap();
+    assert!(
+        text.contains(r#""restore_backend":"diff-backup""#),
+        "{text}"
+    );
+    assert!(text.contains(r#""cves_claimed":3"#), "{text}");
+    let back: Response<ExecStatus> = parse_response(&line).unwrap();
+    assert_eq!(back.result.unwrap(), new);
+    // A count of none is sent as 0, not left out: it differs from an
+    // older executor's silence.
+    new.plans[0].cves_claimed = Some(0);
+    let line = encode_ok(&new).unwrap();
+    assert!(std::str::from_utf8(&line)
+        .unwrap()
+        .contains(r#""cves_claimed":0"#));
+    // Neither takes another type.
+    for bad in [
+        body.replacen(
+            r#""paused":false"#,
+            r#""paused":false,"restore_backend":7"#,
+            1,
+        ),
+        body.replacen(
+            r#""state":"pending""#,
+            r#""state":"pending","cves_claimed":-1"#,
+            1,
+        ),
+        body.replacen(
+            r#""state":"pending""#,
+            r#""state":"pending","cves_claimed":"3""#,
+            1,
+        ),
+    ] {
+        let line = format!("{{\"v\":1,\"ok\":true,\"result\":{bad}}}\n");
+        assert!(
+            parse_response::<ExecStatus>(line.as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+/// What a client may show of the two: a restore method only when it is a
+/// word of the fixed list, a count only within its bound.
+#[test]
+fn clients_show_only_known_restore_backends_and_bounded_counts() {
+    for w in RESTORE_BACKENDS {
+        assert_eq!(known_restore_backend(Some(w)), Some(w));
+        assert!(
+            w.len() <= 16
+                && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+                && w.bytes().next().is_some_and(|b| b.is_ascii_lowercase()),
+            "{w}"
+        );
+    }
+    for (i, w) in RESTORE_BACKENDS.iter().enumerate() {
+        assert!(!RESTORE_BACKENDS[..i].contains(w), "duplicate {w}");
+    }
+    let long = "snapper".repeat(40);
+    for bad in [
+        "",
+        "Snapper",
+        "snapper ",
+        "zfs",
+        "diff_backup",
+        "none\u{1b}[2J",
+        "lvm",
+        "snapper\nPaused: no",
+        long.as_str(),
+    ] {
+        assert_eq!(known_restore_backend(Some(bad)), None, "{bad:?}");
+    }
+    assert_eq!(known_restore_backend(None), None);
+
+    assert_eq!(MAX_CVES_CLAIMED, 4096);
+    for ok in [0, 1, MAX_CVES_CLAIMED] {
+        assert_eq!(known_cves_claimed(Some(ok)), Some(ok));
+    }
+    for bad in [MAX_CVES_CLAIMED + 1, u64::MAX] {
+        assert_eq!(known_cves_claimed(Some(bad)), None);
+    }
+    assert_eq!(known_cves_claimed(None), None);
 }

@@ -1633,6 +1633,33 @@ to
 are the values of
 .B [host] protection_level
 in the configuration and stand for Protect\-0 to Protect\-3.
+.IP
+When the executor names the restore method it runs with, the next line
+is
+.BI "Restore method: " word\fR,
+one of
+.BR snapper ,
+.B none
+or
+.BR diff\-backup :
+what the executor made of
+.B snapshot.backend
+in the configuration it loaded at its start, which it uses until its
+next start whatever the file says now.
+It does not say that a restore point can be taken on this host; the
+warnings and the
+.B Rollback:
+line say that.
+.B status
+takes the word only from the executor's answer and never reads it from
+the configuration file: there is no such line from an older executor,
+while the executor is not reached, and for a word this version does not
+know.
+With
+.BR \-\-json ,
+the same word is
+.BR restore_backend ,
+or null when there is no such line.
 .PP
 At each start the executor compares
 .BR [host] " protection_level" ,
@@ -3704,6 +3731,31 @@ line, with
 .B (unreadable)
 in place of a value that is not a UTC time, and no such line from an
 older executor.
+With
+.BR \-\-json ,
+each plan also has
+.BR cves_claimed :
+how many CVE ids its package steps say they fix, each id counted once,
+as the executor counted them in the procedure it stored.
+The ids are the planner's claim, which the host does not check, so the
+number says how many CVEs the plan names, not that they are fixed;
+.B show
+lists the ids.
+It is 0 when the package steps name none, and null from an older
+executor;
+.B status
+never works it out from anything else.
+.BI "status " plan_id
+prints
+.BI "CVEs the plan says it fixes: " n
+after the
+.B Expires at:
+line, and no such line when the value is null.
+The text of
+.B status
+and of
+.B list
+does not show it.
 .IP
 Without
 .IR plan_id ,
@@ -3864,6 +3916,10 @@ prints for that procedure, with
 and
 .B summary
 (each a string or null; see
+.BR status )
+and
+.B cves_claimed
+(a number or null; see
 .BR status ).
 With no procedure, it is
 .BR {\(dqplans\(dq:[]} .

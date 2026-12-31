@@ -124,7 +124,14 @@ fn json_has_the_objects_of_status_with_the_new_fields() {
     assert_eq!(all[1]["approved_at"], "2026-11-20T04:00:00Z");
     assert_eq!(all[1]["state"], "done");
     assert_eq!(all[1]["plan_hash"], HASH);
-    assert_eq!(all[0].as_object().unwrap().len(), 33);
+    assert_eq!(all[0].as_object().unwrap().len(), 34);
+    // The executor's count of CVE ids: null from an older executor,
+    // the number when given; the text has no column for it.
+    assert_eq!(all[0]["cves_claimed"], Value::Null);
+    let mut q = p.clone();
+    q[0].cves_claimed = Some(3);
+    assert_eq!(list_json(&q)["plans"][0]["cves_claimed"], json!(3));
+    assert_eq!(human(&q), human(&p));
     assert_eq!(all[0]["stage"], "apply");
     assert_eq!(all[0]["stage_reasons"], json!([]));
 }
