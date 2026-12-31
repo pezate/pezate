@@ -481,9 +481,10 @@ fn every_refusal_has_a_fixed_ascii_sentence_with_the_way_out() {
         SIGNERS_UNREADABLE,
         NOT_IN_SIGNERS,
     ];
-    // The two refusals of the key itself: the way out is to fix the key,
-    // not another path.
-    let of_the_key = [KIND_NOT_SUPPORTED, NO_PASSPHRASE];
+    // The refusals of the key itself and of the terminal its passphrase
+    // is asked on: the way out is to fix the key or the login, not
+    // another path.
+    let of_the_key = [KIND_NOT_SUPPORTED, NO_PASSPHRASE, NO_TERMINAL];
     assert_eq!(REFUSALS.len(), codes.len() + of_the_key.len());
     for code in of_the_key {
         let text = advice(code);
@@ -493,6 +494,12 @@ fn every_refusal_has_a_fixed_ascii_sentence_with_the_way_out() {
     }
     assert!(advice(NO_PASSPHRASE).contains("ssh-keygen -p -f ~/.config/pezate/approval_ed25519"));
     assert!(advice(NO_PASSPHRASE).contains("pezate never reads it"));
+    assert_eq!(NO_TERMINAL, "approval_key_no_terminal");
+    assert!(advice(NO_TERMINAL).ends_with(
+        "Run this from a login that has a terminal, such as an SSH session or the console."
+    ));
+    assert!(advice(NO_TERMINAL).contains("nothing was signed"));
+    assert!(!advice(NO_TERMINAL).contains("--key"));
     assert!(advice(KIND_NOT_SUPPORTED)
         .contains("\"2. Allow yourself to approve\" in the getting-started guide"));
     for code in codes {

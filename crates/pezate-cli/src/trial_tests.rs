@@ -491,7 +491,8 @@ fn a_long_trial_record_is_shown_in_full_with_a_fixed_line() {
     assert!(!screen::trial_long_line(&format!("{at}x\n")).is_empty());
 
     // Through both stages' screens, as `pezate approve` prints them: the
-    // line is last, right before the question.
+    // line is last, right before the question; on the first stage's
+    // screen only the line of the hash and the approval id follows it.
     let raw = trial::to_bytes(&t).unwrap();
     let rec = stage1_record(&p, &raw);
     let mut s = shown(&p, &rec);
@@ -505,8 +506,12 @@ fn a_long_trial_record_is_shown_in_full_with_a_fixed_line() {
     let text = screen::approve_screen(&c, None, &collector, &|_| None);
     let all = screen::trial_lines(&t);
     assert!(text.contains(&all));
-    assert!(text.ends_with(&screen::trial_long_line(&all)), "{text}");
-    assert!(text.ends_with(" before you approve.\n"));
+    let ids = screen::signed_ids_line(&c);
+    assert!(
+        text.ends_with(&format!("{}{ids}", screen::trial_long_line(&all))),
+        "{text}"
+    );
+    assert!(text.ends_with(&format!(" before you approve.\n{ids}")));
     let mut second = shown_second(&p, &rec);
     second.trial = s.trial.clone();
     let c2 = check::stage2(&second).unwrap();

@@ -56,11 +56,12 @@
 //! | [`ROLLBACK`] | the whole sentence | always |
 //! | [`NEXT_BOOT_CHECKED`] | the whole sentence | always (every plan shown passed gate 1) |
 //! | [`BOOT_NOT_ROLLED_BACK`] | the whole sentence | always (every plan shown passed gate 1) |
-//! | [`NOT_PLANNED`] | `== Affected packages not in this plan ==`, then [`NOT_PLANNED_LEAD`], then one line per listed package from [`not_planned_line`], then `  and <k> more` ([`not_planned_more`]) when not all are listed, then [`NOT_PLANNED_WHERE`]; after the machine facts and the steps, before [`PLANNER_CLAIMS`] | the planner marked affected packages that no upgrade step covers (`affected_not_planned` in the signed procedure) |
 //! | [`PLANNER_CLAIMS`] | `== Claims from the planner (checked by the planner only) ==` | always; after the steps, before the AI's explanation |
 //! | [`CVES_CLAIMED`] | `CVEs the plan says it fixes (...):`, one id per line, or [`NONE`] | always, under [`PLANNER_CLAIMS`] |
+//! | [`NOT_PLANNED_LINE`] | `Affected packages not in this plan (computed by the planner, not checked by the host):`, then [`NOT_PLANNED_LEAD`], then one line per listed package from [`not_planned_line`], then `  and <k> more` ([`not_planned_more`]) when not all are listed, then [`NOT_PLANNED_WHERE`]; under [`PLANNER_CLAIMS`], after the [`CVES_CLAIMED`] list | the planner marked affected packages that no upgrade step covers (`affected_not_planned` in the signed procedure) |
 //! | [`AI_EXPLANATION`] | `== Reference: the planner's explanation (written by AI, not checked by pezate) ==`, then each line of the explanation, escaped, wrapped to the terminal's width by [`crate::ai::ai_lines_text`], so that every line, a wrapped one included, starts with [`crate::ai::AI_LINE_PREFIX`] (`AI> `); an empty line of the explanation is `AI> ` alone; then a blank line | the plan has an explanation; always after every machine fact |
 //! | [`PLAN_HASH`] | `plan_hash <hash>` | `pezate show`, after the screen |
+//! | [`APPROVAL_ID`] | `plan_hash <hash> approval_id <id>`, the last line of the screen | `pezate approve`, before its question |
 //! | [`STEP`] | `Step N:` | `pezate approve --dangerous`, before each marked step |
 //!
 //! [`NONE`] is the whole item line of a list section that is empty: a
@@ -380,11 +381,16 @@ pub const NEXT_BOOT_CHECKED: &str = "The next boot's configuration can change ou
 /// approval screen the documentation quotes, and is left to the commit
 /// that changes both.
 pub const BOOT_NOT_ROLLED_BACK: &str = "On this host /boot is not rolled back. If this plan changes files under /boot (for example by rebuilding the initramfs), a rollback does not undo that change.";
-/// The part for the affected packages the procedure leaves out, from
+/// The list of the affected packages the procedure leaves out, from
 /// the planner's `affected_not_planned` in the signed procedure: computed
-/// by the planner from the facts and the steps, not written by AI.
+/// by the planner from the facts and the steps, not written by AI, and
+/// not checked by the host, so it is shown under [`PLANNER_CLAIMS`].
 pub const NOT_PLANNED: &str = "Affected packages not in this plan";
-/// The first line under [`NOT_PLANNED`].
+/// The line that names the list on the screen: [`NOT_PLANNED`], who
+/// computed it, and its colon.
+pub const NOT_PLANNED_LINE: &str =
+    "Affected packages not in this plan (computed by the planner, not checked by the host):";
+/// The first line under [`NOT_PLANNED_LINE`].
 pub const NOT_PLANNED_LEAD: &str = "pezate found these packages affected by vulnerabilities that have a fix. This plan does not update them, so they stay vulnerable after it runs.";
 /// Before the count of a line of [`not_planned_line`].
 pub const NOT_PLANNED_OPEN_CVES: &str = "open CVEs:";
@@ -433,6 +439,9 @@ pub const AI_EXPLANATION: &str =
     "Reference: the planner's explanation (written by AI, not checked by pezate)";
 /// `plan_hash <hash>`, printed by `pezate show` after the screen.
 pub const PLAN_HASH: &str = "plan_hash";
+/// `approval_id <id>`, after [`PLAN_HASH`] and its hash on the last line
+/// of the `pezate approve` screen: the id of the record to sign.
+pub const APPROVAL_ID: &str = "approval_id";
 /// `Step N:` before each step of the second stage.
 pub const STEP: &str = "Step";
 
@@ -847,8 +856,8 @@ pub const UPSTREAM_OLD_PLAN_BEFORE: &str = "this procedure was made from the Ubu
 /// The words of [`upstream_old_plan_line`] after the number of hours.
 pub const UPSTREAM_OLD_PLAN_AFTER: &str = "hours; the upstream may have stopped, so a package this procedure leaves alone may only lack a newer notice, not be unaffected. See: pezate status";
 
-/// The fixed line of `pezate show` and `pezate approve`, first under the
-/// facts heading, for a procedure the planner marked
+/// The fixed line of `pezate show` and `pezate approve`, first under
+/// [`PLANNER_CLAIMS`], for a procedure the planner marked
 /// `osv_upstream_old_hours` (made from the OSV feed while its index had
 /// stopped moving): `Warning: osv_upstream_old: <before> <hours>
 /// <after>`. Only fixed words and the planner's whole number of hours;
@@ -1491,19 +1500,22 @@ pub const ALL: &[&str] = &[
     ROLLBACK,
     NEXT_BOOT_CHECKED,
     BOOT_NOT_ROLLED_BACK,
+    PLANNER_CLAIMS,
+    CVES_CLAIMED,
     NOT_PLANNED,
+    NOT_PLANNED_LINE,
     NOT_PLANNED_LEAD,
     NOT_PLANNED_OPEN_CVES,
     NOT_PLANNED_WHERE,
-    PLANNER_CLAIMS,
-    CVES_CLAIMED,
     AI_EXPLANATION,
     PLAN_HASH,
+    APPROVAL_ID,
     STEP,
 ];
 
 /// The headings of the machine facts and the steps: everything on the
-/// screen before [`PLANNER_CLAIMS`].
+/// screen before [`PLANNER_CLAIMS`]. What the planner computed (the
+/// [`NOT_PLANNED`] list, [`upstream_old_plan_line`]) is not among them.
 pub const MACHINE_FACTS: &[&str] = &[
     NOT_REVIEWED,
     AUDIT_REASON,
@@ -1561,10 +1573,6 @@ pub const MACHINE_FACTS: &[&str] = &[
     ROLLBACK,
     NEXT_BOOT_CHECKED,
     BOOT_NOT_ROLLED_BACK,
-    NOT_PLANNED,
-    NOT_PLANNED_LEAD,
-    NOT_PLANNED_OPEN_CVES,
-    NOT_PLANNED_WHERE,
 ];
 
 // The collector section of `pezate status`. It is read from the
@@ -2215,7 +2223,21 @@ mod tests {
         for t in [NOT_PLANNED_LEAD, NOT_PLANNED_WHERE] {
             assert!(t.bytes().all(|b| (0x20..0x7f).contains(&b)), "{t}");
         }
-        assert!(MACHINE_FACTS.contains(&NOT_PLANNED));
+        // Computed by the planner: not among the machine facts.
+        for t in [
+            NOT_PLANNED,
+            NOT_PLANNED_LINE,
+            NOT_PLANNED_LEAD,
+            NOT_PLANNED_OPEN_CVES,
+            NOT_PLANNED_WHERE,
+        ] {
+            assert!(!MACHINE_FACTS.contains(&t), "{t}");
+            assert!(ALL.contains(&t), "{t}");
+        }
+        assert_eq!(
+            NOT_PLANNED_LINE,
+            format!("{NOT_PLANNED} (computed by the planner, not checked by the host):")
+        );
     }
 
     #[test]

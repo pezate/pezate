@@ -78,6 +78,23 @@ const CONNECT_FAILED: &str = "cannot connect to the executor";
 const ADMIN_GROUP: &str = "pezate-admin";
 /// Not looked up in PATH.
 const SSH_KEYGEN: &str = "/usr/bin/ssh-keygen";
+/// The terminal that must open before a signature is asked for
+/// ([`pezate_cli::sign::TERMINAL`]).
+#[cfg(not(test))]
+const SIGNING_TERMINAL: &str = sign::TERMINAL;
+/// In the tests of this file `/dev/null` stands for it, so that a test
+/// run from a terminal never opens the real one.
+#[cfg(test)]
+const SIGNING_TERMINAL: &str = "/dev/null";
+/// The line `pezate approve` stops with when its question cannot be
+/// asked ([`question_terminal`]).
+const E_APPROVE_TERMINAL: &str = "approval needs a terminal";
+/// The same for `pezate approve --dangerous`.
+const E_SECOND_TERMINAL: &str = "the second stage needs a terminal";
+/// The same for a signed `pezate rollback`.
+const E_ROLLBACK_TERMINAL: &str = "a rollback needs a terminal";
+/// The same for `pezate keep`.
+const E_KEEP_TERMINAL: &str = "a keep needs a terminal";
 const USAGE: &str = "usage:
   pezate show <plan_id> [--json]
   pezate approve <plan_id> [--key <path>]
@@ -118,12 +135,23 @@ struct Args {
     /// The ssh-keygen run, instead of [`SSH_KEYGEN`]; tests only, never
     /// from the command line.
     ssh_keygen: Option<String>,
+    /// The terminal looked at before a signature, instead of
+    /// [`SIGNING_TERMINAL`]; tests only, never from the command line.
+    terminal: Option<PathBuf>,
 }
 
 impl Args {
     /// The ssh-keygen to run: [`SSH_KEYGEN`] in use.
     fn ssh_keygen(&self) -> &str {
         self.ssh_keygen.as_deref().unwrap_or(SSH_KEYGEN)
+    }
+
+    /// The terminal ssh-keygen asks for the passphrase on:
+    /// [`SIGNING_TERMINAL`] in use.
+    fn terminal(&self) -> &std::path::Path {
+        self.terminal
+            .as_deref()
+            .unwrap_or(std::path::Path::new(SIGNING_TERMINAL))
     }
 }
 
@@ -441,6 +469,26 @@ fn ask(question: &str) -> bool {
     )
 }
 
+/// Whether a question may be asked, given whether the input and the
+/// output are terminals: only when both are. The answer is read from the
+/// input, and what the person answers to (the screen and the question)
+/// is written to the output, so a person has to be at both.
+fn question_terminal_of(input: bool, output: bool) -> bool {
+    input && output
+}
+
+/// [`question_terminal_of`] for the standard input and output of this
+/// process. Checked before every question of `pezate approve` (with or
+/// without `--dangerous`), `pezate rollback` and `pezate keep`; when it
+/// does not hold, the command refuses with its `needs a terminal` line
+/// and nothing is asked or signed.
+fn question_terminal() -> bool {
+    question_terminal_of(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    )
+}
+
 fn stop(s: Stop) -> String {
     format!("refusing to continue: {s}")
 }
@@ -487,6 +535,16 @@ fn approval_key(a: &Args) -> Result<PathBuf, String> {
 /// key replaced while the screen was read is checked too.
 fn key_has_passphrase(a: &Args, key: &std::path::Path) -> Result<(), String> {
     sign::require_passphrase(a.ssh_keygen(), key).map_err(|s| key_refusal(s.code))
+}
+
+/// Refuse with `approval_key_no_terminal` and its sentence when the
+/// terminal ssh-keygen asks for the passphrase on cannot be opened
+/// ([`pezate_cli::sign::require_terminal_at`]). Called where standard
+/// input and output were found to be terminals, before the person is
+/// asked: without it ssh-keygen would take the record on its standard
+/// input for the passphrase and speak of a wrong passphrase.
+fn signing_terminal(a: &Args) -> Result<(), String> {
+    sign::require_terminal_at(a.terminal()).map_err(|s| key_refusal(s.code))
 }
 
 /// The `refusing to continue` line of `code`, then its fixed sentence
@@ -683,9 +741,10 @@ fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
             terminal_width(),
         )
     );
-    if !std::io::stdin().is_terminal() {
-        return Err("approval needs a terminal".into());
+    if !question_terminal() {
+        return Err(E_APPROVE_TERMINAL.into());
     }
+    signing_terminal(a)?;
     if !ask("Approve this procedure?") {
         return Err("not approved".into());
     }
@@ -716,9 +775,10 @@ fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
 fn approve_dangerous(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     let id = a.plan_id.clone().ok_or("plan_id needed")?;
     let key = approval_key(a)?;
-    if !std::io::stdin().is_terminal() {
-        return Err("the second stage needs a terminal".into());
+    if !question_terminal() {
+        return Err(E_SECOND_TERMINAL.into());
     }
+    signing_terminal(a)?;
     let shown: ShownSecond = call(
         socket,
         &AdminRequest::ShowSecond {
@@ -797,9 +857,10 @@ fn rollback(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     }
     let key = key.ok_or("--key needed")?;
     print!("{}", screen::rollback(&c));
-    if !std::io::stdin().is_terminal() {
-        return Err("a rollback needs a terminal".into());
+    if !question_terminal() {
+        return Err(E_ROLLBACK_TERMINAL.into());
     }
+    signing_terminal(a)?;
     if !ask("Roll back this procedure?") {
         return Err("not rolled back".into());
     }
@@ -841,9 +902,10 @@ fn keep(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     )?;
     let c = check::keep(&shown, &reason).map_err(stop)?;
     print!("{}", screen::keep(&c));
-    if !std::io::stdin().is_terminal() {
-        return Err("a keep needs a terminal".into());
+    if !question_terminal() {
+        return Err(E_KEEP_TERMINAL.into());
     }
+    signing_terminal(a)?;
     if !ask("Keep this procedure as it is?") {
         return Err("not kept".into());
     }
@@ -2285,6 +2347,68 @@ mod tests {
             "cannot connect to the executor"
         );
         assert_eq!(t.take_calls(), "");
+    }
+
+    /// Without a terminal that can be opened, the fixed code and its
+    /// sentence; with one, nothing. The terminal is a file of the test,
+    /// and the default of these tests is not the real one.
+    #[test]
+    fn a_login_without_a_terminal_is_refused_before_the_signature() {
+        let t = KeyTree::new("notty");
+        assert_eq!(super::SIGNING_TERMINAL, "/dev/null");
+        for mut a in signing_commands(&t) {
+            assert_eq!(a.terminal(), std::path::Path::new("/dev/null"));
+            assert_eq!(super::signing_terminal(&a), Ok(()));
+            a.terminal = Some(t.0.join("no-such-terminal"));
+            assert_eq!(
+                super::signing_terminal(&a).unwrap_err(),
+                "refusing to continue: approval_key_no_terminal\n\
+                 ssh-keygen cannot ask for the passphrase of the approval key here: \
+                 this login has no terminal that can be opened (/dev/tty), so nothing \
+                 was signed. Run this from a login that has a terminal, such as an SSH \
+                 session or the console."
+            );
+            assert_eq!(
+                super::signing_terminal(&a).unwrap_err(),
+                refusal(pezate_cli::default_key::NO_TERMINAL)
+            );
+        }
+        // No ssh-keygen was run for it.
+        assert_eq!(t.take_calls(), "");
+    }
+
+    #[test]
+    fn a_question_needs_a_terminal_on_both_the_input_and_the_output() {
+        assert!(super::question_terminal_of(true, true));
+        // The output goes to a file or a pipe: nobody reads the screen.
+        assert!(!super::question_terminal_of(true, false));
+        assert!(!super::question_terminal_of(false, true));
+        assert!(!super::question_terminal_of(false, false));
+        // Under the test runner at least one of the two is not a
+        // terminal, or both are (run by hand): the check agrees with the
+        // two it is made of.
+        use std::io::IsTerminal;
+        assert_eq!(
+            super::question_terminal(),
+            std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+        );
+        // One fixed line a command, whichever of the two is missing.
+        for e in [
+            super::E_APPROVE_TERMINAL,
+            super::E_SECOND_TERMINAL,
+            super::E_ROLLBACK_TERMINAL,
+            super::E_KEEP_TERMINAL,
+        ] {
+            assert!(e.ends_with("needs a terminal"), "{e}");
+            assert!(!e.contains("input") && !e.contains("stdin"), "{e}");
+        }
+        assert_eq!(super::E_APPROVE_TERMINAL, "approval needs a terminal");
+        assert_eq!(
+            super::E_SECOND_TERMINAL,
+            "the second stage needs a terminal"
+        );
+        assert_eq!(super::E_ROLLBACK_TERMINAL, "a rollback needs a terminal");
+        assert_eq!(super::E_KEEP_TERMINAL, "a keep needs a terminal");
     }
 
     #[test]

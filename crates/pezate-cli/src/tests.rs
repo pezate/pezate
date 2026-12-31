@@ -944,10 +944,21 @@ fn show_tells_a_feed_whose_upstream_stopped() {
         },
         &|_| None,
     );
+    // Computed by the planner: first under the heading of its claims,
+    // not among the facts pezate computed.
+    let claims = format!("\n== {} ==\n", pezate_render::heading::PLANNER_CLAIMS);
+    assert!(
+        screen.contains(&format!("{claims}{line}\n")),
+        "first under the planner's heading:\n{screen}"
+    );
     let facts = format!("== {} ==\n", pezate_render::heading::FACTS);
     assert!(
-        screen.contains(&format!("{facts}{line}\n")),
-        "first under the facts heading:\n{screen}"
+        !screen.contains(&format!("{facts}{line}\n")),
+        "not under the facts heading:\n{screen}"
+    );
+    assert!(
+        screen.find(&facts).unwrap() < screen.find(&claims).unwrap(),
+        "{screen}"
     );
     assert!(line.starts_with("Warning: osv_upstream_old: "), "{line}");
     assert!(line.contains(" 100 hours"), "{line}");
@@ -1004,6 +1015,94 @@ fn not_planned(total: u64) -> plan::AffectedNotPlanned {
             })
             .collect(),
     }
+}
+
+/// The collector of a screen that has nothing to say about the feeds.
+fn no_collector() -> crate::status::collector::Collector {
+    crate::status::collector::Collector {
+        warnings: Vec::new(),
+        status: None,
+        now: None,
+    }
+}
+
+/// The last line of the `pezate approve` screen, right before the
+/// question, is the hash of the procedure and the id of the record to
+/// sign, in one line, as the last line of the `pezate rollback` screen
+/// is its `plan_hash` line.
+#[test]
+fn approve_ends_with_the_plan_hash_and_the_approval_id() {
+    let (_, s) = shown();
+    let c = check::stage1(&s).unwrap();
+    assert_eq!(c.plan_hash.len(), "sha256:".len() + 64, "{}", c.plan_hash);
+    assert!(!c.record.approval_id.is_empty());
+    let want = format!(
+        "plan_hash {} approval_id {}",
+        c.plan_hash, c.record.approval_id
+    );
+    assert_eq!(crate::screen::signed_ids_line(&c), format!("{want}\n"));
+    let screen = crate::screen::approve_screen(&c, None, &no_collector(), &|_| None);
+    assert_eq!(screen.lines().last(), Some(want.as_str()), "{screen}");
+    assert!(screen.ends_with(&format!("\n{want}\n")), "{screen}");
+    assert_eq!(screen.matches("plan_hash ").count(), 1, "{screen}");
+    assert_eq!(screen.matches(" approval_id ").count(), 1, "{screen}");
+    // With the planner's lists and a marked feed on the screen too.
+    let (_, s) = shown_of(procedure_edited(|p| {
+        p.osv_upstream_old_hours = Some(100);
+        p.affected_not_planned = Some(not_planned(2));
+    }));
+    let c = check::stage1(&s).unwrap();
+    let want = format!(
+        "plan_hash {} approval_id {}",
+        c.plan_hash, c.record.approval_id
+    );
+    let screen = crate::screen::approve_screen(&c, None, &no_collector(), &|_| None);
+    assert_eq!(screen.lines().last(), Some(want.as_str()), "{screen}");
+    // The values are shown escaped, whatever they hold.
+    let mut odd = c;
+    odd.plan_hash = "a\u{1b}[2Jb".into();
+    odd.record.approval_id = "c\nd".into();
+    let line = crate::screen::signed_ids_line(&odd);
+    assert_eq!(line.matches('\n').count(), 1, "{line:?}");
+    assert!(line.ends_with('\n') && !line.contains('\u{1b}'), "{line:?}");
+}
+
+/// What the planner computed is shown under the heading of the planner's
+/// claims: the marked feed first, then the CVEs, then the affected
+/// packages the plan leaves out, and none of them under the heading of
+/// pezate's own facts.
+#[test]
+fn the_planners_lists_stand_under_its_heading() {
+    let (_, s) = shown_of(procedure_edited(|p| {
+        p.osv_upstream_old_hours = Some(100);
+        p.affected_not_planned = Some(not_planned(2));
+    }));
+    let c = check::stage1(&s).unwrap();
+    let screen = crate::screen::approve_screen(&c, None, &no_collector(), &|_| None);
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = |start: &str| {
+        lines
+            .iter()
+            .position(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("{start}:\n{screen}"))
+    };
+    let facts = at("== What will change (facts computed by pezate) ==");
+    let claims = at("== Claims from the planner (checked by the planner only) ==");
+    let old = at("Warning: osv_upstream_old: ");
+    let cves = at("CVEs the plan says it fixes");
+    let left_out = at(
+        "Affected packages not in this plan (computed by the planner, not checked by the host):",
+    );
+    assert!(facts < claims, "{screen}");
+    assert_eq!(old, claims + 1, "{screen}");
+    assert_eq!(cves, old + 1, "{screen}");
+    assert!(cves < left_out, "{screen}");
+    // No other heading between the planner's heading and its lists.
+    for l in &lines[claims + 1..=left_out] {
+        assert!(!l.starts_with("== "), "{l}\n{screen}");
+    }
+    // The package lines are data and stay as they are.
+    assert_eq!(lines[left_out + 2], "  pkg00  open CVEs: 1", "{screen}");
 }
 
 /// A procedure whose upgrade the planner listed in `fixed_unverified`:
@@ -1134,7 +1233,11 @@ fn show_tells_the_affected_packages_not_planned() {
         },
         &|_| None,
     );
-    let heading = format!("\n== {} ==\n", pezate_render::heading::NOT_PLANNED);
+    let heading = format!("\n{}\n", pezate_render::heading::NOT_PLANNED_LINE);
+    assert_eq!(
+        heading,
+        "\nAffected packages not in this plan (computed by the planner, not checked by the host):\n"
+    );
     let at = screen.find(&heading).unwrap_or_else(|| panic!("{screen}"));
     let rest = &screen[at + heading.len()..];
     let mut want = format!("{}\n", pezate_render::heading::NOT_PLANNED_LEAD);
@@ -1145,15 +1248,26 @@ fn show_tells_the_affected_packages_not_planned() {
     want.push_str(pezate_render::heading::NOT_PLANNED_WHERE);
     want.push('\n');
     assert!(rest.starts_with(&want), "{screen}");
-    // After every machine fact, before the claims and the AI's text.
+    // Computed by the planner: after every machine fact, under the
+    // heading of the planner's claims, after the CVEs it lists and
+    // before the AI's text; no heading of its own takes it out of there.
     let boot = screen
         .find(pezate_render::heading::BOOT_NOT_ROLLED_BACK)
         .unwrap();
     let claims = screen
         .find(&format!("== {} ==", pezate_render::heading::PLANNER_CLAIMS))
         .unwrap();
+    let cves = screen.find(pezate_render::heading::CVES_CLAIMED).unwrap();
     let ai = screen.find(pezate_render::heading::AI_EXPLANATION).unwrap();
-    assert!(boot < at && at < claims && claims < ai, "{screen}");
+    assert!(
+        boot < claims && claims < cves && cves < at && at < ai,
+        "{screen}"
+    );
+    assert!(!screen[claims + 3..at].contains("\n== "), "{screen}");
+    assert!(
+        !screen.contains(&format!("== {} ==", pezate_render::heading::NOT_PLANNED)),
+        "{screen}"
+    );
     assert_eq!(screen.matches(&heading).count(), 1, "{screen}");
     let v = crate::screen::show_json(&c);
     assert_eq!(v["warnings"], serde_json::json!(["affected_not_planned"]));

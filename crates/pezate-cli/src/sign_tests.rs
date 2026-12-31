@@ -671,3 +671,28 @@ fn a_message_the_run_did_not_read_is_never_a_signature() {
         "1048576"
     );
 }
+
+/// A terminal that cannot be opened is refused with the fixed code; one
+/// that can be opened for reading and writing passes. The paths are
+/// files of the test: the real terminal is never opened here.
+#[test]
+fn a_terminal_that_cannot_be_opened_is_refused() {
+    assert_eq!(NO_TERMINAL, "approval_key_no_terminal");
+    assert_eq!(TERMINAL, "/dev/tty");
+    let d = tmp("tty");
+    // No such file, as with no controlling terminal.
+    let e = require_terminal_at(&d.0.join("no-such")).unwrap_err();
+    assert_eq!(e.code, NO_TERMINAL);
+    // A directory cannot be opened for writing.
+    assert_eq!(require_terminal_at(&d.0).unwrap_err().code, NO_TERMINAL);
+    // A path through a file is not a path.
+    let file = d.0.join("tty");
+    std::fs::write(&file, b"kept").unwrap();
+    let e = require_terminal_at(&file.join("x")).unwrap_err();
+    assert_eq!(e.code, NO_TERMINAL);
+    // A file that opens for reading and writing passes, and is left as
+    // it was: nothing is read, written or cut.
+    require_terminal_at(&file).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"kept");
+    require_terminal_at(Path::new("/dev/null")).unwrap();
+}

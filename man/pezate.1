@@ -326,6 +326,10 @@ itself asks for it on the terminal at every signature:
 is not used, and a security key is not used as the approval key in this
 version
 .RB ( approval_key_kind_not_supported ).
+If your approval key was made with many KDF rounds
+.RB ( "ssh\-keygen \-a" ),
+checking the passphrase can take several seconds; this is normal, and
+pezate waits up to 10 seconds for it.
 A passphrase protects your approval key if the key file is copied.
 A passphrase makes it harder for programs that run as you, such as an AI
 agent, to approve on their own: they cannot sign without it.
@@ -366,8 +370,8 @@ a signed
 .B rollback
 and
 .B keep
-ask a y/N question and need a terminal on standard input; without one they
-stop before signing.
+ask a y/N question and need a terminal on both standard input and
+standard output; without them they stop before signing.
 Only
 .BR y ,
 .B Y
@@ -574,11 +578,11 @@ When the procedure leaves out affected packages,
 .B show
 and
 .B approve
-print the section
-.BR "== Affected packages not in this plan ==" ,
-after the facts and the steps and before the planner's claims and the
-AI's explanation.
-Its first line is
+print, under
+.B "== Claims from the planner (checked by the planner only) =="
+and after the CVEs, the line
+.BR "Affected packages not in this plan (computed by the planner, not checked by the host):" .
+The next line is
 .BR "pezate found these packages affected by vulnerabilities that have a fix. This plan does not update them, so they stay vulnerable after it runs." ,
 then come up to 20 packages in byte order of their names, one per line:
 the name, escaped as other identifiers are, then
@@ -819,7 +823,11 @@ When the trial lines take more than 200 lines,
 .B approve
 prints
 .BI "The trial run record above was shown in full: " n " lines. Read every one of them (scroll back if needed) before you approve."
-right before its question.
+right before the last line of the screen.
+.IP
+The last line before the question is
+.BI "plan_hash " hash " approval_id " id\fR:
+the hash of the procedure and the id of the record you sign.
 .TP
 .BI "approve \-\-dangerous" " plan_id \fR[\fB\-\-key\fI path\fR]"
 The second stage, for procedures with marked steps (risky areas) and
@@ -1294,7 +1302,8 @@ It asks
 signs the record with the namespace
 .B pezate\-keep/1
 and sends only the signature; the executor uses the record it kept.
-Without a terminal on standard input it stops with
+Without a terminal on both standard input and standard output it stops
+with
 .BR "a keep needs a terminal" ,
 and an answer other than yes stops with
 .BR "not kept" ;
@@ -6602,6 +6611,25 @@ pezate does not use a security key (sk\-ssh\-ed25519) as the approval key in thi
 .B approval_key_no_passphrase
 the approval key has no passphrase, so pezate does not use it. Add one with ssh\-keygen \-p \-f ~/.config/pezate/approval_ed25519 (or the file you gave with \-\-key); ssh\-keygen asks for it on your terminal, and pezate never reads it.
 .PP
+A command that signs also looks, once standard input and standard output
+are terminals and before it asks its question, whether
+.I /dev/tty
+(see
+.BR tty (4))
+can be opened for reading and writing, as
+.B ssh\-keygen
+needs it to ask for the passphrase.
+A session without a controlling terminal can still have a terminal as
+standard input (seen with
+.BR "runuser \-l \-c" );
+.B ssh\-keygen
+would then take the record to sign for the passphrase.
+The command refuses the same way, with this code and sentence, and
+exits with status 1; nothing is signed.
+.TP
+.B approval_key_no_terminal
+ssh\-keygen cannot ask for the passphrase of the approval key here: this login has no terminal that can be opened (/dev/tty), so nothing was signed. Run this from a login that has a terminal, such as an SSH session or the console.
+.PP
 Other stable lines:
 .TP
 .BI "pezate: executor refused: " code " (" detail )
@@ -7678,7 +7706,8 @@ index had not changed for
 hours; the upstream may have stopped, so a package this procedure leaves
 alone may only lack a newer notice, not be unaffected. See: pezate status
 .IP
-This line comes first under the facts heading, before any package. The
+This line comes first under the heading of the planner's claims, before
+the CVEs. The
 planner writes the number of hours into the procedure, and the AI
 model's answer cannot write or remove it; once you approve, it cannot be
 removed without changing the procedure's hash. A planner that has been

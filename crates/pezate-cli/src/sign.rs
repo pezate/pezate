@@ -24,6 +24,12 @@
 //! the key opens with an empty passphrase, and refuses it if so. Written
 //! from the ssh-keygen(1) manual page only (`-y`, `-P`, `-f`, `-Y sign`),
 //! not from its source.
+//!
+//! Before a person is asked to sign, [`require_terminal`] looks whether
+//! the terminal `ssh-keygen` asks on, [`TERMINAL`], can be opened, and
+//! refuses with [`NO_TERMINAL`] when it cannot: `ssh-keygen` would then
+//! look for the passphrase on its standard input, which holds the record
+//! to sign, and fail with words about a wrong passphrase.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -48,6 +54,36 @@ pub const AGENT_VARS: [&str; 5] = [
 
 /// The refusal of a key that opens with an empty passphrase.
 pub const NO_PASSPHRASE: &str = "approval_key_no_passphrase";
+
+/// The refusal of a login without a terminal that can be opened.
+pub const NO_TERMINAL: &str = "approval_key_no_terminal";
+
+/// The controlling terminal of the process, where `ssh-keygen` asks for
+/// the passphrase (tty(4): opening it fails when the process has none).
+pub const TERMINAL: &str = "/dev/tty";
+
+/// Refuse with [`NO_TERMINAL`] when [`TERMINAL`] cannot be opened for
+/// reading and writing.
+///
+/// Standard input can be a terminal in a session that has no controlling
+/// terminal. `ssh-keygen -Y sign` then cannot ask for the passphrase on
+/// the terminal, and its standard input is the record to sign, not the
+/// person. The terminal is opened and closed at once: nothing is read
+/// from it or written to it. Written from ssh-keygen(1) and tty(4) only.
+pub fn require_terminal() -> Result<(), Stop> {
+    require_terminal_at(Path::new(TERMINAL))
+}
+
+/// [`require_terminal`] with the terminal at `path`. Tests give a path
+/// of their own here and never open [`TERMINAL`].
+pub fn require_terminal_at(path: &Path) -> Result<(), Stop> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map(drop)
+        .map_err(|_| stop(NO_TERMINAL))
+}
 
 /// How long [`require_passphrase`] waits for `ssh-keygen`.
 pub const PASSPHRASE_TIMEOUT: Duration = Duration::from_secs(10);

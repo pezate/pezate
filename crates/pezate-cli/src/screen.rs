@@ -559,11 +559,6 @@ fn stage1_view(
     o.push_str(&summary_lines(proc, res, marks, view.irreversible));
     let _ = writeln!(o);
     let _ = writeln!(o, "== {} ==", h::FACTS);
-    // First among the facts: the planner's mark, in the signed procedure,
-    // that the OSV feed it read had stopped moving upstream.
-    if let Some(hours) = proc.osv_upstream_old_hours {
-        let _ = writeln!(o, "{}", h::upstream_old_plan_line(hours));
-    }
     if let Some(res) = res {
         let _ = writeln!(o, "{}:", h::PACKAGES);
         let mut changes = res.changes.clone();
@@ -717,12 +712,19 @@ fn stage1_view(
         let _ = writeln!(o, "{}", h::NEXT_BOOT_CHECKED);
     }
     let _ = writeln!(o, "{}", h::BOOT_NOT_ROLLED_BACK);
-    o.push_str(&not_planned_section(proc));
-    // Not a machine fact: the host cannot match CVEs to advisories, so the
-    // planner's list stands apart from the facts.
+    // Not machine facts: the host cannot match CVEs to advisories, and it
+    // computes neither the age of the feed the planner read nor the
+    // packages the planner found affected. What the planner states stands
+    // apart from the facts, under its own heading.
     let _ = writeln!(o);
     let _ = writeln!(o, "== {} ==", h::PLANNER_CLAIMS);
+    // First: the planner's mark, in the signed procedure, that the OSV
+    // feed it read had stopped moving upstream.
+    if let Some(hours) = proc.osv_upstream_old_hours {
+        let _ = writeln!(o, "{}", h::upstream_old_plan_line(hours));
+    }
     list_section(&mut o, h::CVES_CLAIMED, &cves_claimed(proc));
+    o.push_str(&not_planned_section(proc));
     if let Some(text) = &proc.explain {
         let _ = writeln!(o);
         let _ = writeln!(o, "== {} ==", h::AI_EXPLANATION);
@@ -754,8 +756,9 @@ pub fn explanation_lines(text: &str, width: usize) -> String {
 /// The part of `pezate show` and `pezate approve` for the affected
 /// packages the procedure leaves out (the planner's
 /// `affected_not_planned`, in the signed procedure, computed from the
-/// facts and the steps, not written by AI): a blank line, the heading,
-/// the fixed lead, one line per listed package (its name escaped), how
+/// facts and the steps, not written by AI), under the heading of the
+/// planner's claims, after the CVEs: the line that names the list, the
+/// fixed lead, one line per listed package (its name escaped), how
 /// many more when not all are listed, and where the full list is. Empty
 /// when the procedure has none.
 pub fn not_planned_section(proc: &Procedure) -> String {
@@ -763,8 +766,7 @@ pub fn not_planned_section(proc: &Procedure) -> String {
         return String::new();
     };
     let mut o = String::new();
-    let _ = writeln!(o);
-    let _ = writeln!(o, "== {} ==", h::NOT_PLANNED);
+    let _ = writeln!(o, "{}", h::NOT_PLANNED_LINE);
     let _ = writeln!(o, "{}", h::NOT_PLANNED_LEAD);
     for p in &n.packages {
         let _ = writeln!(o, "{}", h::not_planned_line(&ident(&p.name), p.open_cves));
@@ -1017,7 +1019,8 @@ pub fn show_warnings(c: &crate::check::Checked) -> String {
 /// Everything `pezate approve` prints before its question, in order: the
 /// protection level, the configuration line, the stage-1 screen, the
 /// bound trial record, the warnings, the first-fill lines, then the line
-/// of [`trial_long_line`] when the trial record took many lines.
+/// of [`trial_long_line`] when the trial record took many lines, then
+/// the line of [`signed_ids_line`].
 /// `current_config` is the sha256 of the configuration on disk now;
 /// `current` is as in [`stage1`].
 pub fn approve_screen(
@@ -1056,7 +1059,23 @@ pub fn approve_screen_at(
     o.push_str(&show_warnings(c));
     o.push_str(&first_fill_lines(&c.proc, collector));
     o.push_str(&trial_long_line(&trial));
+    o.push_str(&signed_ids_line(c));
     o
+}
+
+/// The last line of the `pezate approve` screen, where `pezate rollback`
+/// and `pezate keep` show their `plan_hash` line: `plan_hash <hash>
+/// approval_id <id>`, the hash of the procedure and the id of the record
+/// the signature will cover. Both labels are the field names; the values
+/// are escaped.
+pub fn signed_ids_line(c: &crate::check::Checked) -> String {
+    format!(
+        "{} {} {} {}\n",
+        h::PLAN_HASH,
+        ident(&c.plan_hash),
+        h::APPROVAL_ID,
+        ident(&c.record.approval_id)
+    )
 }
 
 /// What `pezate approve --dangerous` prints before asking about step

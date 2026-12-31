@@ -51,7 +51,10 @@
 //! before anything is shown ([`given_in_signers`]), and refused with the
 //! executor's own code, [`UNKNOWN_SIGNER`], when it is not there. A key that has
 //! no passphrase is refused with [`NO_PASSPHRASE`] by
-//! [`crate::sign::require_passphrase`], whichever way it was chosen.
+//! [`crate::sign::require_passphrase`], whichever way it was chosen. A
+//! login without a terminal that can be opened is refused with
+//! [`NO_TERMINAL`] by [`crate::sign::require_terminal`], before the
+//! person is asked to sign.
 //!
 //! Every refusal is a fixed code with a fixed sentence that tells the way
 //! out ([`REFUSALS`]). Nothing read from the files is printed.
@@ -102,6 +105,9 @@ pub const KIND_NOT_SUPPORTED: &str = "approval_key_kind_not_supported";
 /// The private key opens with an empty passphrase
 /// ([`crate::sign::require_passphrase`]).
 pub const NO_PASSPHRASE: &str = crate::sign::NO_PASSPHRASE;
+/// The terminal `ssh-keygen` asks for the passphrase on cannot be opened
+/// ([`crate::sign::require_terminal`]).
+pub const NO_TERMINAL: &str = crate::sign::NO_TERMINAL;
 
 /// The fixed sentence printed after each refusal code, on the next line.
 /// Each tells the way out: the way by hand of the getting-started guide
@@ -162,6 +168,10 @@ pub const REFUSALS: &[(&str, &str)] = &[
     (
         NO_PASSPHRASE,
         "the approval key has no passphrase, so pezate does not use it. Add one with ssh-keygen -p -f ~/.config/pezate/approval_ed25519 (or the file you gave with --key); ssh-keygen asks for it on your terminal, and pezate never reads it.",
+    ),
+    (
+        NO_TERMINAL,
+        "ssh-keygen cannot ask for the passphrase of the approval key here: this login has no terminal that can be opened (/dev/tty), so nothing was signed. Run this from a login that has a terminal, such as an SSH session or the console.",
     ),
 ];
 
