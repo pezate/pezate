@@ -202,8 +202,26 @@ fn which_procedures_may_change_what_the_fetch_unit_relies_on() {
     };
     assert!(!touches_own_fetch(&p(vec![restart_nginx()]), None));
     assert!(touches_own_fetch(&p(vec![unit(OWN_FETCH_UNIT)]), None));
-    assert!(touches_own_fetch(
-        &p(vec![unit("systemd-resolved.service")]),
+    for name in OWN_FETCH_GUARDED_UNITS {
+        assert!(touches_own_fetch(&p(vec![unit(name)]), None), "{name}");
+    }
+    for name in [
+        "systemd-networkd.service",
+        "NetworkManager.service",
+        "networking.service",
+        "nftables.service",
+        "dbus-org.freedesktop.resolve1.service",
+        "systemd-resolved.service",
+    ] {
+        assert!(OWN_FETCH_GUARDED_UNITS.contains(&name), "{name}");
+    }
+    // Byte for byte: another unit, or another case, is not guarded.
+    assert!(!touches_own_fetch(
+        &p(vec![unit("networkmanager.service")]),
+        None
+    ));
+    assert!(!touches_own_fetch(
+        &p(vec![unit("systemd-networkd-wait-online.service")]),
         None
     ));
     let file = Step::File(FileStep {
@@ -264,6 +282,74 @@ fn which_procedures_may_change_what_the_fetch_unit_relies_on() {
     assert!(touches_own_fetch(&p(vec![]), Some(&res("libc6:amd64"))));
     assert!(!touches_own_fetch(&p(vec![]), Some(&res("curl"))));
     assert!(!touches_own_fetch(&p(vec![]), Some(&res("libc6-dev"))));
+    // The network configuration packages, as a dependency too.
+    for name in [
+        "resolvconf",
+        "netplan.io",
+        "ifupdown",
+        "network-manager",
+        "nftables",
+        "iptables",
+    ] {
+        assert!(OWN_FETCH_GUARDED_PACKAGES.contains(&name), "{name}");
+        assert!(touches_own_fetch(&p(vec![]), Some(&res(name))), "{name}");
+    }
+}
+
+#[test]
+fn a_plan_that_acts_on_a_network_unit_counts_the_fetch_unit() {
+    let k = Key::new(1);
+    for name in OWN_FETCH_GUARDED_UNITS {
+        let mut x = exec(SecondSigner::Same, &[&k]);
+        with_packages(&mut x, &["curl"]);
+        x.cfg.unit_allow.push((*name).to_string());
+        x.host.active = vec!["nginx.service".into(), (*name).to_string()];
+        x.host.failed = 1;
+        x.host.failed_names = vec!["old.service".into()];
+        x.host.own_fetch = Some(OwnFetchState::NotFailed);
+        let step = Step::Unit(UnitStep {
+            action: UnitAction::Restart,
+            name: (*name).into(),
+        });
+        let p = procedure_for("pp-1", "curl", vec![step]);
+        submit(&mut x, &p).unwrap();
+        // A network unit may need the second stage too.
+        if approve1(&mut x, "pp-1", &k).unwrap() == State::AwaitingSecond {
+            let second = x.show_second("pp-1").unwrap();
+            let sig = k.sign(second.stage2.as_bytes());
+            let st = x.approve_dangerous("pp-1", &second.plan_hash, &sig);
+            assert_eq!(st.unwrap(), State::Approved, "{name}");
+        }
+        assert_eq!(x.state("pp-1"), Some(State::Approved), "{name}");
+        let (x, out) = run_with(x, fetch_unreachable);
+        rolled_back_failed(&out);
+        assert_eq!(saved_baseline(&x).get("own_fetch_ok"), None, "{name}");
+        assert!(x.host.excused.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_host_whose_packages_are_not_deb_never_leaves_the_fetch_unit_out() {
+    let k = Key::new(1);
+    let mut x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    x.cfg.format = pezate_pkgver::Format::Rpm;
+    let (x, out) = run_with(x, fetch_unreachable);
+    rolled_back_failed(&out);
+    let b = saved_baseline(&x);
+    assert_eq!(
+        (b.get("own_fetch_ok"), b.get("own_fetch_boot")),
+        (None, None)
+    );
+    assert!(x.host.excused.is_empty());
+    // Failed at the baseline: still out of the baseline's count, as that
+    // needs no package names.
+    let mut x = approved_fetch(&k, "curl", Some(OwnFetchState::FailedOther));
+    x.cfg.format = pezate_pkgver::Format::Rpm;
+    x.host.failed = 2;
+    x.host.failed_names = vec!["old.service".into(), OWN_FETCH_UNIT.into()];
+    let (x, out) = run_with(x, |_| {});
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert_eq!(saved_baseline(&x)["own_fetch_failed"], true);
 }
 
 #[test]
@@ -396,4 +482,83 @@ fn the_fetch_unit_constants_match_the_fetcher_and_its_unit() {
         .collect();
     assert_eq!(success, ["3"]);
     assert_eq!(OWN_FETCH_UNIT, "pezate-fetch.service");
+}
+
+/// The fetch unit failed at the baseline; at the look the host cannot
+/// tell (`None`, or a read error).
+fn failed_before_then(k: &Key, look: Tweak) -> (Executor<Fake>, Outcome) {
+    let mut x = approved_fetch(k, "curl", Some(OwnFetchState::FailedOther));
+    x.host.failed = 2;
+    x.host.failed_names = vec!["old.service".into(), OWN_FETCH_UNIT.into()];
+    x.host.on_apply = Some(look);
+    let out = x.run_next().unwrap();
+    (x, out)
+}
+
+#[test]
+fn a_fetch_unit_failed_at_the_baseline_and_unknown_now_is_out_of_the_baseline_only() {
+    let k = Key::new(1);
+    // It recovered and another unit failed: the count stays 2. Without
+    // it the baseline had 1; now, counted as usual, 2: rolls back.
+    let (x, out) = failed_before_then(&k, |f| {
+        f.own_fetch = None;
+        f.failed_names.retain(|n| n != OWN_FETCH_UNIT);
+        f.failed_names.push("other.service".into());
+    });
+    rolled_back_failed(&out);
+    assert!(x.host.excused.is_empty());
+    // It recovered and nothing else failed: passes.
+    let (x, out) = failed_before_then(&k, |f| {
+        f.own_fetch = None;
+        f.failed = 1;
+    });
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.excused.is_empty());
+    // Still failed, but not known to be: counted now, so the count is up
+    // by one against the baseline without it, and it rolls back. Never
+    // taken off the count now without being read failed.
+    let (x, out) = failed_before_then(&k, |f| f.own_fetch = None);
+    rolled_back_failed(&out);
+    assert!(x.host.excused.is_empty());
+}
+
+#[test]
+fn a_read_error_of_the_fetch_unit_at_a_look_counts_it_as_usual() {
+    let k = Key::new(1);
+    // Failed since the baseline, unreachable, but its state cannot be
+    // read at the look: counted, and the check fails as
+    // FAILED_UNITS_INCREASED, not with the read's code.
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, |f| {
+        fetch_unreachable(f);
+        f.fact_error = Some("own_fetch_state");
+    });
+    rolled_back_failed(&out);
+    assert!(x.host.excused.is_empty());
+    // Nothing failed and the state cannot be read: the look passes, the
+    // read error changes nothing.
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, |f| f.fact_error = Some("own_fetch_state"));
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.excused.is_empty());
+    // The count read again after the state fails: counted too.
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, |f| {
+        fetch_unreachable(f);
+        f.on_own_fetch = Some(|f| {
+            f.fact_error = Some("failed_units");
+            f.on_own_fetch = None;
+        });
+    });
+    assert_eq!(out.state, State::RolledBack, "{out:?}");
+    assert!(x.host.excused.is_empty());
+    // Failed at the baseline, and a read error at the look: out of the
+    // baseline's count only, as when the host cannot tell.
+    let (x, out) = failed_before_then(&k, |f| {
+        f.failed = 1;
+        f.own_fetch = Some(OwnFetchState::NotFailed);
+        f.fact_error = Some("own_fetch_state");
+    });
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.excused.is_empty());
 }

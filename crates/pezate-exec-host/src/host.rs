@@ -173,7 +173,9 @@ pub const EXEC_MAIN_CODE_EXITED: i32 = 1;
 
 /// What the default check `failed_units_increased` sees of the
 /// executor's own fetch unit read from systemd ([`crate::systemd::MainExit`];
-/// `None`: not loaded, so not failed). Only `ActiveState` `failed`,
+/// `None`: not loaded, so not failed). The unit's file lists only 3 in
+/// `SuccessExitStatus=`, so an exit with 193 leaves it `failed`
+/// (systemd.service(5)). Only `ActiveState` `failed`,
 /// `Result` `exit-code` (systemd.exec(5): "A service process exited with
 /// a non-zero exit code"), `ExecMainCode` [`EXEC_MAIN_CODE_EXITED`] and
 /// `ExecMainStatus` [`pezate_exec::OWN_FETCH_UNREACHABLE_STATUS`] is

@@ -1745,7 +1745,8 @@ pub const OWN_FETCH_UNREACHABLE_STATUS: i32 = 193;
 /// The packages whose change can break name resolution or TLS for the
 /// fetcher, and the executor's own package: a procedure whose
 /// transaction changes any of them never leaves [`OWN_FETCH_UNIT`] out
-/// ([`Baseline::own_fetch_ok`]). Debian and Ubuntu names. Fixed: not a
+/// ([`Baseline::own_fetch_ok`]). Debian and Ubuntu names: on a host
+/// whose package format is not `deb` it is never left out. Fixed: not a
 /// setting.
 pub const OWN_FETCH_GUARDED_PACKAGES: &[&str] = &[
     // The executor itself, and so the fetcher and its unit.
@@ -1763,6 +1764,29 @@ pub const OWN_FETCH_GUARDED_PACKAGES: &[&str] = &[
     "libssl3t64",
     "openssl",
     "ca-certificates",
+    // Network configuration: the resolver configuration, the interface
+    // managers, and the packet filters, any of which may change how the
+    // sources are reached.
+    "resolvconf",
+    "netplan.io",
+    "ifupdown",
+    "network-manager",
+    "nftables",
+    "iptables",
+];
+
+/// The units a unit step may act on only if [`OWN_FETCH_UNIT`] is never
+/// left out ([`Baseline::own_fetch_ok`]): the unit itself, the resolver
+/// (and its D-Bus alias), the network managers and the packet filter.
+/// Compared byte for byte. Fixed: not a setting.
+pub const OWN_FETCH_GUARDED_UNITS: &[&str] = &[
+    OWN_FETCH_UNIT,
+    "systemd-resolved.service",
+    "dbus-org.freedesktop.resolve1.service",
+    "systemd-networkd.service",
+    "NetworkManager.service",
+    "networking.service",
+    "nftables.service",
 ];
 
 /// The state of [`OWN_FETCH_UNIT`] ([`Host::own_fetch_state`]).
@@ -3012,8 +3036,9 @@ pub struct Baseline {
     pub failed_units: u32,
     /// [`OWN_FETCH_UNIT`] was `failed` ([`Baseline::failed_units`] counts
     /// it): the check [`FAILED_UNITS_INCREASED`] leaves it out of that
-    /// count, and of the count at a look that reads it failed, so that it
-    /// hides no other unit's failure. False when the host could not tell,
+    /// count at every look, and out of the count now only at a look that
+    /// reads it failed (one that cannot tell counts it now as any other
+    /// unit), so that it hides no other unit's failure. False when the host could not tell,
     /// and in a baseline saved before it was kept: then it is counted as
     /// any other unit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3021,11 +3046,11 @@ pub struct Baseline {
     /// [`OWN_FETCH_UNIT`] may be left out at a look where it failed only
     /// because the sources could not be reached
     /// ([`OwnFetchState::FailedUnreachable`]): it was read, not failed,
-    /// with the same count read before and after it; the transaction
-    /// changes none of [`OWN_FETCH_GUARDED_PACKAGES`]; and the procedure
-    /// has no step but snapshot, check, package steps of other packages
-    /// and unit steps on units other than it and
-    /// `systemd-resolved.service` ([`touches_own_fetch`]). Only on the
+    /// with the same count read before and after it; the host's package
+    /// format is `deb`; the transaction changes none of
+    /// [`OWN_FETCH_GUARDED_PACKAGES`]; and the procedure has no step but
+    /// snapshot, check, package steps of other packages and unit steps on
+    /// units not in [`OWN_FETCH_GUARDED_UNITS`] ([`touches_own_fetch`]). Only on the
     /// same boot ([`Baseline::own_fetch_boot`]). False otherwise, and in a
     /// baseline saved before it was kept: never left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3033,8 +3058,9 @@ pub struct Baseline {
     /// The boot id read with [`Baseline::own_fetch_failed`] and
     /// [`Baseline::own_fetch_ok`], kept only when either is true (both
     /// are false when it cannot be read). A look on another boot, or one
-    /// that cannot read the boot id, leaves nothing out: the unit's state
-    /// then is not the one measured. `None` in a baseline saved before it
+    /// that cannot read the boot id, cannot tell the unit's state (it is
+    /// not the one measured): the unit is counted now as any other, and
+    /// left out only of the baseline's count when it was failed then. `None` in a baseline saved before it
     /// was kept: never left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_fetch_boot: Option<String>,
@@ -4463,8 +4489,8 @@ fn upgrades(proc: &Procedure) -> Vec<(String, String)> {
 /// its failure is never left out ([`Baseline::own_fetch_ok`]): its
 /// transaction (`resolution`, else its package steps) or a package step
 /// names a package of [`OWN_FETCH_GUARDED_PACKAGES`] (an architecture
-/// after `:` ignored), a unit step acts on [`OWN_FETCH_UNIT`] or on
-/// `systemd-resolved.service`, or any other step changes the machine (a
+/// after `:` ignored), a unit step acts on a unit of
+/// [`OWN_FETCH_GUARDED_UNITS`], or any other step changes the machine (a
 /// file, a script, an sshd option, a kernel parameter, a blocked module:
 /// each may change how the sources are reached). Only snapshot and check
 /// steps never count. The match names every kind, so that a kind added
@@ -4479,7 +4505,7 @@ fn touches_own_fetch(proc: &Procedure, resolution: Option<&Resolution>) -> bool 
     }
     proc.steps.iter().any(|s| match s {
         Step::Package(p) => guarded(&p.name),
-        Step::Unit(u) => u.name == OWN_FETCH_UNIT || u.name == "systemd-resolved.service",
+        Step::Unit(u) => OWN_FETCH_GUARDED_UNITS.contains(&u.name.as_str()),
         Step::File(_)
         | Step::LevelB(_)
         | Step::SshdOption(_)
@@ -9828,7 +9854,11 @@ impl<H: Host> Executor<H> {
         if self.host.failed_units()? != count {
             return Ok((false, false, None));
         }
-        let ok = !st.failed() && !touches_own_fetch(proc, resolution);
+        // The guarded names are Debian's: on any other host, never left
+        // out (the failed-at-baseline rule needs no names and stays).
+        let ok = !st.failed()
+            && self.cfg.format == pezate_pkgver::Format::Deb
+            && !touches_own_fetch(proc, resolution);
         let boot = (st.failed() || ok).then_some(boot);
         Ok((st.failed(), ok, boot))
     }
@@ -10139,10 +10169,12 @@ impl<H: Host> Executor<H> {
         stopped_failed.clear();
         *excused = None;
         let count = self.host.failed_units()?;
-        let fetch = self.own_fetch_look(b, count)?;
-        // Failed at the baseline: out of both counts when it is failed
-        // now, out of the baseline's alone when it is not.
-        let before_out = b.own_fetch_failed && fetch.is_some();
+        let fetch = self.own_fetch_look(b, count);
+        // Failed at the baseline: out of the baseline's count always; out
+        // of the count now only when read failed now. A look that cannot
+        // tell counts it now as any other unit, so it can never take a
+        // second one off and hide another unit's failure.
+        let before_out = b.own_fetch_failed;
         let now_failed = fetch.is_some_and(OwnFetchState::failed);
         // Failed since the baseline only because the sources could not
         // be reached: out of the count now.
@@ -10213,30 +10245,21 @@ impl<H: Host> Executor<H> {
     /// read, then the count again. `None` when the baseline leaves it in,
     /// when the machine is on another boot than the baseline's
     /// ([`Baseline::own_fetch_boot`]; also when either boot id is
-    /// unknown), when the host cannot tell, or when the count moved
-    /// meanwhile (the state may not be the one counted): then it is
-    /// counted as any other unit at this look.
-    fn own_fetch_look(
-        &mut self,
-        b: &Baseline,
-        count: u32,
-    ) -> Result<Option<OwnFetchState>, HostError> {
+    /// unknown), when the host cannot tell, when the state or the count
+    /// again cannot be read (a read error here is never the look's
+    /// error: it changes no outcome), or when the count moved meanwhile
+    /// (the state may not be the one counted): then it is counted now as
+    /// any other unit at this look.
+    fn own_fetch_look(&mut self, b: &Baseline, count: u32) -> Option<OwnFetchState> {
         if !(b.own_fetch_failed || b.own_fetch_ok) {
-            return Ok(None);
+            return None;
         }
-        let Some(then) = b.own_fetch_boot.as_deref() else {
-            return Ok(None);
-        };
+        let then = b.own_fetch_boot.as_deref()?;
         if self.host.boot_id().ok().as_deref() != Some(then) {
-            return Ok(None);
+            return None;
         }
-        let Some(st) = self.host.own_fetch_state()? else {
-            return Ok(None);
-        };
-        if self.host.failed_units()? != count {
-            return Ok(None);
-        }
-        Ok(Some(st))
+        let st = self.host.own_fetch_state().ok().flatten()?;
+        (self.host.failed_units().ok() == Some(count)).then_some(st)
     }
 
     /// Save the running procedure as `state` (`rolling_back`, before a

@@ -65,6 +65,12 @@ pub struct ServiceStatus {
 /// and, when that is `failed`, how its main process ended (the
 /// `org.freedesktop.systemd1.Service` properties `Result`,
 /// `ExecMainCode` and `ExecMainStatus`, org.freedesktop.systemd1(5)).
+/// A service enters `failed` when its main process exits with a status
+/// other than 0 and those in `SuccessExitStatus=`, or ends abnormally
+/// (systemd.service(5)); `Result` then names why, and the exit code and
+/// status are those systemd.exec(5) gives as `$EXIT_CODE` and
+/// `$EXIT_STATUS` ("exited" with the status, or "killed" or "dumped"
+/// with the signal).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainExit {
     /// `ActiveState`, one of the known values.

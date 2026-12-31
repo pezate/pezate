@@ -3457,15 +3457,16 @@ pezate's own hourly fetch,
 .BR pezate-fetch.service ,
 is not counted when all of these hold: it failed only
 because no source could be reached (exit status 193); it had not failed
-before the plan started; and the plan does not change pezate, a package
-used for name resolution or TLS,
-.B pezate-fetch.service
-or
-.BR systemd-resolved.service ,
+before the plan started; the server uses deb packages; the plan does
+not change pezate or a package used for name resolution, TLS or the
+network configuration, does not act on
+.BR pezate-fetch.service ,
+the name resolution service or a network or firewall service,
 and has no file, script, sshd option, kernel parameter or module block
 step; and the server has not been rebooted since the plan started.
-If it had already failed before the plan started, on the same boot, it
-is left out of both counts.
+If it had already failed before the plan started, it is always left out
+of the count taken then, and it is left out of the count now only if
+pezate can read that it is still failed.
 Any other unit that becomes
 .B failed
 still counts.
