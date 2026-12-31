@@ -20,6 +20,12 @@ the front never asks "Hand these changes over to the root screen?
 notice of a terminal that is too small. How the keys Up and Down are
 written in the key hints is not looked at.
 
+On a page with boxes longer than the window (the page of changes),
+End, PageDown and an Enter that scrolls take the cursor to the last
+change in the window, so one Enter once the end is seen goes on. On a
+page with one choice to make (the protection level, the consent) they
+move only the window and the choice stays where it started.
+
 Run: python3 -I -m unittest discover -s ci/tui -p test_setup_front.py
 """
 
@@ -116,20 +122,31 @@ class SetupPages(unittest.TestCase):
 
     def finish_pages(self, p):
         """From the consent page: Send, every change taken, and the
-        pages end with no y typed. A page of changes taller than the
-        window (the default proposal at 80x24) takes a second Enter
-        after End: the first one only brings the cursor's row back."""
+        pages end with no y typed. The page of changes is taller than
+        the window (the default proposal at 80x24): End shows its end
+        and takes the cursor to the last change in the window, so one
+        Enter goes on."""
         self.pick(p, 1)
         self.page(p, BAND_CHANGES)
         p.keys(f.KEY_END)
+        p.settle(0.3)
+        self.assertTrue(self.end_seen(p), p.screen().text())
         p.keys(f.ENTER)
-        p.settle(0.5)
-        p._reap()
-        if p.status is None and BAND_CHANGES in p.screen().text():
-            p.keys(f.ENTER)
         result = p.wait_end()
         self.no_handoff_question(p)
         return result
+
+    def more_below(self, p):
+        """The window's lower border has the mark of rows below it."""
+        return any(l.rstrip().endswith(" v -+") for l in p.screen().lines())
+
+    def end_seen(self, p):
+        return not self.more_below(p)
+
+    def marked(self, p, mark):
+        """The rows (box edges taken out) that start with <mark>."""
+        rows = [l.strip().strip("|").strip() for l in p.screen().lines()]
+        return [r for r in rows if r.startswith(mark)]
 
     def no_handoff_question(self, p):
         """No line question before the hand-off (the root part asks the
@@ -437,37 +454,117 @@ class SetupPages(unittest.TestCase):
         self.pick(p, 2)
         self.page(p, FIELD_KEY)
 
-    def test_a_long_page_of_changes_takes_enter_twice_after_end(self):
-        # A page of changes longer than the window: End shows its last
-        # row; the cursor's row (the first change) is then out of the
-        # window, so the first Enter only brings it back and the second
-        # one goes on. No y is asked before the hand-off.
+    def long_changes(self):
+        """A proposal whose page of changes is much taller than the
+        window at 80x24."""
         long_reason = ("This reason is long on purpose so that the page of "
                        "changes is taller than the window. ") * 4
         long_reason = long_reason[:390]
         prop = dict(f.PROPOSAL)
         prop["changes"] = [dict(c, reason=long_reason) for c in f.PROPOSAL["changes"]]
-        answer = (b"PROP", f.proposal_bytes(prop))
-        p = self.start(answer=answer)
-        self.to_consent(p)
-        self.pick(p, 1)
+        return (b"PROP", f.proposal_bytes(prop))
+
+    def to_the_end_of_changes(self, p, how):
+        """On the page of changes, show its end with <how>: "end" (End
+        once), "pgdn" (PageDown until the end is seen) or "enter" (Enter
+        until the end is seen). Each key before the end is seen only
+        moves the window: no step is taken."""
         self.page(p, BAND_CHANGES)
-        p.keys(f.KEY_END)
-        p.settle(0.3)
-        p.keys(f.ENTER)
-        p.settle(0.8)
-        p._reap()
-        self.assertIsNone(p.status, "the first Enter after End went on")
-        self.assertIn(BAND_CHANGES, p.screen().text())
-        p.keys(f.ENTER)
-        code, last = p.wait_end()
-        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
-        self.no_handoff_question(p)
-        self.given_back(p)
+        self.assertTrue(self.more_below(p), "the page of changes is not long")
+        # Every box starts checked.
+        self.assertEqual(self.marked(p, "[ ]") + self.marked(p, "> [ ]"), [])
+        if how == "end":
+            p.keys(f.KEY_END)
+            p.settle(0.3)
+        else:
+            key = f.KEY_PGDN if how == "pgdn" else f.ENTER
+            for _ in range(30):
+                if self.end_seen(p):
+                    break
+                p.keys(key)
+                p.settle(0.3)
+                p._reap()
+                self.assertIsNone(p.status, "a key before the end went on")
+                self.assertIn(BAND_CHANGES, p.screen().text())
+        self.assertTrue(self.end_seen(p), p.screen().text())
+        # The cursor came along to a change in the window, its box as
+        # it was.
+        self.assertEqual(len(self.marked(p, "> [x]")), 1, p.screen().text())
+        self.assertEqual(self.marked(p, "[ ]") + self.marked(p, "> [ ]"), [])
+
+    def test_a_long_page_of_changes_goes_on_with_one_enter_after_its_end(self):
+        # A page of changes longer than the window, its end shown by
+        # End, by PageDown repeated or by Enter repeated: each moves the
+        # cursor along to the last change seen, so the first Enter once
+        # the end is seen goes on, with every box as it started (the
+        # line form with every change taken gives the same bundle). No
+        # y is asked before the hand-off.
+        answer = self.long_changes()
         q = self.start(term="dumb", answer=answer)
-        _, last2 = self.line_run(q)
-        self.assertEqual(last[1], last2[1], "the bundles differ")
-        self.assertEqual(p.ai.wire, q.ai.wire, "the bytes sent to the AI part differ")
+        code2, last2 = self.line_run(q)
+        self.assertEqual((code2, last2[0]), (0, b"BNDL"), q.out[-400:])
+        for how in ("end", "pgdn", "enter"):
+            with self.subTest(how=how):
+                p = self.start(answer=answer)
+                self.to_consent(p)
+                self.pick(p, 1)
+                self.to_the_end_of_changes(p, how)
+                p.keys(f.ENTER)
+                code, last = p.wait_end()
+                self.assertEqual((code, last[0]), (0, b"BNDL"),
+                                 (how, p.stderr(), p.out[-400:]))
+                self.no_handoff_question(p)
+                self.given_back(p)
+                self.assertEqual(last[1], last2[1], "the bundles differ")
+                self.assertEqual(p.ai.wire, q.ai.wire,
+                                 "the bytes sent to the AI part differ")
+
+    def to_the_end_of_one_choice(self, p, how, start):
+        """On a page with one choice to make that is longer than the
+        window, show its end with End once ("end") or PageDown until the
+        end is seen ("pgdn"): only the window moves, and the choice is
+        still <start>, the row the cursor started on."""
+        self.assertTrue(self.more_below(p), "the page is not long")
+        key = f.KEY_END if how == "end" else f.KEY_PGDN
+        for _ in range(30):
+            if self.end_seen(p):
+                break
+            p.keys(key)
+            p.settle(0.3)
+            p._reap()
+            self.assertIsNone(p.status, "a key before the end went on")
+        self.assertTrue(self.end_seen(p), p.screen().text())
+        chosen = [r for r in self.marked(p, "") if "(*)" in r]
+        self.assertEqual(chosen, ["> (*) " + start], p.screen().text())
+
+    def test_end_on_a_long_page_with_one_choice_keeps_the_choice(self):
+        # The protection level and the consent pages (one choice to
+        # make) are longer than the window at 80x24: End and PageDown
+        # move only the window; the choice stays where it starts
+        # (Protect-0, then Do not send), and Enter on the consent page
+        # then stops with nothing sent.
+        for how in ("end", "pgdn"):
+            with self.subTest(how=how):
+                p = self.start()
+                self.page(p, BAND_SERVICE)
+                self.pick(p, 2)
+                self.page(p, FIELD_KEY)
+                self.field(p, f.KEY)
+                self.page(p, FIELD_ENDPOINT)
+                self.field(p, f.ENDPOINT)
+                self.page(p, FIELD_MODEL)
+                self.field(p, f.MODEL)
+                self.page(p, BAND_LEVEL)
+                self.to_the_end_of_one_choice(p, how, "Protect-0")
+                p.keys(f.KEY_DOWN)
+                p.keys(f.ENTER)
+                self.page(p, BAND_CONSENT)
+                self.to_the_end_of_one_choice(p, how, DO_NOT_SEND)
+                p.keys(f.ENTER)
+                code, last = p.wait_end()
+                self.assertEqual((code, last[0]), (1, b"STOP"))
+                self.no_send(p)
+                self.given_back(p)
 
     def test_ctrl_c_and_the_other_stop_keys_give_the_terminal_back(self):
         for key in (f.CTRL_C, b"\x1a", b"\x1c", b"\x04", f.ESC):
