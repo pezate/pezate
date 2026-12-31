@@ -840,8 +840,15 @@ struct Fake {
     draw_frames: VecDeque<Result<Frame, ReadError>>,
     /// Whether `/proc` shows the draw-only role as not dumpable.
     draw_ok: bool,
+    /// The same at the second look, after it said it is ready.
+    draw_ok_second: bool,
+    /// How many times `draw_not_dumpable` was asked.
+    draw_checks: usize,
     /// What `draw_hello` answers.
     draw_hello: Result<(), ()>,
+    /// Whether `/proc` shows the draw-only role as the only process of
+    /// its uid after it said it is ready.
+    draw_alone: bool,
     inspect: Result<Vec<u8>, &'static str>,
     frames: VecDeque<Result<Frame, ReadError>>,
     front_ok: bool,
@@ -948,7 +955,10 @@ impl Fake {
             ]
             .into(),
             draw_ok: true,
+            draw_ok_second: true,
+            draw_checks: 0,
             draw_hello: Ok(()),
+            draw_alone: true,
             inspect: Ok(b"{\"schema\":\"pezate-setup-facts/1\"}".to_vec()),
             frames: [
                 Ok((ctl::DUMPABLE, ctl::PROTOCOL.as_bytes().to_vec())),
@@ -1207,11 +1217,17 @@ impl Host for Fake {
     fn draw_not_dumpable(&mut self, u: SetupUser) -> bool {
         assert_eq!(u, user());
         self.log.push("check draw".into());
-        self.draw_ok
+        self.draw_checks += 1;
+        self.draw_ok && (self.draw_checks < 2 || self.draw_ok_second)
     }
     fn draw_hello(&mut self, lang: &str) -> Result<(), ()> {
         self.log.push(format!("draw hello {lang}"));
         self.draw_hello
+    }
+    fn draw_alone(&mut self, u: SetupUser) -> bool {
+        assert_eq!(u, user());
+        self.log.push("draw alone".into());
+        self.draw_alone
     }
     fn key_state(&mut self, h: &Human) -> Result<KeyState, ()> {
         self.log.push(format!("key_state {}", h.name));
@@ -1703,6 +1719,10 @@ const DRAW_STEPS: &[&str] = &[
     "check draw",
     "draw hello ja",
     "draw recv 10s",
+    // Counted again once it is ready: it must be alone, and still not
+    // dumpable.
+    "draw alone",
+    "check draw",
     // No screen is given to it yet: stopped and counted again, and the
     // terminal it held put back, before root asks anything.
     "kill",
@@ -1821,6 +1841,7 @@ fn a_draw_role_that_cannot_be_started_falls_back_to_line_form() {
             h.draw_frames.pop_back();
             h.draw_frames.push_back(Ok((ctl::BUNDLE, b"{}".to_vec())));
         }),
+        ("not alone once ready", |h| h.draw_alone = false),
     ];
     let mut plain = Fake::new();
     run(&mut plain, &os(&["en"]));
@@ -1862,6 +1883,74 @@ fn a_draw_role_that_cannot_be_started_falls_back_to_line_form() {
             assert!(h.draw_ok && check.is_some_and(|c| c < hello), "{name}");
         }
     }
+}
+
+#[test]
+fn the_draw_role_is_counted_again_once_it_is_ready() {
+    // Ready, alone and still not dumpable: only then is it taken.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.want_term = Some("xterm");
+    assert_eq!(
+        draw::start(&mut h, user(), "en", Some("xterm")),
+        Ok(draw::Started::Ready)
+    );
+    let ready = h.log.iter().rposition(|l| l == "draw recv 10s").unwrap();
+    assert_eq!(h.log[ready + 1..], ["draw alone", "check draw"]);
+
+    // Another process of the uid is there after READY (the fake counts 0
+    // before the start): everything of the uid is stopped and counted,
+    // the terminal is put back, and the answer is line form.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.want_term = Some("xterm");
+    h.draw_alone = false;
+    assert_ne!(
+        draw::start(&mut h, user(), "en", Some("xterm")),
+        Ok(draw::Started::Ready)
+    );
+    let alone = h.log.iter().rposition(|l| l == "draw alone").unwrap();
+    assert_eq!(
+        h.log[alone + 1..],
+        ["kill", "sweep", "reap", "count", "restore"]
+    );
+
+    // Traced or dumpable again at the second look.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.want_term = Some("xterm");
+    h.draw_ok_second = false;
+    assert_ne!(
+        draw::start(&mut h, user(), "en", Some("xterm")),
+        Ok(draw::Started::Ready)
+    );
+    assert_eq!(h.log.last().unwrap(), "restore");
+
+    // It stays alone and cannot be stopped: nothing is written.
+    let mut h = Fake::new();
+    h.draw_wanted = true;
+    h.draw_alone = false;
+    h.left = [0, 0, 0, 0, 1, 1, 1].into();
+    let end = run(&mut h, &os(&["en"]));
+    assert_eq!(end, End::Refused("setup_child_survived"));
+    assert!(h.handed.is_none() && h.keys.is_empty());
+}
+
+#[test]
+fn the_real_count_takes_only_the_role_alone() {
+    // The rule of the real host on a fake /proc: exactly the role's pid.
+    let alone = fake_proc(&[(50, &status([991; 4])), (51, &status([0; 4]))]);
+    assert_eq!(procs::uid_pids(&alone, 991, None).unwrap(), [50]);
+    let two = fake_proc(&[(50, &status([991; 4])), (52, &status([1000, 991, 1000, 1000]))]);
+    assert_eq!(procs::uid_pids(&two, 991, None).unwrap(), [50, 52]);
+    let mut h = real::RealHost::new(Paths {
+        proc: alone.to_str().unwrap().to_string(),
+        ..Paths::production()
+    });
+    // No role was started by this host: never alone.
+    assert!(!Host::draw_alone(&mut h, user()));
+    std::fs::remove_dir_all(alone).unwrap();
+    std::fs::remove_dir_all(two).unwrap();
 }
 
 #[test]

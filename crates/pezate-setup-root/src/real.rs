@@ -1540,6 +1540,12 @@ impl crate::flow::Host for RealHost {
         send_draw_hello(sock, lang, &tty)
     }
 
+    fn draw_alone(&mut self, user: SetupUser) -> bool {
+        self.draw.is_some_and(|pid| {
+            procs::uid_pids(self.proc(), user.uid, None).is_ok_and(|pids| pids == [pid])
+        })
+    }
+
     fn key_state(&mut self, human: &Human) -> Result<KeyState, ()> {
         key_state(&human.home, human.uid)
     }

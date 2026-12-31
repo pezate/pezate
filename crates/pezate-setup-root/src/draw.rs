@@ -45,7 +45,14 @@
 //! 3. role -> root [`READY`] (empty) once it holds exactly that one
 //!    descriptor, it is a terminal, and the terminal can show full-screen
 //!    pages; or [`STOP`] with a reason code when it cannot, within
-//!    [`crate::DRAW_READY_TIMEOUT`].
+//!    [`crate::DRAW_READY_TIMEOUT`];
+//! 4. after [`READY`] the launcher reads `/proc` once more: the role must
+//!    be the only process with the uid of `pezate-setup`
+//!    ([`Host::draw_alone`]) and must still be not dumpable, not traced
+//!    and running its program. A process of that uid could have been
+//!    started between the count before the start and the moment the role
+//!    cleared its dumpable attribute; nothing is handed to the role
+//!    while one is there.
 //!
 //! No frame after that is defined yet: no screen is given to the role in
 //! this version of the protocol. It waits until the launcher closes the
@@ -137,10 +144,12 @@ pub fn wanted(term: Option<&str>, size: Option<(u16, u16)>, program: bool) -> bo
 /// How [`start`] ended when the setup goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Started {
-    /// The role runs as `pezate-setup`, is not dumpable, holds the
-    /// terminal and said [`READY`]. It is the only `pezate-setup`
-    /// process. The caller must [`stop`] it before root reads the
-    /// terminal again and before anything is written.
+    /// The role runs as `pezate-setup`, is not dumpable and not traced,
+    /// holds the terminal and said [`READY`]. It is the only
+    /// `pezate-setup` process: `/proc` was read again after [`READY`]
+    /// and showed no other process of that uid ([`Host::draw_alone`]).
+    /// The caller must [`stop`] it before root reads the terminal again
+    /// and before anything is written.
     Ready,
     /// No role runs: it was not started ([`wanted`]), or it could not be
     /// started and was stopped again (no `pezate-setup` process is left
@@ -196,10 +205,18 @@ fn confirmed<H: Host + ?Sized>(h: &mut H, user: SetupUser, lang: &str, term: Opt
     if h.draw_hello(lang).is_err() {
         return false;
     }
-    matches!(
+    if !matches!(
         h.draw_recv(&[READY, STOP], crate::DRAW_READY_TIMEOUT),
         Ok((tag, p)) if tag == READY && p.is_empty()
-    )
+    ) {
+        return false;
+    }
+    // Counted again now that the role is ready: a process of the same
+    // uid started since the count before the start (it could have
+    // attached to the role before the role cleared its dumpable
+    // attribute) means the role is stopped with it, and the setup goes
+    // on in line form. The role itself is looked at once more as well.
+    h.draw_alone(user) && h.draw_not_dumpable(user)
 }
 
 /// Stop the role (and anything else of `pezate-setup`), check that no

@@ -46,7 +46,8 @@
 //!    follows at once. Before either, on a terminal that can show
 //!    full-screen pages, the draw-only role is started ([`draw`]): a new
 //!    `pezate-setup` process that never talked to the AI, started only
-//!    when no other `pezate-setup` process is left. No screen is given
+//!    when no other `pezate-setup` process is left, and counted again
+//!    once it says it is ready (it must be the only one). No screen is given
 //!    to it yet, so it is stopped again at once, with the same checks as
 //!    in item 7 and the terminal put back again; when it cannot be
 //!    started the setup goes on without it;

@@ -140,6 +140,11 @@ pub trait Host: Stopper {
     /// Send [`crate::draw::HELLO`] with exactly one descriptor, the
     /// terminal (a new open of it, as for the front).
     fn draw_hello(&mut self, lang: &str) -> Result<(), ()>;
+    /// Whether `/proc` shows exactly one process with `user`'s uid as
+    /// any of its ids, and that one is the draw-only role
+    /// [`Host::start_draw`] started. A process whose `status` cannot be
+    /// read counts as one of that uid ([`crate::procs::uid_pids`]).
+    fn draw_alone(&mut self, user: SetupUser) -> bool;
     /// What the fixed place of the approval key in `human`'s home holds
     /// ([`approver::KeyState`]), by its type only: every directory walked
     /// with no link, owned by the person and not writable by group or
