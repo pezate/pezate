@@ -1503,13 +1503,11 @@ pub fn human_all_at(s: &ExecStatus, now: Option<i64>) -> String {
     })
 }
 
-/// [`human_all_at`], with `names` giving a uid's user name (the passwd
-/// file in the command; a fixed table in tests).
-pub fn human_all_named(
-    s: &ExecStatus,
-    now: Option<i64>,
-    names: &dyn Fn(u32) -> Option<String>,
-) -> String {
+/// The first lines of [`human_all_named`]: who paused and who rejected
+/// an approved procedure ([`who::head_lines`]), the `Executor:` line and
+/// the `Protection level:` line. `pezate dashboard` shows them in its
+/// Server pane, the same text as `status`.
+pub fn head_lines(s: &ExecStatus, names: &dyn Fn(u32) -> Option<String>) -> String {
     let mut o = String::new();
     let rejected: Vec<who::RejectedApproved<'_>> = s
         .plans
@@ -1550,6 +1548,17 @@ pub fn human_all_named(
         h::PROTECTION_LEVEL,
         h::protection_level_value(level.as_deref())
     );
+    o
+}
+
+/// [`human_all_at`], with `names` giving a uid's user name (the passwd
+/// file in the command; a fixed table in tests).
+pub fn human_all_named(
+    s: &ExecStatus,
+    now: Option<i64>,
+    names: &dyn Fn(u32) -> Option<String>,
+) -> String {
+    let mut o = head_lines(s, names);
     if let Some(a) = &s.auto_approval {
         let _ = writeln!(o, "{APPROVAL}: {}", auto_approval_text(a));
         let _ = writeln!(o, "{APPROVAL}: {}", pezate_exec::auto::DATA_PACKAGE_NOTICE);

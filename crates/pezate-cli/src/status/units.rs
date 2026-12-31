@@ -528,37 +528,52 @@ pub const NEXT_SCAN: &str = "Next scan: {time}";
 /// ([`super::audit_path::human`]).
 pub fn human(u: &Units) -> String {
     let mut o = String::new();
+    let _ = writeln!(o, "{}: {}", h::LAST_FETCH, fetch_value(u));
+    let _ = writeln!(o, "{}: {}", h::LAST_SCAN, scan_value(u));
+    if u.scan.as_ref().is_some_and(scan_at_start_limit) {
+        let _ = writeln!(o, "{}", super::texts::scan_start_limit());
+    }
+    for line in next_lines(u) {
+        let _ = writeln!(o, "{line}");
+    }
+    o.push_str(&super::audit_path::human(u.audit_path.as_ref()));
+    o
+}
+
+/// The value of the `Last fetch:` line of [`human`]. `pezate dashboard`
+/// shows it in its Flow pane.
+pub fn fetch_value(u: &Units) -> String {
     let at = u
         .fetch
         .as_ref()
         .and_then(|f| f.exited)
         .map(|t| ident(&pezate_ipc::utc::format(t)));
-    let fetch = match (&u.fetch_idle, at) {
+    match (&u.fetch_idle, at) {
         (Some(FetchIdle::NothingDue), Some(t)) => format!("{t} {}", h::UNIT_NOTHING_DUE),
         (Some(FetchIdle::BackingOff(Some(code))), Some(t)) => {
             format!("{t} {} ({})", h::UNIT_BACKING_OFF, ident(code))
         }
         (Some(FetchIdle::BackingOff(None)), Some(t)) => format!("{t} {}", h::UNIT_BACKING_OFF),
         _ => value_text(u.fetch.as_ref(), h::FETCH_FAILED_LOG),
-    };
-    let _ = writeln!(o, "{}: {fetch}", h::LAST_FETCH);
-    let _ = writeln!(
-        o,
-        "{}: {}",
-        h::LAST_SCAN,
-        value_text(u.scan.as_ref(), h::SCAN_FAILED_LOG)
-    );
-    if u.scan.as_ref().is_some_and(scan_at_start_limit) {
-        let _ = writeln!(o, "{}", super::texts::scan_start_limit());
     }
-    for (template, next) in [(NEXT_FETCH, u.next_fetch), (NEXT_SCAN, u.next_scan)] {
-        if let Some(t) = next {
-            let time = ident(&pezate_ipc::utc::format(t));
-            let _ = writeln!(o, "{}", template.replace("{time}", &time));
-        }
-    }
-    o.push_str(&super::audit_path::human(u.audit_path.as_ref()));
-    o
+}
+
+/// The value of the `Last scan:` line of [`human`]. `pezate dashboard`
+/// shows it in its Flow pane.
+pub fn scan_value(u: &Units) -> String {
+    value_text(u.scan.as_ref(), h::SCAN_FAILED_LOG)
+}
+
+/// The `Next fetch:` and `Next scan:` lines of [`human`], each only when
+/// its time was read, without line ends.
+pub fn next_lines(u: &Units) -> Vec<String> {
+    [(NEXT_FETCH, u.next_fetch), (NEXT_SCAN, u.next_scan)]
+        .into_iter()
+        .filter_map(|(template, next)| {
+            let time = ident(&pezate_ipc::utc::format(next?));
+            Some(template.replace("{time}", &time))
+        })
+        .collect()
 }
 
 fn unit_json(name: &str, u: Option<&UnitLast>, idle: Option<&FetchIdle>) -> Value {
