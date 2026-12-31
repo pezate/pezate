@@ -1138,6 +1138,9 @@ impl Stopper for RealHost {
         self.ai_front = None;
         self.ai_child = None;
         self.draw_ctl = None;
+        // The role was sent SIGKILL with the others: its pid names no
+        // role any more (the checks of the role in /proc answer no).
+        self.draw = None;
     }
 
     fn sweep(&mut self, user: SetupUser) {

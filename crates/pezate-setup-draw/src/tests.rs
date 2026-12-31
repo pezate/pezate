@@ -292,6 +292,50 @@ fn hello_takes_exactly_one_descriptor() {
 }
 
 #[test]
+fn a_message_whose_control_data_was_cut_is_refused_at_once() {
+    // Only the first four bytes of the frame arrive, with sixteen
+    // descriptors: far more than the control data has room for (two,
+    // and what the alignment of the buffer adds), so recvmsg(2) sets
+    // MSG_CTRUNC. The refusal comes from that flag, before the rest of
+    // the frame is waited for: a refusal by the number of descriptors
+    // would first wait for the other bytes and end as Io.
+    let good = frame(HELLO, b"pezate-setup-draw/1 lang=en");
+    let (launcher, role) = pair();
+    {
+        let files: Vec<OwnedFd> = (0..16).map(|_| null()).collect();
+        let fds: Vec<_> = files.iter().map(|f| f.as_fd()).collect();
+        let mut space = [0u8; rustix::cmsg_space!(ScmRights(16))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        rustix::net::sendmsg(
+            &launcher,
+            &[std::io::IoSlice::new(&good[..4])],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        )
+        .unwrap();
+    }
+    let started = Instant::now();
+    assert_eq!(
+        receive_hello(role.as_fd(), soon()).unwrap_err(),
+        HelloError::Protocol
+    );
+    assert!(started.elapsed() < Duration::from_secs(2), "it waited");
+    // The control case: the same four bytes with two descriptors are
+    // not cut; the rest of the frame is waited for until the deadline.
+    let (launcher, role) = pair();
+    send_with_fds(&launcher, &good[..4], 2);
+    let short = Instant::now() + Duration::from_millis(300);
+    assert_eq!(
+        receive_hello(role.as_fd(), short).unwrap_err(),
+        HelloError::Io
+    );
+    drop(launcher);
+    // The flag's value is recvmsg(2)'s on Linux.
+    assert_eq!(MSG_CTRUNC, 0x8);
+}
+
+#[test]
 fn the_front_s_hello_with_the_ai_socket_is_refused() {
     // What the launcher sends the front: two descriptors, the second
     // the AI socket. This role takes neither.
