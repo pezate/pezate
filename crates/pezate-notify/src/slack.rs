@@ -152,9 +152,9 @@ fn sentence(kind: Kind) -> &'static str {
         Kind::RolledBack => "Plan {plan} was rolled back.",
         Kind::AwaitingReboot => "The rollback of plan {plan} is set for the next reboot; pezate checks after the boot whether it took effect.",
         Kind::NeedsAttention => "Plan {plan} needs a person.",
-        Kind::SecondCheckFailed => {
-            "The second health check of plan {plan} failed; the plan is being rolled back."
-        }
+        // Only when the payload says nothing more: [`second_check_sentence`]
+        // writes every case it can tell apart.
+        Kind::SecondCheckFailed => SECOND_CHECK_FAILED,
         Kind::FeedStale => "The vulnerability feeds are out of date.",
         Kind::OsSupportEnding => "Support for this OS release is ending.",
         Kind::NotificationsLost => "Some notifications were lost.",
@@ -173,7 +173,7 @@ fn sentence(kind: Kind) -> &'static str {
         }
         Kind::Paused => {
             "The executor was paused: no new plan starts until pezate resume. A plan already \
-             being verified still gets its second health check, and is rolled back if it fails."
+             being verified still gets its second health check."
         }
         Kind::ApprovedPlanRejected => {
             "Plan {plan} had been approved and was rejected by a person before it ran; it will not run."
@@ -199,6 +199,115 @@ fn sentence(kind: Kind) -> &'static str {
     }
 }
 
+/// The sentence of a [`Kind::SecondCheckFailed`] payload whose state and
+/// codes do not tell what pezate did after it ([`second_check_sentence`]).
+///
+/// Claims (an assumption is written on the side where the person loses
+/// data): measured: the second health check failed (the payload's kind).
+/// Nothing about a rollback: the payload does not say whether one
+/// started, so it does not tell the person that one did.
+pub const SECOND_CHECK_FAILED: &str = "The second health check of plan {plan} failed.";
+
+/// [`Kind::SecondCheckFailed`] when the plan went on to `rolling_back`,
+/// `rolled_back` or `awaiting_reboot`: pezate started a rollback.
+///
+/// Claims: measured: the check failed, and the state the executor sent
+/// is one of a started rollback. It does not say how the rollback ended:
+/// the next notification of the same plan says that.
+pub const SECOND_CHECK_ROLLBACK_STARTED: &str =
+    "The second health check of plan {plan} failed; pezate started a rollback.";
+
+/// [`Kind::SecondCheckFailed`] when the plan went to `needs_attention`
+/// with the code [`ROLLBACK_MANUAL_REQUIRED`] (`[rollback] mode =
+/// "manual"`): pezate did not roll back, a person decides.
+///
+/// Claims: measured: the check failed, and the executor's reason is that
+/// code. Decided: in that mode nothing is rolled back by pezate; the
+/// command is the signed rollback a person runs.
+pub const SECOND_CHECK_ROLLBACK_MANUAL: &str = "The second health check of plan {plan} \
+     failed. pezate did not roll back because the rollback mode is manual. To roll back, \
+     run: pezate rollback {plan}.";
+
+/// [`Kind::SecondCheckFailed`] when the plan went to `needs_attention`
+/// with one of [`NOTHING_PUT_BACK`] as its reason (`{code}`): pezate
+/// could not roll back, and nothing was put back.
+///
+/// Claims: measured: the check failed, and the executor's reason is that
+/// code. Decided: each code of [`NOTHING_PUT_BACK`] means that nothing
+/// was switched or restored (the executor's class B). A reason not in
+/// that list gets [`SECOND_CHECK_FAILED`] instead: the sentence never
+/// says "nothing was put back" for a reason it does not know.
+pub const SECOND_CHECK_ROLLBACK_NOT_DONE: &str = "The second health check of plan {plan} \
+     failed, and pezate could not roll back ({code}): nothing was put back. See: pezate \
+     status {plan}.";
+
+/// The executor's reason when `[rollback] mode = "manual"` left a failed
+/// plan for a person (`pezate_exec::ROLLBACK_MANUAL_REQUIRED`).
+pub const ROLLBACK_MANUAL_REQUIRED: &str = "rollback_manual_required";
+
+/// The executor's `needs_attention` reasons that mean nothing was
+/// switched or restored (its class B, `pezate_exec::PLAN_ACTION_REASONS`,
+/// without [`ROLLBACK_MANUAL_REQUIRED`], which has its own sentence),
+/// written out here: the notifier does not link the executor's crate.
+/// Assumed to be kept the same as that list; a reason missing here only
+/// gets the shorter [`SECOND_CHECK_FAILED`], never a claim that nothing
+/// was put back.
+pub const NOTHING_PUT_BACK: &[&str] = {
+    use pezate_plan_input::diff::codes as c;
+    &[
+        "rollback_waiting_package_manager_timeout",
+        "check_definitions_changed",
+        "rollback_not_recorded",
+        "apply_failed_no_restore_point",
+        "health_failed_no_restore_point",
+        "diff_restore_busy",
+        "accounts_invalid",
+        "host_id_missing",
+        "status_unreadable",
+        "not_implemented",
+        c::DIFF_ADDED_REMOVED,
+        c::DIFF_KERNEL_BOOT,
+        c::DIFF_DATA_PACKAGE,
+        c::DIFF_CORE_PACKAGE,
+        c::DIFF_PREVIOUS_DEB_MISSING,
+        c::DIFF_STORE_FULL,
+        c::DIFF_CONFFILE_UNSUPPORTED,
+        c::DIFF_STATE_MOVED,
+        c::DIFF_LEDGER_REJECTED,
+        c::DIFF_COPY_MISMATCH,
+        c::CONFFILE_PATH_CHANGED,
+        c::BY_HAND_REFUSED,
+    ]
+};
+
+/// The sentence of a [`Kind::SecondCheckFailed`] payload, chosen by the
+/// state the plan went to and the executor's reason among its codes,
+/// with the plan id (escaped by the caller) and the code filled in:
+/// [`SECOND_CHECK_ROLLBACK_STARTED`], [`SECOND_CHECK_ROLLBACK_MANUAL`],
+/// [`SECOND_CHECK_ROLLBACK_NOT_DONE`], or [`SECOND_CHECK_FAILED`] when
+/// they do not tell.
+fn second_check_sentence(n: &Notification, plan: &str) -> String {
+    let has = |w: &str| n.codes.iter().any(|c| c == w);
+    let s = match n.state.as_deref() {
+        Some("rolling_back" | "rolled_back" | "awaiting_reboot") => {
+            SECOND_CHECK_ROLLBACK_STARTED.to_string()
+        }
+        Some("needs_attention") if has(ROLLBACK_MANUAL_REQUIRED) => {
+            SECOND_CHECK_ROLLBACK_MANUAL.to_string()
+        }
+        Some("needs_attention") => match n
+            .codes
+            .iter()
+            .find(|c| NOTHING_PUT_BACK.contains(&c.as_str()))
+        {
+            Some(code) => SECOND_CHECK_ROLLBACK_NOT_DONE.replace("{code}", &escape(code)),
+            None => SECOND_CHECK_FAILED.to_string(),
+        },
+        _ => SECOND_CHECK_FAILED.to_string(),
+    };
+    s.replace("{plan}", plan)
+}
+
 /// Escape Slack's control characters.
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -209,11 +318,11 @@ fn escape(s: &str) -> String {
 /// The message text of a checked payload.
 pub fn text(n: &Notification) -> String {
     let plan = n.plan_id.as_deref().map(escape).unwrap_or_default();
-    let mut t = format!(
-        "pezate {}: {}",
-        n.severity.name(),
-        sentence(n.kind).replace("{plan}", &plan)
-    );
+    let first = match n.kind {
+        Kind::SecondCheckFailed => second_check_sentence(n, &plan),
+        _ => sentence(n.kind).replace("{plan}", &plan),
+    };
+    let mut t = format!("pezate {}: {first}", n.severity.name());
     if let Some(state) = &n.state {
         t.push_str(&format!(" State: {}.", escape(state)));
     }
@@ -333,8 +442,8 @@ mod tests {
         n.codes = vec!["health_failed".to_string(), "unit_down".to_string()];
         assert_eq!(
             text(&n),
-            "pezate warning: The second health check of plan pp-7 failed; the plan is \
-             being rolled back. State: rolling_back. Codes: health_failed, unit_down."
+            "pezate warning: The second health check of plan pp-7 failed; pezate started a \
+             rollback. State: rolling_back. Codes: health_failed, unit_down."
         );
         let mut n = note(4, Kind::NeedsAttention, "pp-8");
         n.counts = None;
@@ -342,6 +451,99 @@ mod tests {
             text(&n),
             "pezate critical: Plan pp-8 needs a person. State: needs_attention."
         );
+    }
+
+    /// A failed second check says what pezate did after it only when the
+    /// state and the reason tell: a rollback started, the manual mode, or
+    /// a rollback that could not be done with nothing put back. Any other
+    /// case says only that the check failed.
+    #[test]
+    fn a_failed_second_check_says_only_what_its_state_tells() {
+        let with = |state: &str, codes: &[&str]| {
+            let mut n = note(5, Kind::SecondCheckFailed, "pp-5");
+            n.state = Some(state.to_string());
+            n.codes = codes.iter().map(|c| c.to_string()).collect();
+            n.check().unwrap();
+            text(&n)
+        };
+        for state in ["rolling_back", "rolled_back", "awaiting_reboot"] {
+            let t = with(state, &["second_check_failed", "unit_inactive"]);
+            assert!(
+                t.starts_with(
+                    "pezate warning: The second health check of plan pp-5 failed; pezate \
+                     started a rollback. State: "
+                ),
+                "{t}"
+            );
+        }
+        assert_eq!(
+            with(
+                "needs_attention",
+                &[
+                    "rollback_manual_required",
+                    "second_check_failed",
+                    "unit_inactive"
+                ]
+            ),
+            "pezate warning: The second health check of plan pp-5 failed. pezate did not roll \
+             back because the rollback mode is manual. To roll back, run: pezate rollback \
+             pp-5. State: needs_attention. Codes: rollback_manual_required, \
+             second_check_failed, unit_inactive."
+        );
+        assert_eq!(
+            with(
+                "needs_attention",
+                &["diff_state_moved", "second_check_failed", "unit_inactive"]
+            ),
+            "pezate warning: The second health check of plan pp-5 failed, and pezate could \
+             not roll back (diff_state_moved): nothing was put back. See: pezate status pp-5. \
+             State: needs_attention. Codes: diff_state_moved, second_check_failed, \
+             unit_inactive."
+        );
+        // A reason that does not say nothing changed (here a restore that
+        // may have changed the host): no rollback claim at all.
+        for codes in [
+            &["diff_restore_incomplete", "second_check_failed"][..],
+            &["second_check_failed"][..],
+        ] {
+            let t = with("needs_attention", codes);
+            assert!(
+                t.starts_with(
+                    "pezate warning: The second health check of plan pp-5 failed. State: \
+                     needs_attention."
+                ),
+                "{t}"
+            );
+            for w in ["rollback", "roll back", "put back"] {
+                assert!(!t.split(" Codes: ").next().unwrap().contains(w), "{t}");
+            }
+        }
+        // Each code once, and never the manual one.
+        assert!(!NOTHING_PUT_BACK.contains(&ROLLBACK_MANUAL_REQUIRED));
+        for (i, c) in NOTHING_PUT_BACK.iter().enumerate() {
+            assert!(!NOTHING_PUT_BACK[..i].contains(c), "{c}");
+            assert!(pezate_plan_model::notify::is_code(c), "{c}");
+        }
+        for s in [
+            SECOND_CHECK_FAILED,
+            SECOND_CHECK_ROLLBACK_STARTED,
+            SECOND_CHECK_ROLLBACK_MANUAL,
+            SECOND_CHECK_ROLLBACK_NOT_DONE,
+        ] {
+            assert!(
+                s.is_ascii() && s.ends_with('.') && s.contains("{plan}"),
+                "{s}"
+            );
+        }
+    }
+
+    /// A pause does not tell the rollback mode, so its notice does not
+    /// say what happens when a second check fails.
+    #[test]
+    fn the_pause_notice_makes_no_rollback_claim() {
+        let s = sentence(Kind::Paused);
+        assert!(s.ends_with("still gets its second health check."), "{s}");
+        assert!(!s.contains("roll"), "{s}");
     }
 
     #[test]
@@ -596,7 +798,7 @@ mod tests {
         assert_eq!(v["mrkdwn"], serde_json::Value::Bool(false));
         assert_eq!(v.as_object().unwrap().len(), 2);
         assert!(v["text"].as_str().unwrap().contains(
-            "plan pp-2 failed; the plan is being rolled back. State: rolling_back. \
+            "plan pp-2 failed; pezate started a rollback. State: rolling_back. \
                        Codes: health_failed, unit_down_now."
         ));
     }

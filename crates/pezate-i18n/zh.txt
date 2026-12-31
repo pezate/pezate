@@ -276,7 +276,7 @@ status.expired_hidden = 已过期：{m}（pezate list --state expired）
 status.both_hidden = 已被取代：{n}，已过期：{m}（pezate list --state <state>）
 status.kernel_cves_limit = pezate 这次跳过了内核的安全公告，因为它们列出的 CVE 超过了 pezate 一次能读取的数量（{n}），所以计划可能遗漏内核的修复；请查看您的发行版关于内核的安全公告。
 status.scan_start_limit = 扫描程序在短时间内启动次数过多，因此 systemd 暂时停止启动它。它会在下一次定时器触发时再次启动；如需立即启动，请运行 sudo systemctl reset-failed pezate-scan.service 和 sudo systemctl start pezate-scan.service。
-status.failed_rolled_back = 计划失败（{failure}），pezate 已将这台服务器回滚到计划之前创建的快照，因此软件包与计划之前相同。要完成回滚，请重启：sudo systemctl reboot。然后运行 pezate status。重启之后，pezate 会在这台服务器上暂停：此版本不会在已回滚的服务器上应用计划。pezate status 会说明如何让服务器恢复到正常布局。
+status.failed_rolled_back = 计划失败（{failure}），pezate 已将这台服务器设置为在下次重启时回到计划之前创建的快照。在此之前，服务器仍在运行失败的更改。要完成回滚，请重启：sudo systemctl reboot。然后运行 pezate status。重启之后，pezate 会在这台服务器上暂停：此版本不会在已回滚的服务器上应用计划。pezate status 会说明如何让服务器恢复到正常布局。
 status.pk_download_failed = PackageKit 无法下载这些软件包（例如，当这台服务器没有默认网络路由时，PackageKit 会把它当作离线）。
 status.first_fill_started = 漏洞信息源的首次填充：开始于 {time}；正在读取第一个信息源。首次填充通常需要 2 到 3 小时（主要是下载）。
 

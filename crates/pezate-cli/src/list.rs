@@ -27,9 +27,9 @@
 //!   procedure that replaced it, `superseded (by <plan_id>)`, when the
 //!   executor named one.
 //! - `STATE` of an `awaiting_reboot` procedure that failed and that
-//!   pezate rolled back ([`crate::status::failed_awaiting_reboot`]) is
-//!   followed by [`ROLLED_BACK_AFTER_FAILURE`]: `awaiting_reboot (rolled
-//!   back after a failure; reboot to finish)`.
+//!   pezate set to roll back ([`crate::status::failed_awaiting_reboot`])
+//!   is followed by [`ROLLED_BACK_AFTER_FAILURE`]: `awaiting_reboot
+//!   (rollback set after a failure; reboot to finish)`.
 //! - With no procedure (in the state asked), the one fixed line
 //!   [`NO_PLANS`] and no header.
 //! - The procedures of stage `apply_irreversible` (Depth-A (irreversible
@@ -69,8 +69,19 @@ use serde_json::{json, Value};
 pub const NO_PLANS: &str = "no plans";
 
 /// After `awaiting_reboot` in the state column, for a procedure that
-/// failed and that pezate rolled back: the reboot finishes the rollback.
-pub const ROLLED_BACK_AFTER_FAILURE: &str = "(rolled back after a failure; reboot to finish)";
+/// failed and that pezate set to roll back to its snapshot: the reboot
+/// finishes the rollback.
+///
+/// What it claims (an assumption is written on the side where the
+/// person loses data):
+/// - measured: the executor reports `awaiting_reboot` with the code of
+///   the failure ([`crate::status::failed_awaiting_reboot`]), so a
+///   rollback was set after a failure;
+/// - decided: a rollback to a snapshot takes effect at the next boot, so
+///   it says "set", not "rolled back": until the reboot the failed
+///   change still runs. Only the snapshot backend waits for a reboot (a
+///   diff backup restores at once and never shows this).
+pub const ROLLED_BACK_AFTER_FAILURE: &str = "(rollback set after a failure; reboot to finish)";
 
 /// The column headers of the text form.
 pub const HEADER: [&str; 4] = ["PLAN_ID", "STATE", "CREATED", "SUMMARY"];

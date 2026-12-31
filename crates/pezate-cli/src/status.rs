@@ -4974,9 +4974,10 @@ mod tests {
         let p = &s.plans[1];
         let want = "The plan failed (pk_download_failed: PackageKit could not download the \
                     packages (for example, PackageKit treats this server as offline when it \
-                    has no default network route)) and pezate rolled this server back to the \
-                    snapshot taken before the plan, so the packages are as they were before \
-                    it. To finish the rollback, reboot: sudo systemctl reboot. Then run \
+                    has no default network route)) and pezate set this server to go back to \
+                    the snapshot taken before the plan at the next reboot. Until then, the \
+                    server still runs the failed change. To finish the rollback, reboot: \
+                    sudo systemctl reboot. Then run \
                     pezate status. After the reboot, pezate pauses on this server: this \
                     version does not apply plans on a server that has been rolled back. \
                     pezate status says how to bring the server back to its normal layout.";
@@ -4985,7 +4986,7 @@ mod tests {
         // list
         let l = crate::list::human_at(&s.plans, None);
         assert!(
-            l.contains("pp-2     awaiting_reboot (rolled back after a failure; reboot to finish)"),
+            l.contains("pp-2     awaiting_reboot (rollback set after a failure; reboot to finish)"),
             "{l}"
         );
         assert!(!l.contains(want), "{l}");
@@ -5017,10 +5018,51 @@ mod tests {
         by_hand.plans[1].failure = None;
         assert_eq!(failed_rolled_back_text(&by_hand.plans[1]), None);
         let l = crate::list::human_at(&by_hand.plans, None);
-        assert!(!l.contains("rolled back after"), "{l}");
+        assert!(!l.contains("rollback set after"), "{l}");
         let mut done = s.clone();
         done.plans[1].state = State::RolledBack;
         assert_eq!(failed_rolled_back_text(&done.plans[1]), None);
+    }
+
+    /// The sentence that the rollback takes effect "at the next reboot"
+    /// is only for a snapshot rollback waiting for the reboot: a diff
+    /// backup restores at once (its failed plan ends `rolled_back`, never
+    /// `awaiting_reboot`), so neither `status`, `show` nor `list` says it
+    /// for one.
+    #[test]
+    fn a_failed_diff_backup_restore_does_not_say_next_reboot() {
+        let mut s = fixture();
+        s.plans[1].failure = Some("pk_download_failed".into());
+        s.plans[1].rollback = Some("rolled_back".into());
+        s.plans[1].state = State::RolledBack;
+        s.plans[1].diff_backup = Some(pezate_ipc::DiffBackupStatus {
+            copied_at: "2026-01-02T03:04:05Z".into(),
+            snapshot_available: false,
+            safety_lost: None,
+            drift: Vec::new(),
+        });
+        let p = &s.plans[1];
+        assert!(!failed_awaiting_reboot(p));
+        assert_eq!(failed_rolled_back_text(p), None);
+        let t = human_all(&s);
+        let one = human_one_at(p, None);
+        let l = crate::list::human_at(&s.plans, None);
+        for out in [&t, &one, &l] {
+            assert!(!out.contains("next reboot"), "{out}");
+            assert!(!out.contains("still runs the failed change"), "{out}");
+            assert!(
+                !out.contains(crate::list::ROLLED_BACK_AFTER_FAILURE),
+                "{out}"
+            );
+        }
+        // The same plan waiting for the reboot of a snapshot rollback
+        // says it.
+        let mut snap = s.clone();
+        snap.plans[1].state = State::AwaitingReboot;
+        snap.plans[1].diff_backup = None;
+        let want = failed_rolled_back_text(&snap.plans[1]).unwrap_or_default();
+        assert!(want.contains("at the next reboot"), "{want}");
+        assert!(human_one_at(&snap.plans[1], None).contains(&want));
         // Not paused, or paused for its own reason: as before.
         let mut running = s.clone();
         running.paused = false;

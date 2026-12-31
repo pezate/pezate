@@ -39,20 +39,31 @@ pub const SCAN_START_LIMIT: &str = "The scanner was started too often in a short
      run sudo systemctl reset-failed pezate-scan.service and sudo systemctl start \
      pezate-scan.service.";
 
-/// The sentence for a plan that failed and that pezate rolled back, while
-/// the reboot that finishes the rollback is awaited (`awaiting_reboot`
-/// with a failure code): what happened, the command to run next, and
-/// what pezate does after the reboot (the
+/// The sentence for a plan that failed and that pezate set to roll back
+/// to its snapshot, while the reboot that finishes the rollback is
+/// awaited (`awaiting_reboot` with a failure code): what happened, the
+/// command to run next, and what pezate does after the reboot (the
 /// `host_rolled_back_not_applying` warning of `status` then says how to
 /// bring the server back to its normal layout). `{failure}` is the
 /// failure's code, then `: ` and its reason ([`failure_reason`], without
 /// its final full stop) when there is one ([`failed_rolled_back`]).
-pub const FAILED_ROLLED_BACK: &str = "The plan failed ({failure}) and pezate rolled this \
-     server back to the snapshot taken before the plan, so the packages are as they were \
-     before it. To finish the rollback, reboot: sudo systemctl reboot. Then run pezate \
-     status. After the reboot, pezate pauses on this server: this version does not apply \
-     plans on a server that has been rolled back. pezate status says how to bring the \
-     server back to its normal layout.";
+///
+/// What it claims (an assumption is written on the side where the
+/// person loses data):
+/// - measured: the plan failed with that code, and the executor reports
+///   `awaiting_reboot`;
+/// - decided: the switch to the snapshot takes effect at the next boot
+///   (only the snapshot backend waits for a reboot; a diff backup
+///   restores at once and never reaches `awaiting_reboot`), so until the
+///   reboot the server still runs the failed change. It does not say
+///   the packages are back: before the reboot they are not;
+/// - decided: after the reboot pezate pauses on a rolled-back server.
+pub const FAILED_ROLLED_BACK: &str = "The plan failed ({failure}) and pezate set this server \
+     to go back to the snapshot taken before the plan at the next reboot. Until then, the \
+     server still runs the failed change. To finish the rollback, reboot: sudo systemctl \
+     reboot. Then run pezate status. After the reboot, pezate pauses on this server: this \
+     version does not apply plans on a server that has been rolled back. pezate status says \
+     how to bring the server back to its normal layout.";
 
 /// The executor's failure code when PackageKit could not download the
 /// packages (`pezate-exec-host`'s code for PackageKit's download errors).
@@ -226,8 +237,9 @@ mod tests {
             pk.starts_with(
                 "The plan failed (pk_download_failed: PackageKit could not download the \
                  packages (for example, PackageKit treats this server as offline when it has \
-                 no default network route)) and pezate rolled this server back to the \
-                 snapshot taken before the plan,"
+                 no default network route)) and pezate set this server to go back to the \
+                 snapshot taken before the plan at the next reboot. Until then, the server \
+                 still runs the failed change."
             ),
             "{pk}"
         );

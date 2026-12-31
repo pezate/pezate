@@ -276,7 +276,7 @@ status.expired_hidden = 期限切れの手順: {m} 件（pezate list --state exp
 status.both_hidden = 置き換えられた手順: {n} 件、期限切れの手順: {m} 件（pezate list --state <state>）
 status.kernel_cves_limit = 今回、pezate はカーネルのセキュリティのお知らせを読み飛ばしました。pezate が一度に読む数（{n}）より多くの CVE が載っているためです。そのため、計画がカーネルの修正を見落とすことがあります。カーネルについては、ディストリビューションのセキュリティのお知らせを確かめてください。
 status.scan_start_limit = 短い時間にスキャナーを何度も起動したため、systemd はいったんスキャナーを起動しなくなりました。次のタイマーで再び起動します。今すぐ起動するには、sudo systemctl reset-failed pezate-scan.service と sudo systemctl start pezate-scan.service を実行してください。
-status.failed_rolled_back = 計画は失敗しました（{failure}）。pezate はこのサーバーを計画の前に取ったスナップショットへロールバックしたので、パッケージは計画の前のとおりです。ロールバックを終えるには、再起動してください: sudo systemctl reboot。そのあと pezate status を実行してください。再起動のあと、pezate はこのサーバーで止まります。このバージョンは、ロールバックしたサーバーには計画を適用しません。サーバーをふだんの構成に戻す方法は pezate status が示します。
+status.failed_rolled_back = 計画は失敗しました（{failure}）。pezate はこのサーバーを、次の再起動で計画の前に取ったスナップショットへ戻るように設定しました。それまでは、サーバーは失敗した変更のまま動いています。ロールバックを終えるには、再起動してください: sudo systemctl reboot。そのあと pezate status を実行してください。再起動のあと、pezate はこのサーバーで止まります。このバージョンは、ロールバックしたサーバーには計画を適用しません。サーバーをふだんの構成に戻す方法は pezate status が示します。
 status.pk_download_failed = PackageKit がパッケージをダウンロードできませんでした（たとえば、デフォルトのネットワーク経路がないとき、PackageKit はこのサーバーをオフラインとして扱います）。
 status.first_fill_started = 脆弱性の情報源の最初の取り込み: {time} に開始。最初の情報源を読んでいます。最初の取り込みにはふつう 2〜3 時間かかります（ほとんどはダウンロードの時間です）。
 

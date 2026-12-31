@@ -276,7 +276,7 @@ status.expired_hidden = 만료됨: {m}건 (pezate list --state expired)
 status.both_hidden = 대체됨: {n}건, 만료됨: {m}건 (pezate list --state <state>)
 status.kernel_cves_limit = 이번에 pezate는 커널의 보안 공지를 건너뛰었습니다. pezate가 한 번에 읽는 수({n})보다 많은 CVE가 나열되어 있기 때문입니다. 따라서 계획에서 커널 수정이 빠질 수 있으니, 배포판의 커널 보안 공지를 확인하십시오.
 status.scan_start_limit = 짧은 시간에 스캐너가 너무 자주 시작되어 systemd가 당분간 스캐너를 시작하지 않습니다. 다음 타이머에 다시 시작됩니다. 지금 시작하려면 sudo systemctl reset-failed pezate-scan.service 및 sudo systemctl start pezate-scan.service을(를) 실행하십시오.
-status.failed_rolled_back = 계획이 실패했습니다({failure}). pezate는 이 서버를 계획 전에 만든 스냅샷으로 롤백했으므로 패키지는 계획 전과 같습니다. 롤백을 끝내려면 재부팅하십시오: sudo systemctl reboot. 그런 다음 pezate status를 실행하십시오. 재부팅 후 pezate는 이 서버에서 멈춥니다. 이 버전은 롤백된 서버에는 계획을 적용하지 않습니다. 서버를 원래 구성으로 되돌리는 방법은 pezate status가 알려 줍니다.
+status.failed_rolled_back = 계획이 실패했습니다({failure}). pezate는 이 서버가 다음 재부팅 때 계획 전에 만든 스냅샷으로 돌아가도록 설정했습니다. 그때까지 서버는 실패한 변경이 적용된 채로 동작합니다. 롤백을 끝내려면 재부팅하십시오: sudo systemctl reboot. 그런 다음 pezate status를 실행하십시오. 재부팅 후 pezate는 이 서버에서 멈춥니다. 이 버전은 롤백된 서버에는 계획을 적용하지 않습니다. 서버를 원래 구성으로 되돌리는 방법은 pezate status가 알려 줍니다.
 status.pk_download_failed = PackageKit이 패키지를 다운로드하지 못했습니다(예를 들어 기본 네트워크 경로가 없으면 PackageKit은 이 서버를 오프라인으로 취급합니다).
 status.first_fill_started = 취약점 정보원의 첫 채우기: {time}에 시작함. 첫 번째 정보원을 읽는 중입니다. 첫 채우기에는 보통 2~3시간이 걸립니다(대부분 내려받기 시간).
 

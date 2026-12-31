@@ -36,7 +36,7 @@
 //! | [`NOT_ROLLED_BACK`] | `Cannot be rolled back:`, then every line of [`NOT_ROLLED_BACK_LINES`] | always |
 //! | [`OUTSIDE_SNAPSHOT`] | `Paths outside the snapshot (measured by pezate):`, then one path per line, or [`NONE`]; last under [`NOT_ROLLED_BACK`] but for [`OUTSIDE_SANDBOX_HIDDEN`] and [`OUTSIDE_UNCHECKED`] | the executor reports what it measured at start |
 //! | [`OUTSIDE_SNAPSHOT_UNKNOWN`] | the whole line, last under [`NOT_ROLLED_BACK`] | instead of [`OUTSIDE_SNAPSHOT`], when the executor reports nothing measured |
-//! | [`OUTSIDE_SANDBOX_HIDDEN`] | `Cannot be checked because of the sandbox; likely outside the restore point:`, then one path per line; right after the [`OUTSIDE_SNAPSHOT`] list | the executor measured, and its own sandbox hid some places |
+//! | [`OUTSIDE_SANDBOX_HIDDEN`] | `Cannot be checked because of the sandbox; a rollback may restore these too, so assume changes made there after the snapshot are lost:`, then one path per line; right after the [`OUTSIDE_SNAPSHOT`] list | the executor measured, and its own sandbox hid some places |
 //! | [`OUTSIDE_UNCHECKED`] | `Not checked; may be outside the snapshot and not rolled back:`, then one path per line; after the [`OUTSIDE_SNAPSHOT`] list and [`OUTSIDE_SANDBOX_HIDDEN`] | the executor measured, and could not check some places |
 //! | [`STEPS`] | `Steps:` | always |
 //! | [`FILE_STEP_NOTICE`] | the whole sentence, the first line under the step's line, before its content and its diff | each file step (Level-A `file`), once per step; never under another step. `pezate show --json` gives it as `notice` in `file_steps`, one object `{"step": <n>, "notice": <sentence>}` per file step in step order (`[]` when there is none) |
@@ -230,10 +230,20 @@ pub const OUTSIDE_SNAPSHOT: &str = "Paths outside the snapshot (measured by peza
 pub const OUTSIDE_SNAPSHOT_UNKNOWN: &str = "Paths outside the snapshot: not measured yet";
 /// Right after the [`OUTSIDE_SNAPSHOT`] list: the places the executor's
 /// own sandbox hides from it (`ProtectHome=` covers `/home` and `/root`),
-/// so it cannot check them. They are treated as outside the snapshot:
-/// a rollback likely leaves them as they are.
-pub const OUTSIDE_SANDBOX_HIDDEN: &str =
-    "Cannot be checked because of the sandbox; likely outside the restore point";
+/// so it cannot check them.
+///
+/// What the line claims, and how sure pezate is (an assumption is written
+/// on the side where the person loses data):
+/// - measured: the executor's sandbox hides these places, so pezate did
+///   not look at them;
+/// - decided: a rollback may restore them too (when they are in the same
+///   subvolume as `/`) or leave them as they are (another subvolume or
+///   file system); pezate does not know which;
+/// - assumed: changes made there after the snapshot are lost. The line
+///   tells the person to assume so, as a rollback that restores them
+///   undoes those changes.
+pub const OUTSIDE_SANDBOX_HIDDEN: &str = "Cannot be checked because of the sandbox; a rollback \
+     may restore these too, so assume changes made there after the snapshot are lost";
 /// After the [`OUTSIDE_SNAPSHOT`] list and [`OUTSIDE_SANDBOX_HIDDEN`]: the
 /// places the executor could not check because their file system
 /// (overlayfs, FUSE, an unknown type) may keep its data in the root
@@ -2922,10 +2932,14 @@ mod tests {
     fn places_the_sandbox_hides_say_so_and_count_as_outside() {
         assert_eq!(
             OUTSIDE_SANDBOX_HIDDEN,
-            "Cannot be checked because of the sandbox; likely outside the restore point"
+            "Cannot be checked because of the sandbox; a rollback may restore these too, so assume changes made there after the snapshot are lost"
         );
         assert!(OUTSIDE_SANDBOX_HIDDEN.contains("sandbox"));
-        assert!(OUTSIDE_SANDBOX_HIDDEN.contains("likely outside"));
+        assert!(OUTSIDE_SANDBOX_HIDDEN.contains("a rollback may restore these too"));
+        assert!(OUTSIDE_SANDBOX_HIDDEN
+            .contains("assume changes made there after the snapshot are lost"));
+        assert!(!OUTSIDE_SANDBOX_HIDDEN.contains("likely"));
+        assert!(!OUTSIDE_SANDBOX_HIDDEN.contains("may or may not"));
         assert!(!OUTSIDE_SANDBOX_HIDDEN.starts_with(OUTSIDE_SNAPSHOT));
         assert!(!OUTSIDE_SANDBOX_HIDDEN.starts_with(OUTSIDE_UNCHECKED));
         assert!(!OUTSIDE_UNCHECKED.starts_with(OUTSIDE_SANDBOX_HIDDEN));

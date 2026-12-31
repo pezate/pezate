@@ -470,7 +470,7 @@ and, like
 and the end of
 .BR approve ,
 prints
-.BI "The plan failed (" code ": " reason ") and pezate rolled this server back to the snapshot taken before the plan, so the packages are as they were before it. To finish the rollback, reboot: sudo systemctl reboot. Then run pezate status. After the reboot, pezate pauses on this server: this version does not apply plans on a server that has been rolled back. pezate status says how to bring the server back to its normal layout."
+.BI "The plan failed (" code ": " reason ") and pezate set this server to go back to the snapshot taken before the plan at the next reboot. Until then, the server still runs the failed change. To finish the rollback, reboot: sudo systemctl reboot. Then run pezate status. After the reboot, pezate pauses on this server: this version does not apply plans on a server that has been rolled back. pezate status says how to bring the server back to its normal layout."
 The reason is given for the codes that have one; for
 .B pk_download_failed
 it is
@@ -541,15 +541,19 @@ or says
 .B "Paths outside the snapshot: not measured yet"
 when the executor reports no measurement.
 Right after that list, under
-.BR "Cannot be checked because of the sandbox; likely outside the restore point" ,
+.BR "Cannot be checked because of the sandbox; a rollback may restore these too, so assume changes made there after the snapshot are lost" ,
 come
 .I /home
 and
 .I /root
 when the executor's own sandbox hides them from it (its unit has
 .BR ProtectHome= ):
-it cannot tell whether a rollback restores them, so they are counted as
-outside the snapshot.
+it cannot tell whether a rollback restores them.
+A rollback restores them when they are in the same subvolume as
+.IR / ,
+and leaves them as they are when they are on another subvolume or file
+system.
+So assume that changes made there after the snapshot are lost.
 Last, under
 .BR "Not checked; may be outside the snapshot and not rolled back" ,
 come places on a file system that may keep its data in the root
@@ -3675,9 +3679,9 @@ of a superseded procedure (see
 is
 .BI "superseded (by " plan_id )
 when the executor names the procedure that replaced it, and that of a
-procedure that failed and that pezate rolled back, waiting for the
-reboot, is
-.BR "awaiting_reboot (rolled back after a failure; reboot to finish)" .
+procedure that failed and that pezate set to roll back to its snapshot,
+waiting for the reboot, is
+.BR "awaiting_reboot (rollback set after a failure; reboot to finish)" .
 .B SUMMARY
 is the executor's summary of the procedure's package steps, or
 .B \-
