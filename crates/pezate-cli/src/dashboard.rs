@@ -43,6 +43,23 @@
 //! `WARN`, `STOP`, `-` for no value) and the pane in use is marked with
 //! `>` before its title.
 //!
+//! On 24 rows the panes have 8 rows (Server and Flow, side by side), 5
+//! (Waiting for approval), 3 (Apply and rollback) and 2 (Recent events).
+//! Flow has one line for each part, with times as `HH:MMZ` (today, UTC)
+//! or `MM-DD HH:MMZ`; a unit that never ran is `-`, one whose result is
+//! not `success` is `STOP`. The two warnings the planner of this version
+//! always gives are not a `WARN`: a `Notes:` line names them
+//! ([`NOTE_WARNINGS`]). Every other warning is shown by its code only,
+//! with `STOP` ([`STOP_WARNINGS`]) before `WARN`, and a line that says
+//! where to read it in full (`pezate status`). When a procedure waiting
+//! for approval does not fit on one row, each has two rows from the
+//! start (its packages on the second) under a one-row header. The chosen
+//! procedure is kept by its id from one read to the next. After a failed
+//! read every pane but Recent events is marked `(not current)` and the
+//! values of the last good read are put under `Values from that read:`;
+//! before any good read the lists say `- no data`, never that nothing
+//! waits.
+//!
 //! Keys: `q`, Ctrl+C, Ctrl+Z and Ctrl+\
 //! end; `r` reads again now; Tab and Shift+Tab move between the panes;
 //! Up, Down (also `k`, `j`), PgUp, PgDn, Home and End (also `g`, `G`)
@@ -111,6 +128,7 @@ const E_ARGUMENT: &str = "dashboard takes no other argument";
 const T_SERVER: &str = "Server";
 const T_FLOW: &str = "Flow";
 const T_WAITING: &str = "Waiting for approval ({n})";
+const T_WAITING_UNREAD: &str = "Waiting for approval";
 const T_APPLY: &str = "Apply and rollback";
 const T_EVENTS: &str = "Recent events (seen by this screen)";
 const T_HELP: &str = "Help";
@@ -124,6 +142,11 @@ const LEGEND: &str = "OK  WARN  STOP  - no data";
 const NOT_READ: &str = "The executor could not be read:";
 const LAST_GOOD: &str = "Last good read: {time}";
 const NEVER_GOOD: &str = "Last good read: none";
+const FROM_THAT_READ: &str = "Values from that read:";
+const DETAILS: &str = "Details: quit and run pezate status";
+const NOTES: &str = "Notes: {names} (see pezate status)";
+const NOTE_NOT_NARROWED: &str = "network not narrowed";
+const NOTE_SENDING: &str = "data goes to an AI";
 const NO_DATA: &str = "- no data";
 const WARNINGS: &str = "Warnings: {n}";
 const CHAIN: &str = "Collector -> Planner -> Executor";
@@ -131,14 +154,18 @@ const COLLECTOR: &str = "Collector";
 const PLANNER: &str = "Planner";
 const EXECUTOR: &str = "Executor";
 const SCANNER: &str = "Scanner";
-const NEWEST_PLAN: &str = "Newest plan: {time}";
-const NO_PLAN_YET: &str = "Newest plan: none";
-const COUNTS: &str = "Waiting: {n}  Applying: {m}";
+const NEWEST_PLAN: &str = "newest {time}";
+const NO_PLAN_YET: &str = "no plan yet";
+const NEXT: &str = "Next:";
+const NEXT_FETCH: &str = "fetch {time}";
+const NEXT_SCAN: &str = "scan {time}";
+const COUNTS: &str = "Waiting: {n} Applying: {m}";
 const H_ID: &str = "ID";
 const H_PACKAGES: &str = "PACKAGES";
 const H_EXPIRES: &str = "EXPIRES";
 const H_STATE: &str = "STATE";
 const NO_WAITING: &str = "Nothing is waiting for approval.";
+const FIRST_FILL: &str = "The first fill usually takes 2 to 3 hours. You can close this screen.";
 const NO_APPLYING: &str = "Nothing is being applied or rolled back.";
 const NO_EVENTS: &str = "No change seen since this screen opened.";
 const EV_NEW: &str = "new plan ({state})";
@@ -148,7 +175,8 @@ const EV_WARN_ON: &str = "warning: {code}";
 const EV_WARN_OFF: &str = "warning cleared: {code}";
 const EV_LOST: &str = "the executor could not be read";
 const EV_BACK: &str = "the executor is read again";
-const OPEN_APPROVE: &str = "To approve it, leave this screen and type:";
+const PACKAGES: &str = "Packages: {summary}";
+const OPEN_APPROVE: &str = "To read it in full and approve it, leave this screen and type:";
 const OPEN_SECOND: &str =
     "It waits for its second stage; to approve that, leave this screen and type:";
 const OPEN_REJECT: &str = "To reject it, type:";
@@ -385,6 +413,101 @@ fn end(s: State) -> bool {
     matches!(s, State::Done | State::RolledBack)
 }
 
+/// The executor's warnings labelled `STOP` on the screen: a procedure
+/// waits for a person after its rollback, or the executor starts no new
+/// procedure until a person acts (each as the executor's answer
+/// documents the code). Every other warning is `WARN`.
+pub const STOP_WARNINGS: &[&str] = &[
+    pezate_ipc::warning::STATE_FROM_NEWER_VERSION,
+    pezate_ipc::warning::STATE_INSIDE_SNAPSHOT,
+    pezate_ipc::warning::STATE_LOCATION_UNKNOWN,
+    pezate_ipc::warning::POLKIT_RULES_NOT_APPLIED,
+    pezate_ipc::warning::POLKIT_RULES_OUTDATED,
+    pezate_ipc::warning::RUNNER_HOST_ID_MISSING,
+    pezate_ipc::warning::RUNNER_HOST_ID_UNTRUSTED,
+    pezate_ipc::warning::SNAPSHOT_NOT_PERMITTED,
+    pezate_ipc::warning::BTRFS_NOT_FOUND,
+    pezate_ipc::warning::ROLLBACK_OUTCOME_UNKNOWN,
+    pezate_ipc::warning::DIFF_MANUAL_RESTORE_NEEDED,
+    pezate_ipc::warning::HOST_ROLLED_BACK_NOT_APPLYING,
+    pezate_ipc::warning::CONSECUTIVE_AUTO_ROLLBACKS,
+];
+
+/// The planner's warnings that this version always gives (the planner's
+/// part of `pezate status`): named in the Flow pane's [`NOTES`] line
+/// with no label, in this order, instead of a `WARN`.
+pub const NOTE_WARNINGS: &[(&str, &str)] = &[
+    (planner::NETWORK_NOT_NARROWED, NOTE_NOT_NARROWED),
+    (planner::SENDING, NOTE_SENDING),
+];
+
+/// The label of one of the executor's warnings.
+fn server_label(code: &str) -> Label {
+    if STOP_WARNINGS.contains(&code) {
+        Label::Stop
+    } else {
+        Label::Warn
+    }
+}
+
+/// A time in the Flow pane: `HH:MMZ` on the day (UTC) of `now`,
+/// `MM-DD HH:MMZ` on another day or when `now` is not known.
+fn short_time(t: i64, now: Option<i64>) -> String {
+    let f = pezate_ipc::utc::format(t);
+    let today = now.is_some_and(|n| n.div_euclid(86_400) == t.div_euclid(86_400));
+    match (f.get(5..10), f.get(11..16)) {
+        (Some(_), Some(hm)) if today => format!("{hm}Z"),
+        (Some(day), Some(hm)) => format!("{day} {hm}Z"),
+        _ => ident(&f),
+    }
+}
+
+/// A unit's last run in the Flow pane, from the words of `pezate
+/// status`'s `Last fetch:` and `Last scan:` lines with [`short_time`]:
+/// `-` when it never ran, `STOP` when its result is not `success`
+/// (also when it never ran: systemd refused its start), `OK` otherwise.
+fn unit_value(
+    u: Option<&units::UnitLast>,
+    idle: Option<&units::FetchIdle>,
+    now: Option<i64>,
+) -> (Label, String) {
+    let Some(u) = u else {
+        return (Label::None, h::UNIT_UNKNOWN.to_string());
+    };
+    if u.running() {
+        let since = u
+            .started
+            .map_or_else(|| "-".to_string(), |t| short_time(t, now));
+        return (Label::Ok, format!("{} {since}", h::UNIT_RUNNING_SINCE));
+    }
+    let result = ident(u.result);
+    let ok = u.result == units::SUCCESS;
+    let Some(t) = u.exited else {
+        return if ok {
+            (Label::None, h::UNIT_NEVER_RAN.to_string())
+        } else {
+            (
+                Label::Stop,
+                format!("{}; {}: {result}", h::UNIT_NEVER_RAN, h::UNIT_NOW),
+            )
+        };
+    };
+    let at = short_time(t, now);
+    let text = match (idle, ok) {
+        (Some(units::FetchIdle::NothingDue), _) => format!("{at} {}", h::UNIT_NOTHING_DUE),
+        (Some(units::FetchIdle::BackingOff(Some(code))), _) => {
+            format!("{at} {} ({})", h::UNIT_BACKING_OFF, ident(code))
+        }
+        (Some(units::FetchIdle::BackingOff(None)), _) => format!("{at} {}", h::UNIT_BACKING_OFF),
+        (None, true) => format!("{at} {result}"),
+        (None, false) if u.result == units::START_LIMIT_HIT => {
+            format!("{at}; {}: {result}", h::UNIT_NOW)
+        }
+        (None, false) => format!("{at} {} ({result})", h::UNIT_FAILED),
+    };
+    (if ok { Label::Ok } else { Label::Stop }, text)
+}
+
 impl Default for Model {
     fn default() -> Model {
         Model::new()
@@ -539,9 +662,15 @@ impl Model {
         self.good.as_ref().and_then(|(s, _)| st::find(s, id).ok())
     }
 
-    /// The lines of the Server pane.
+    /// The lines of the Server pane: the head of `pezate status`, the
+    /// number of the executor's warnings with its label, and the codes of
+    /// the first three, those labelled `STOP` ([`STOP_WARNINGS`]) first,
+    /// then [`DETAILS`]. After a failed read: the error, the time of the
+    /// last good read and, under [`FROM_THAT_READ`], what it gave,
+    /// indented.
     pub fn server_lines(&self) -> Vec<Text> {
         let mut out = Vec::new();
+        let mut indent = "";
         if let Some(e) = &self.failure {
             out.push(Text::own(&format!("{} {}", Label::Stop.text(), NOT_READ)));
             for l in e.lines() {
@@ -551,6 +680,10 @@ impl Model {
                 Some(t) => fill(LAST_GOOD, &[("time", &ident(&pezate_ipc::utc::format(t)))]),
                 None => NEVER_GOOD.to_string(),
             }));
+            if self.good.is_some() {
+                out.push(Text::own(FROM_THAT_READ));
+                indent = "  ";
+            }
         }
         let Some((s, _)) = &self.good else {
             if self.failure.is_none() {
@@ -560,146 +693,175 @@ impl Model {
         };
         let names = |uid: u32| self.names.get(&uid).cloned().flatten();
         for l in st::head_lines(s, &names).lines() {
-            out.push(Text::own(l));
+            out.push(Text::own(&format!("{indent}{l}")));
         }
-        let codes = s.warnings.clone();
-        let label = if codes.is_empty() {
-            Label::Ok
-        } else {
-            Label::Warn
-        };
+        let mut codes: Vec<(Label, &String)> =
+            s.warnings.iter().map(|w| (server_label(w), w)).collect();
+        // STOP first; the order of `status` otherwise.
+        codes.sort_by_key(|(l, _)| *l != Label::Stop);
+        let label = codes.first().map_or(Label::Ok, |(l, _)| *l);
         out.push(Text::own(&format!(
-            "{} {}",
+            "{indent}{} {}",
             label.text(),
             fill(WARNINGS, &[("n", &codes.len().to_string())])
         )));
-        let first: Vec<String> = codes.into_iter().take(3).collect();
-        for l in st::warning_lines_with(&first, st::held_for_review(s)).lines() {
-            out.push(Text::own(&format!("  {l}")));
+        for (l, w) in codes.iter().take(3) {
+            out.push(Text::own(&format!("{indent}  {} {}", l.text(), ident(w))));
+        }
+        if !codes.is_empty() {
+            out.push(Text::own(&format!("{indent}{DETAILS}")));
         }
         out
     }
 
-    /// The lines of the Flow pane.
+    /// The lines of the Flow pane, one for each part (its label, its
+    /// name, its last run or numbers), each followed by its warnings'
+    /// codes; then when the timers next start the fetcher and the
+    /// scanner, [`DETAILS`] when a code was shown, and [`NOTES`] naming
+    /// the planner's warnings of [`NOTE_WARNINGS`] that are given.
     pub fn flow_lines(&self) -> Vec<Text> {
         let local = &self.local;
+        let now = local.now;
         let mut out = vec![Text::own(CHAIN)];
+        let mut codes = false;
         // The collector: the fetcher's last run, then the collector's
         // warnings.
-        let fetch = local.units.fetch.as_ref();
         let cw = local
             .collector
             .as_ref()
             .map_or(&[][..], |c| c.warnings.as_slice());
-        let label = match fetch {
-            None => Label::None,
-            Some(u) if !u.running() && u.exited.is_some() && u.result != "success" => Label::Stop,
-            Some(_) if !cw.is_empty() => Label::Warn,
-            Some(_) => Label::Ok,
+        let (label, value) = unit_value(
+            local.units.fetch.as_ref(),
+            local.units.fetch_idle.as_ref(),
+            now,
+        );
+        let label = match label {
+            Label::Stop => Label::Stop,
+            _ if !cw.is_empty() => Label::Warn,
+            l => l,
         };
         out.push(Text::own(&format!(
-            "{} {}  {}: {}",
+            "{} {}  {value}",
             label.text(),
-            COLLECTOR,
-            h::LAST_FETCH,
-            units::fetch_value(&local.units)
+            COLLECTOR
         )));
         for w in cw {
+            codes = true;
             out.push(Text::own(&format!(
                 "  {} {}",
                 Label::Warn.text(),
                 ident(w.code)
             )));
         }
-        // The planner: the newest procedure, then its warnings.
+        // The planner: the newest procedure, then its warnings but those
+        // of the notes.
+        let notes: Vec<&str> = NOTE_WARNINGS
+            .iter()
+            .filter(|(c, _)| local.planner.iter().any(|w| w.code == *c))
+            .map(|(_, name)| *name)
+            .collect();
+        let pw: Vec<&planner::Warning> = local
+            .planner
+            .iter()
+            .filter(|w| !NOTE_WARNINGS.iter().any(|(c, _)| *c == w.code))
+            .collect();
         let newest = self
             .plans()
             .iter()
-            .filter_map(|p| {
-                let t = p.created_at.as_deref()?;
-                pezate_ipc::utc::parse(t).map(|s| (s, t))
-            })
-            .max_by_key(|(s, _)| *s)
-            .map(|(_, t)| ident(t));
-        let label = match (&self.good, local.planner.is_empty()) {
-            (None, true) => Label::None,
+            .filter_map(|p| pezate_ipc::utc::parse(p.created_at.as_deref()?))
+            .max();
+        let label = match (&self.good, pw.is_empty()) {
             (_, false) => Label::Warn,
+            (None, true) => Label::None,
             (Some(_), true) => Label::Ok,
         };
-        let newest = match newest {
-            Some(t) => fill(NEWEST_PLAN, &[("time", &t)]),
-            None => NO_PLAN_YET.to_string(),
+        let newest = match (newest, &self.good) {
+            (Some(t), _) => fill(NEWEST_PLAN, &[("time", &short_time(t, now))]),
+            (None, Some(_)) => NO_PLAN_YET.to_string(),
+            (None, None) => fill(NEWEST_PLAN, &[("time", "-")]),
         };
         out.push(Text::own(&format!(
             "{} {}  {newest}",
             label.text(),
             PLANNER
         )));
-        for w in &local.planner {
+        for w in pw {
+            codes = true;
             out.push(Text::own(&format!(
                 "  {} {}",
                 Label::Warn.text(),
                 ident(w.code)
             )));
         }
-        // The executor.
+        // The executor: no numbers before a good read.
         let label = match (&self.failure, &self.good) {
             (Some(_), _) => Label::Stop,
             (None, None) => Label::None,
             (None, Some((s, _))) if s.paused => Label::Warn,
             (None, Some(_)) => Label::Ok,
         };
-        let counts = fill(
-            COUNTS,
-            &[
-                ("n", &self.waiting().len().to_string()),
-                (
-                    "m",
-                    &self
-                        .plans()
-                        .iter()
-                        .filter(|p| active(st::shown_state(p, local.now)))
-                        .count()
-                        .to_string(),
-                ),
-            ],
-        );
+        let (n, m) = match &self.good {
+            None => ("-".to_string(), "-".to_string()),
+            Some(_) => (
+                self.waiting().len().to_string(),
+                self.plans()
+                    .iter()
+                    .filter(|p| active(st::shown_state(p, now)))
+                    .count()
+                    .to_string(),
+            ),
+        };
+        let counts = fill(COUNTS, &[("n", &n), ("m", &m)]);
         out.push(Text::own(&format!(
             "{} {}  {counts}",
             label.text(),
             EXECUTOR
         )));
         // The scanner, and when the timers start the next runs.
-        let scan = local.units.scan.as_ref();
-        let label = match scan {
-            None => Label::None,
-            Some(u) if !u.running() && u.exited.is_some() && u.result != "success" => Label::Stop,
-            Some(_) => Label::Ok,
-        };
-        out.push(Text::own(&format!(
-            "{} {}  {}: {}",
-            label.text(),
-            SCANNER,
-            h::LAST_SCAN,
-            units::scan_value(&local.units)
-        )));
-        for l in units::next_lines(&local.units) {
-            out.push(Text::own(&format!("  {l}")));
+        let (label, value) = unit_value(local.units.scan.as_ref(), None, now);
+        out.push(Text::own(&format!("{} {}  {value}", label.text(), SCANNER)));
+        let next: Vec<String> = [
+            (NEXT_FETCH, local.units.next_fetch),
+            (NEXT_SCAN, local.units.next_scan),
+        ]
+        .into_iter()
+        .filter_map(|(t, at)| Some(fill(t, &[("time", &short_time(at?, now))])))
+        .collect();
+        if !next.is_empty() {
+            out.push(Text::own(&format!("{NEXT} {}", next.join("  "))));
+        }
+        if codes {
+            out.push(Text::own(DETAILS));
+        }
+        if !notes.is_empty() {
+            out.push(Text::own(&fill(NOTES, &[("names", &notes.join("; "))])));
         }
         out
     }
 
-    /// The header of the Waiting for approval pane and one line per
-    /// procedure, in the columns ID, PACKAGES, EXPIRES, STATE.
-    /// `None` for the header when nothing waits.
-    pub fn waiting_lines(&self) -> (Option<Text>, Vec<Text>) {
+    /// The Waiting for approval pane for `width` columns (after the
+    /// mark of the chosen procedure): the header rows, and the rows of
+    /// each procedure. When every procedure fits on one row, the columns
+    /// are ID, PACKAGES, EXPIRES and STATE; otherwise each procedure has
+    /// two rows from the start, ID, STATE and EXPIRES under a one-row
+    /// header, then its PACKAGES indented by two, so that no value is
+    /// ever under the heading of another. With nothing waiting, no header
+    /// and one row ([`NO_WAITING`], then [`FIRST_FILL`] while the
+    /// collector's first fill runs); before any good read, [`NO_DATA`].
+    pub fn waiting_rows(&self, width: usize) -> (Vec<Text>, Vec<Vec<Text>>) {
         let now = self.local.now;
+        if self.good.is_none() {
+            return (Vec::new(), vec![vec![Text::own(NO_DATA)]]);
+        }
         let waiting = self.waiting();
         if waiting.is_empty() {
-            return (None, vec![Text::own(NO_WAITING)]);
+            let mut rows = vec![Text::own(NO_WAITING)];
+            if self.first_fill() {
+                rows.extend(Text::own(FIRST_FILL).wrap(width));
+            }
+            return (Vec::new(), vec![rows]);
         }
-        let header = [H_ID, H_PACKAGES, H_EXPIRES, H_STATE].map(str::to_string);
-        let rows: Vec<[String; 4]> = waiting
+        let cells: Vec<[String; 4]> = waiting
             .iter()
             .map(|p| {
                 [
@@ -713,23 +875,51 @@ impl Model {
                 ]
             })
             .collect();
-        let mut widths = header.clone().map(|h| pezate_i18n::width(&h));
-        for r in &rows {
-            for (w, c) in widths.iter_mut().zip(r) {
-                *w = (*w).max(c.len());
-            }
+        let one = [H_ID, H_PACKAGES, H_EXPIRES, H_STATE].map(str::to_string);
+        let one_rows: Vec<Vec<String>> = cells.iter().map(|c| c.to_vec()).collect();
+        let (header, lines) = columns(&one, &one_rows);
+        if lines
+            .iter()
+            .chain([&header])
+            .all(|l| pezate_i18n::width(l) <= width)
+        {
+            return (
+                vec![Text::own(&header)],
+                lines.iter().map(|l| vec![Text::own(l)]).collect(),
+            );
         }
-        let line = |cells: &[String; 4]| {
-            let mut s = String::new();
-            for (i, (c, w)) in cells.iter().zip(widths).enumerate() {
-                s.push_str(c);
-                if i + 1 < cells.len() {
-                    s.push_str(&" ".repeat(w.saturating_sub(pezate_i18n::width(c)) + 2));
+        let two = [H_ID, H_STATE, H_EXPIRES].map(str::to_string);
+        let two_rows: Vec<Vec<String>> = cells
+            .iter()
+            .map(|[id, _, expires, state]| vec![id.clone(), state.clone(), expires.clone()])
+            .collect();
+        let (header, lines) = columns(&two, &two_rows);
+        let plans = lines
+            .iter()
+            .zip(&cells)
+            .map(|(l, c)| {
+                let mut rows = Text::own(l).wrap(width);
+                for r in Text::own(&c[1]).wrap(width.saturating_sub(2)) {
+                    rows.push(Text::own(&format!("  {}", r.as_str())));
                 }
-            }
-            Text::own(&s)
-        };
-        (Some(line(&header)), rows.iter().map(line).collect())
+                rows
+            })
+            .collect();
+        (Text::own(&header).wrap(width), plans)
+    }
+
+    /// Whether the collector's first fill runs ([`crate::status::collector::first_fill`],
+    /// or the line `pezate status` prints before the collector's first
+    /// status file).
+    fn first_fill(&self) -> bool {
+        self.local.collector.as_ref().is_some_and(|c| {
+            !crate::status::collector::first_fill(c).is_empty()
+                || crate::status::collector::first_fill_started_line(
+                    c,
+                    self.local.units.fetch.as_ref(),
+                )
+                .is_some()
+        })
     }
 
     /// One line per procedure on its way: its label, its id, the states
@@ -746,6 +936,9 @@ impl Model {
         const BACK: [State; 3] = [State::RollingBack, State::AwaitingReboot, State::RolledBack];
         const BAR: usize = 12;
         let now = self.local.now;
+        if self.good.is_none() {
+            return vec![Text::own(NO_DATA)];
+        }
         let applying = self.applying();
         if applying.is_empty() {
             return vec![Text::own(NO_APPLYING)];
@@ -804,16 +997,21 @@ impl Model {
             .collect()
     }
 
-    /// What opening `id` shows: the text of `pezate status <plan_id>`,
-    /// then the lines to type.
+    /// What opening `id` shows: [`PACKAGES`] with the SUMMARY of the
+    /// list, the text of `pezate status <plan_id>`, then the lines to
+    /// type.
     fn open_lines(&self, id: &str) -> Vec<Text> {
         let Some(p) = self.plan(id) else {
             return vec![Text::own(OPEN_GONE)];
         };
-        let mut out: Vec<Text> = st::human_one_at(p, self.local.now)
-            .lines()
-            .map(Text::own)
-            .collect();
+        let summary = self
+            .plans()
+            .iter()
+            .find(|l| l.plan_id == p.plan_id)
+            .and_then(|l| l.summary.as_deref())
+            .map_or_else(|| "-".to_string(), ident);
+        let mut out = vec![Text::own(&fill(PACKAGES, &[("summary", &summary)]))];
+        out.extend(st::human_one_at(p, self.local.now).lines().map(Text::own));
         let id = ident(&p.plan_id);
         match st::shown_state(p, self.local.now) {
             State::Pending => {
@@ -834,6 +1032,28 @@ impl Model {
         )));
         out
     }
+}
+
+/// The header and the rows of a table, each cell padded to its
+/// column's width with two spaces between columns (none after the last).
+fn columns(header: &[String], rows: &[Vec<String>]) -> (String, Vec<String>) {
+    let mut widths: Vec<usize> = header.iter().map(|h| pezate_i18n::width(h)).collect();
+    for r in rows {
+        for (w, c) in widths.iter_mut().zip(r) {
+            *w = (*w).max(pezate_i18n::width(c));
+        }
+    }
+    let line = |cells: &[String]| {
+        let mut s = String::new();
+        for (i, (c, w)) in cells.iter().zip(&widths).enumerate() {
+            s.push_str(c);
+            if i + 1 < cells.len() {
+                s.push_str(&" ".repeat(w.saturating_sub(pezate_i18n::width(c)) + 2));
+            }
+        }
+        s
+    };
+    (line(header), rows.iter().map(|r| line(r)).collect())
 }
 
 /// `HH:MM:SSZ` of a time.
@@ -940,6 +1160,7 @@ pub struct App {
     focus: Pane,
     tops: [usize; 5],
     selected: usize,
+    chosen: Option<String>,
     heights: [usize; 5],
     open_height: usize,
 }
@@ -986,6 +1207,7 @@ impl App {
             focus: Pane::Waiting,
             tops: [0; 5],
             selected: 0,
+            chosen: None,
             heights: [1; 5],
             open_height: 1,
         }
@@ -1025,10 +1247,20 @@ impl App {
         };
     }
 
-    /// After a read: keep the choice in range.
+    /// After a read: the same procedure stays chosen, found by its id
+    /// wherever it is now in the list; only when it is no longer waiting
+    /// does the choice stay at its place (or the last one).
     pub fn after_read(&mut self) {
-        let n = self.model.waiting().len();
-        self.selected = self.selected.min(n.saturating_sub(1));
+        let waiting = self.model.waiting();
+        if let Some(i) = self
+            .chosen
+            .as_ref()
+            .and_then(|id| waiting.iter().position(|p| &p.plan_id == id))
+        {
+            self.selected = i;
+        }
+        self.selected = self.selected.min(waiting.len().saturating_sub(1));
+        self.chosen = waiting.get(self.selected).map(|p| p.plan_id.clone());
     }
 
     /// Handle one key.
@@ -1077,6 +1309,7 @@ impl App {
                     Key::End | Key::Char('G') => last,
                     _ => self.selected,
                 };
+                self.chosen = self.selected();
             }
             k => {
                 let h = self.heights[i].max(1);
@@ -1200,11 +1433,11 @@ impl App {
     }
 
     fn heights_for(rows: usize) -> [usize; 4] {
-        // Server and Flow, Waiting, Apply, Events: 5, 5, 4 and 4 rows on
+        // Server and Flow, Waiting, Apply, Events: 8, 5, 3 and 2 rows on
         // 24 rows; more rows are shared out.
         let extra = rows - 24;
         let q = extra / 4;
-        [5 + q, 5 + q, 4 + q, 4 + extra - 3 * q]
+        [8 + q, 5 + q, 3 + q, 2 + extra - 3 * q]
     }
 
     fn render_main(
@@ -1225,7 +1458,7 @@ impl App {
                 t.push_str("> ");
             }
             t.push_str(&text);
-            if stale && pane != Pane::Server && pane != Pane::Events {
+            if stale && pane != Pane::Events {
                 t.push_str(&format!(" ({})", NOT_CURRENT));
             }
             if more {
@@ -1264,44 +1497,44 @@ impl App {
         }
 
         // Waiting for approval: the header stays, the procedures scroll
-        // and the chosen one stays in view.
-        let (header, plans) = self.model.waiting_lines();
-        let n = self.model.waiting().len();
+        // and every row of the chosen one stays in view.
+        let (head_rows, plans) = self.model.waiting_rows(full - 2);
+        let listed = !head_rows.is_empty();
         let mut content = Vec::new();
-        let mut starts = Vec::new();
-        for (i, p) in plans.iter().enumerate() {
-            let mark = if header.is_some() && i == self.selected && self.focus == Pane::Waiting {
+        let mut spans = Vec::new();
+        for (i, rows) in plans.iter().enumerate() {
+            let mark = if listed && i == self.selected && self.focus == Pane::Waiting {
                 "> "
             } else {
                 "  "
             };
-            starts.push(content.len());
-            for (j, r) in p.wrap(full - 2).into_iter().enumerate() {
+            spans.push((content.len(), rows.len()));
+            for (j, r) in rows.iter().enumerate() {
                 let m = if j == 0 { mark } else { "  " };
                 content.push(Text::own(&format!("{m}{}", r.as_str())));
             }
         }
-        let head_rows: Vec<Text> = header
-            .map(|h| {
-                h.wrap(full - 2)
-                    .into_iter()
-                    .map(|r| Text::own(&format!("  {}", r.as_str())))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let head_rows: Vec<Text> = head_rows
+            .iter()
+            .map(|r| Text::own(&format!("  {}", r.as_str())))
+            .collect();
         let body_h = wh.saturating_sub(head_rows.len()).max(1);
         self.heights[Pane::Waiting as usize] = body_h;
         let mut top = self.tops[Pane::Waiting as usize];
-        if let Some(&s) = starts.get(self.selected) {
+        if let (true, Some(&(s, len))) = (listed, spans.get(self.selected)) {
             if s < top {
                 top = s;
-            } else if s >= top + body_h {
-                top = s + 1 - body_h;
+            } else if s + len > top + body_h {
+                top = (s + len).saturating_sub(body_h).min(s);
             }
         }
         top = top.min(content.len().saturating_sub(body_h));
         self.tops[Pane::Waiting as usize] = top;
-        let wtitle = fill(T_WAITING, &[("n", &n.to_string())]);
+        let wtitle = if self.model.good.is_some() {
+            fill(T_WAITING, &[("n", &self.model.waiting().len().to_string())])
+        } else {
+            T_WAITING_UNREAD.to_string()
+        };
         out.push(Text::own(&format!(
             "+{}+",
             border_part(
@@ -1314,7 +1547,10 @@ impl App {
         }
         let shown = wh - head_rows.len().min(wh);
         for (k, r) in window(&content, top, shown).iter().enumerate() {
-            if self.focus == Pane::Waiting && starts.get(self.selected) == Some(&(top + k)) {
+            if listed
+                && self.focus == Pane::Waiting
+                && spans.get(self.selected).map(|(s, _)| *s) == Some(top + k)
+            {
                 let row = out.len();
                 cursor = Some((u16::try_from(row).unwrap_or(0), 2));
             }

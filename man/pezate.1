@@ -5211,22 +5211,45 @@ and
 .B Protection level:
 lines of
 .BR status ,
-who paused, the number of warnings and the first three of them), Flow
-(the collector's last fetch and its warnings, the newest procedure's
-creation time and the planner's warnings, the executor with the numbers
-waiting and being applied, the scanner's last scan and the next runs),
+who paused, the number of warnings and the codes of the first three,
+those labelled
+.B STOP
+first), Flow (one line each for the collector's last fetch, the newest
+procedure's creation time, the executor with the numbers waiting and
+being applied, and the scanner's last scan, each part's warnings by
+their codes under it, and the next runs; a unit that never ran is
+.BR \- ,
+one whose result is not
+.B success
+is
+.BR STOP ),
 Waiting for approval (ID, PACKAGES, EXPIRES and STATE of the
 procedures in
 .B pending
 and
-.BR awaiting_second ),
+.BR awaiting_second ;
+when one of them does not fit on one row, each has two rows, ID, STATE
+and EXPIRES, then its packages),
 Apply and rollback (where each procedure is on its way, with a bar of
 the position only, not of how much is done) and Recent events (the
 changes this screen saw between two reads, kept in memory only), and a
 line of keys.
+Where warnings are shown by their codes, the line
+.B "Details: quit and run pezate status"
+follows.
+The two warnings this version's planner always gives,
+.B planner_network_not_narrowed
+and
+.BR ai_sending ,
+are not labelled
+.BR WARN :
+the line
+.B "Notes: network not narrowed; data goes to an AI (see pezate status)"
+names those given.
 It reads again every 5 seconds, or every
 .B \-\-interval
-seconds, and never begins a read before the one before it ended.
+seconds, and never begins a read before the one before it ended; the
+chosen procedure stays the same one, by its id.
 The frame is ASCII and no colour is used: each state has its label
 .RB ( OK ,
 .BR WARN ,
@@ -5238,7 +5261,14 @@ for no value), and the pane in use has
 before its title.
 When a read fails, the last values stay, marked
 .BR "(not current)" ,
-with the error and the time of the last good read.
+with the error, the time of the last good read and, in Server, the
+line
+.B "Values from that read:"
+before them; before any good read the two lists show
+.BR "\- no data" .
+Opening a procedure shows
+.B Packages:
+with its summary first.
 Every value is escaped as the other commands escape it.
 .IP
 Keys:

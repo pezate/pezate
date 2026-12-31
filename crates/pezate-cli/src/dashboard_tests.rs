@@ -59,6 +59,7 @@ struct Fake {
     most_open: u32,
     reads: i64,
     panic_at: Option<usize>,
+    base: Local,
 }
 
 impl Fake {
@@ -73,6 +74,7 @@ impl Fake {
             most_open: 0,
             reads: 0,
             panic_at: None,
+            base: Local::default(),
         }
     }
 
@@ -114,7 +116,7 @@ impl Source for Fake {
         self.reads += 1;
         Local {
             now: Some(T0 + 5 * self.reads),
-            ..Local::default()
+            ..self.base.clone()
         }
     }
 
@@ -417,7 +419,7 @@ fn without_colour_the_labels_and_marks_say_it_all() {
     }
     let all = last(&tty).join("\n");
     assert!(all.contains("STOP pp-a"), "{all}");
-    assert!(all.contains("WARN Warnings: 1"), "{all}");
+    assert!(all.contains("STOP Warnings: 1"), "{all}");
     assert!(all.contains("OK Executor"), "{all}");
     // The pane in use and the chosen procedure.
     assert!(all.contains("> Waiting for approval (1)"), "{all}");
@@ -580,36 +582,33 @@ fn the_values_are_those_of_status_and_list() {
     assert!(server.iter().any(|l| l.starts_with("Protection level: ")));
     // The executor of this version gives no restore method.
     assert!(!server.iter().any(|l| l.contains("Restore")));
-    assert!(server
-        .iter()
-        .any(|l| l.starts_with("  Warning: polkit_rules_outdated")));
+    // The codes only, then where to read them in full.
+    assert!(server.iter().any(|l| l == "  STOP polkit_rules_outdated"));
+    assert_eq!(
+        server.last().unwrap(),
+        "Details: quit and run pezate status"
+    );
     let flow: Vec<String> = m
         .flow_lines()
         .iter()
         .map(|t| t.as_str().to_string())
         .collect();
-    // The lines `status` prints for the two units.
+    // The words `status` prints for the two units, one line each.
     let units = crate::status::units::human(&Units::default());
-    let fetch = units.lines().next().unwrap();
-    assert!(fetch.starts_with("Last fetch: "), "{units}");
-    assert!(flow.iter().any(|l| l.ends_with(fetch)), "{flow:?}");
-    let scan = units.lines().nth(1).unwrap();
-    assert!(scan.starts_with("Last scan: "), "{units}");
-    assert!(flow.iter().any(|l| l.ends_with(scan)), "{flow:?}");
-    assert!(flow
-        .iter()
-        .any(|l| l.contains("Newest plan: 2027-01-15T07:00:00Z")));
+    assert!(units.starts_with("Last fetch: unknown\nLast scan: unknown\n"));
+    assert!(flow.iter().any(|l| l == "- Collector  unknown"), "{flow:?}");
+    assert!(flow.iter().any(|l| l == "- Scanner  unknown"), "{flow:?}");
+    assert!(
+        flow.iter().any(|l| l == "OK Planner  newest 07:00Z"),
+        "{flow:?}"
+    );
     // The columns hold the list's values.
-    let (header, rows) = m.waiting_lines();
+    let (header, rows) = m.waiting_rows(76);
     assert_eq!(
-        header
-            .unwrap()
-            .as_str()
-            .split_whitespace()
-            .collect::<Vec<_>>(),
+        header[0].as_str().split_whitespace().collect::<Vec<_>>(),
         ["ID", "PACKAGES", "EXPIRES", "STATE"]
     );
-    let one = rows[0].as_str();
+    let one = rows[0][0].as_str();
     for v in [
         "pp-one",
         "1 package: openssl",
@@ -620,18 +619,18 @@ fn the_values_are_those_of_status_and_list() {
     }
     let list = crate::list::human_default_at(&s.plans, Some(T0));
     assert!(list.contains("1 package: openssl"));
-    assert!(rows[1].as_str().contains("awaiting_second"));
+    assert!(rows[1][0].as_str().contains("awaiting_second"));
     // A value neither command has is not made up.
     let mut no_count = s.clone();
     no_count.plans[0].summary = None;
     let mut fake = Fake::one(no_count);
     let mut m = Model::new();
     m.update(read(&mut fake), &fake);
-    let (_, rows) = m.waiting_lines();
+    let (_, rows) = m.waiting_rows(76);
     assert!(
-        rows[0].as_str().starts_with("pp-one  -"),
+        rows[0][0].as_str().starts_with("pp-one  -"),
         "{}",
-        rows[0].as_str()
+        rows[0][0].as_str()
     );
 }
 
@@ -987,4 +986,538 @@ fn the_texts_are_english_and_ascii() {
     for line in HELP_LINES {
         assert!(line.is_ascii(), "{line}");
     }
+}
+
+// Values in the shape the planner and the collector really give.
+
+/// A plan id as the planner makes them: 27 characters.
+const ID_A: &str = "pp-20270115-070000-1a2b3c4d";
+const ID_B: &str = "pp-20270115-060000-5e6f7a8b";
+const ID_C: &str = "pp-20270115-075000-9c0d1e2f";
+const LONG_SUMMARY: &str = "3 packages: linux-modules-extra-6.8.0-51-generic +2";
+
+fn real_plan(id: &str, state: State, summary: &str) -> PlanStatus {
+    let mut p = plan(id, state);
+    p.summary = Some(summary.to_string());
+    p.expires_at = Some("2027-01-18T07:00:00Z".to_string());
+    p
+}
+
+/// A unit that ran and ended at `exited` with `result`.
+fn ran(exited: Option<i64>, result: &'static str) -> units::UnitLast {
+    units::UnitLast {
+        active_state: "inactive",
+        result,
+        started: exited.map(|t| t - 60),
+        exited,
+        left_inactive: None,
+    }
+}
+
+/// A quiet server: both units ran today, their timers are read, and the
+/// planner gives the two warnings this version always gives.
+fn quiet_local() -> Local {
+    Local {
+        units: Units {
+            fetch: Some(ran(Some(T0 - 3540), "success")),
+            scan: Some(ran(Some(T0 - 10_740), "success")),
+            next_fetch: Some(T0 + 1800),
+            next_scan: Some(T0 + 3600),
+            ..Units::default()
+        },
+        planner: vec![
+            planner::Warning {
+                code: planner::SENDING,
+                detail: Some("host ai.example.invalid".to_string()),
+            },
+            planner::Warning {
+                code: planner::NETWORK_NOT_NARROWED,
+                detail: None,
+            },
+        ],
+        ..Local::default()
+    }
+}
+
+/// The rows of `pane` drawn on `rows`: those between its title's border
+/// and the next border, without the frame.
+fn pane_rows(rows: &[Text], title: &str) -> Vec<String> {
+    let start = rows
+        .iter()
+        .position(|r| r.as_str().starts_with('+') && r.as_str().contains(title))
+        .unwrap_or_else(|| panic!("{title}"));
+    rows[start + 1..]
+        .iter()
+        .map(|r| r.as_str())
+        .take_while(|r| !r.starts_with('+'))
+        .map(|r| {
+            r.trim_start_matches("| ")
+                .trim_end_matches('|')
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
+/// The right half of the Server and Flow rows: the Flow pane.
+fn flow_rows(rows: &[Text]) -> Vec<String> {
+    rows[1..9]
+        .iter()
+        .map(|r| {
+            let r = r.as_str();
+            let cut = r[1..].find('|').unwrap() + 1;
+            r[cut + 1..].trim_end_matches('|').trim().to_string()
+        })
+        .collect()
+}
+
+/// The left half of the Server and Flow rows: the Server pane.
+fn server_rows(rows: &[Text]) -> Vec<String> {
+    rows[1..9]
+        .iter()
+        .map(|r| {
+            let r = r.as_str();
+            let cut = r[1..].find('|').unwrap() + 1;
+            r[1..cut].trim().to_string()
+        })
+        .collect()
+}
+
+fn app_after(reads: Vec<Result<ExecStatus, String>>, local: Local) -> (App, Fake) {
+    let n = reads.len();
+    let mut fake = Fake::new(reads);
+    fake.base = local;
+    let mut app = App::new(Model::new());
+    for _ in 0..n {
+        app.model.update(read(&mut fake), &fake);
+        app.after_read();
+    }
+    (app, fake)
+}
+
+fn screen(rows: &[Text]) -> String {
+    rows.iter()
+        .map(|r| r.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn real_ids_long_summaries_and_both_states_fit_two_rows_each() {
+    let s = status(
+        vec![
+            real_plan(ID_A, State::Pending, LONG_SUMMARY),
+            real_plan(ID_B, State::AwaitingSecond, "1 package: openssl"),
+        ],
+        &[],
+    );
+    let (mut app, _) = app_after(vec![Ok(s)], quiet_local());
+    let (rows, cursor) = app.render(BIG, Some(T0));
+    let all = screen(&rows);
+    assert_eq!(rows.len(), 24, "{all}");
+    let pane = pane_rows(&rows, "Waiting for approval (2)");
+    assert_eq!(pane.len(), 5, "{all}");
+    // One header row; then each procedure on two rows: ID, STATE and
+    // EXPIRES, then its packages.
+    assert_eq!(
+        pane[0].split_whitespace().collect::<Vec<_>>(),
+        ["ID", "STATE", "EXPIRES"],
+        "{all}"
+    );
+    let words = |r: &str| r.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        words(&pane[1]),
+        [">", ID_A, "pending", "2027-01-18T07:00:00Z"],
+        "{all}"
+    );
+    assert_eq!(pane[2].trim(), LONG_SUMMARY, "{all}");
+    assert_eq!(
+        words(&pane[3]),
+        [ID_B, "awaiting_second", "2027-01-18T07:00:00Z"],
+        "{all}"
+    );
+    assert_eq!(pane[4].trim(), "1 package: openssl", "{all}");
+    // The states start in one column, under STATE, never alone.
+    let col = pane[0].find("STATE").unwrap();
+    assert_eq!(pane[1].find("pending"), Some(col), "{all}");
+    assert_eq!(pane[3].find("awaiting_second"), Some(col), "{all}");
+    assert!(!all.contains("Waiting for approval (2) (more)"), "{all}");
+    assert_eq!(cursor.map(|c| usize::from(c.0)), Some(11), "{all}");
+    // The second chosen: both its rows are in view, the cursor on its
+    // first.
+    app.key(Key::Down);
+    let (rows, cursor) = app.render(BIG, Some(T0));
+    let all = screen(&rows);
+    let pane = pane_rows(&rows, "Waiting for approval (2)");
+    assert!(
+        pane.iter().any(|r| r.starts_with(&format!("> {ID_B}"))),
+        "{all}"
+    );
+    assert!(
+        pane.iter().any(|r| r.trim() == "1 package: openssl"),
+        "{all}"
+    );
+    let row = usize::from(cursor.unwrap().0);
+    assert!(
+        rows[row].as_str().starts_with(&format!("| > {ID_B}")),
+        "{all}"
+    );
+    // When every procedure fits on one row, one row each.
+    let s = status(
+        vec![
+            plan("pp-one", State::Pending),
+            plan("pp-two", State::AwaitingSecond),
+        ],
+        &[],
+    );
+    let (mut app, _) = app_after(vec![Ok(s)], Local::default());
+    let (rows, _) = app.render(BIG, Some(T0));
+    let pane = pane_rows(&rows, "Waiting for approval (2)");
+    assert_eq!(
+        pane[0].split_whitespace().collect::<Vec<_>>(),
+        ["ID", "PACKAGES", "EXPIRES", "STATE"]
+    );
+    assert!(pane[1].contains("pp-one") && pane[1].ends_with("pending"));
+    assert!(pane[2].contains("pp-two") && pane[2].ends_with("awaiting_second"));
+}
+
+#[test]
+fn a_quiet_flow_shows_every_part_and_names_the_notes() {
+    let s = status(
+        vec![
+            real_plan(ID_A, State::Pending, "1 package: openssl"),
+            real_plan(ID_B, State::Running, "1 package: curl"),
+        ],
+        &[],
+    );
+    let (mut app, _) = app_after(vec![Ok(s.clone())], quiet_local());
+    let (rows, _) = app.render(BIG, Some(T0));
+    let all = screen(&rows);
+    let flow = flow_rows(&rows);
+    assert_eq!(
+        flow,
+        [
+            "Collector -> Planner -> Executor",
+            "OK Collector  07:01Z success",
+            "OK Planner  newest 07:00Z",
+            "OK Executor  Waiting: 1 Applying: 1",
+            "OK Scanner  05:01Z success",
+            "Next: fetch 08:30Z  scan 09:00Z",
+            "Notes: network not narrowed; data",
+            "goes to an AI (see pezate status)",
+        ],
+        "{all}"
+    );
+    assert!(rows[0].as_str().contains("- Flow ---"), "{all}");
+    assert!(!rows[0].as_str().contains("(more)"), "{all}");
+    assert!(!flow.iter().any(|r| r.contains("WARN")), "{all}");
+    // Another warning of the planner is a WARN under it, not a note.
+    let mut local = quiet_local();
+    local.planner.push(planner::Warning {
+        code: planner::KEY_REFUSED,
+        detail: Some("ai_key_unreadable".to_string()),
+    });
+    let (mut app, _) = app_after(vec![Ok(s.clone())], local);
+    let (rows, _) = app.render(BIG, Some(T0));
+    let flow = flow_rows(&rows);
+    assert_eq!(flow[2], "WARN Planner  newest 07:00Z");
+    assert_eq!(flow[3], "WARN ai_key_refused");
+    let m = &app.model;
+    let lines: Vec<String> = m
+        .flow_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert_eq!(
+        &lines[lines.len() - 2..],
+        [
+            "Details: quit and run pezate status",
+            "Notes: network not narrowed; data goes to an AI (see pezate status)",
+        ]
+    );
+    assert!(rows[0].as_str().contains("Flow (more)"));
+    // Only the warnings given are named; none, no line.
+    let mut local = quiet_local();
+    local.planner.retain(|w| w.code == planner::SENDING);
+    let (app, _) = app_after(vec![Ok(s.clone())], local);
+    let lines: Vec<String> = app
+        .model
+        .flow_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert_eq!(
+        lines.last().unwrap(),
+        "Notes: data goes to an AI (see pezate status)"
+    );
+    let mut local = quiet_local();
+    local.planner.clear();
+    let (app, _) = app_after(vec![Ok(s)], local);
+    assert!(!app
+        .model
+        .flow_lines()
+        .iter()
+        .any(|t| t.as_str().starts_with("Notes:")));
+}
+
+#[test]
+fn values_of_an_older_read_are_marked_and_unread_lists_claim_nothing() {
+    // Read, then not.
+    let (mut app, _) = app_after(
+        vec![
+            Ok(waiting_status()),
+            Err("cannot connect to the executor".into()),
+        ],
+        quiet_local(),
+    );
+    let (rows, _) = app.render(BIG, Some(T0));
+    let all = screen(&rows);
+    assert!(rows[0].as_str().contains("Server (not current)"), "{all}");
+    let server = server_rows(&rows);
+    let marked = server.iter().position(|r| r == "Values from that read:");
+    let old = server.iter().position(|r| r == "Executor: running");
+    assert!(marked.is_some() && old.is_some() && marked < old, "{all}");
+    assert_eq!(server[0], "STOP The executor could not be read:");
+    assert!(
+        all.contains("Waiting for approval (2) (not current)"),
+        "{all}"
+    );
+    assert!(app
+        .model
+        .flow_lines()
+        .iter()
+        .any(|t| t.as_str() == "STOP Executor  Waiting: 2 Applying: 0"));
+    // Never read.
+    let (mut app, _) = app_after(
+        vec![Err("cannot connect to the executor".into())],
+        quiet_local(),
+    );
+    let (rows, _) = app.render(BIG, Some(T0));
+    let all = screen(&rows);
+    assert!(!all.contains("Nothing is"), "{all}");
+    assert!(!all.contains("Waiting for approval (0"), "{all}");
+    assert!(all.contains("Waiting for approval (not current)"), "{all}");
+    assert_eq!(
+        pane_rows(&rows, "Waiting for approval")[0].trim(),
+        "- no data"
+    );
+    assert_eq!(pane_rows(&rows, "Apply and rollback")[0], "- no data");
+    assert!(all.contains("Last good read: none"), "{all}");
+    assert!(!all.contains("Values from that read:"), "{all}");
+    let flow: Vec<String> = app
+        .model
+        .flow_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert!(flow.contains(&"STOP Executor  Waiting: - Applying: -".to_string()));
+    assert!(
+        flow.contains(&"- Planner  newest -".to_string()),
+        "{flow:?}"
+    );
+}
+
+#[test]
+fn the_chosen_procedure_is_kept_by_its_id() {
+    let one = |ids: &[&str]| {
+        Ok(status(
+            ids.iter()
+                .map(|id| real_plan(id, State::Pending, "1 package: openssl"))
+                .collect(),
+            &[],
+        ))
+    };
+    let mut fake = Fake::new(vec![
+        one(&[ID_A, ID_B]),
+        one(&[ID_C, ID_A, ID_B]),
+        one(&[ID_C, ID_B]),
+        one(&[ID_C]),
+    ]);
+    let mut app = App::new(Model::new());
+    app.model.update(read(&mut fake), &fake);
+    app.after_read();
+    app.key(Key::Down);
+    assert_eq!(app.selected().as_deref(), Some(ID_B));
+    // One more before it, then one less before it.
+    for _ in 0..2 {
+        app.model.update(read(&mut fake), &fake);
+        app.after_read();
+        assert_eq!(app.selected().as_deref(), Some(ID_B));
+        let (rows, cursor) = app.render(BIG, Some(T0));
+        let row = usize::from(cursor.unwrap().0);
+        assert!(rows[row].as_str().starts_with(&format!("| > {ID_B}")));
+    }
+    // It went away: the one nearest its place.
+    app.model.update(read(&mut fake), &fake);
+    app.after_read();
+    assert_eq!(app.selected().as_deref(), Some(ID_C));
+    assert_eq!(app.key(Key::Enter), Action::Open(ID_C.to_string()));
+}
+
+#[test]
+fn warnings_are_codes_stop_first_with_where_to_read_them() {
+    let s = status(
+        vec![],
+        &[
+            "host_id_cloned",
+            "running_kernel_older",
+            "polkit_rules_outdated",
+        ],
+    );
+    let mut fake = Fake::one(s);
+    let mut m = Model::new();
+    m.update(read(&mut fake), &fake);
+    let server: Vec<String> = m
+        .server_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    let at = server.iter().position(|l| l == "STOP Warnings: 3").unwrap();
+    assert_eq!(
+        &server[at..],
+        [
+            "STOP Warnings: 3",
+            "  STOP polkit_rules_outdated",
+            "  WARN host_id_cloned",
+            "  WARN running_kernel_older",
+            "Details: quit and run pezate status",
+        ]
+    );
+    // Only WARN ones: the count is WARN; none: OK and no Details.
+    let mut fake = Fake::one(status(vec![], &["host_id_cloned"]));
+    let mut m = Model::new();
+    m.update(read(&mut fake), &fake);
+    let server: Vec<String> = m
+        .server_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert!(
+        server.contains(&"WARN Warnings: 1".to_string()),
+        "{server:?}"
+    );
+    let mut fake = Fake::one(status(vec![], &[]));
+    let mut m = Model::new();
+    m.update(read(&mut fake), &fake);
+    let server: Vec<String> = m
+        .server_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert_eq!(server.last().unwrap(), "OK Warnings: 0");
+    // The collector's warnings are codes too, then the Details line.
+    let mut local = quiet_local();
+    local.collector = Some(crate::status::collector::Collector {
+        status: None,
+        warnings: vec![crate::status::collector::CollectorWarning {
+            code: crate::status::collector::FEED_FIRST_FILL,
+            source: Some("debian".to_string()),
+            detail: None,
+            fill: None,
+        }],
+        now: Some(T0),
+    });
+    let (mut app, _) = app_after(vec![Ok(status(vec![], &[]))], local);
+    let lines: Vec<String> = app
+        .model
+        .flow_lines()
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    assert_eq!(lines[1], "WARN Collector  07:01Z success");
+    assert_eq!(lines[2], "  WARN feed_first_fill_in_progress");
+    assert!(lines.contains(&"Details: quit and run pezate status".to_string()));
+    // While the first fill runs, the empty list says how long it takes.
+    let (rows, _) = app.render(BIG, Some(T0));
+    let pane = pane_rows(&rows, "Waiting for approval (0)")
+        .iter()
+        .map(|r| r.trim().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        pane.starts_with("Nothing is waiting for approval."),
+        "{pane}"
+    );
+    assert!(
+        pane.contains("The first fill usually takes 2 to 3 hours. You can close this screen."),
+        "{pane}"
+    );
+    let (mut app, _) = app_after(vec![Ok(status(vec![], &[]))], quiet_local());
+    let (rows, _) = app.render(BIG, Some(T0));
+    let pane = pane_rows(&rows, "Waiting for approval (0)").join(" ");
+    assert!(!pane.contains("first fill"), "{pane}");
+}
+
+#[test]
+fn an_open_procedure_says_its_packages_and_what_approve_does() {
+    let s = status(
+        vec![real_plan(ID_A, State::Pending, "1 package: openssl")],
+        &[],
+    );
+    let (mut app, _) = app_after(vec![Ok(s)], Local::default());
+    app.open(ID_A.to_string());
+    let (rows, _) = app.render(BIG, Some(T0));
+    let all = screen(&rows);
+    assert!(
+        rows[1]
+            .as_str()
+            .starts_with("| Packages: 1 package: openssl "),
+        "{all}"
+    );
+    let lines: Vec<&str> = rows
+        .iter()
+        .map(|r| r.as_str().trim_end_matches('|').trim_end())
+        .collect();
+    let at = lines
+        .iter()
+        .position(|l| *l == "| To read it in full and approve it, leave this screen and type:")
+        .unwrap_or_else(|| panic!("{all}"));
+    assert_eq!(lines[at + 1], format!("|     pezate approve {ID_A}"));
+}
+
+#[test]
+fn a_unit_that_never_ran_is_no_value_and_a_failure_is_stop() {
+    let line = |u: Option<units::UnitLast>| {
+        let local = Local {
+            units: Units {
+                fetch: u,
+                scan: u,
+                ..Units::default()
+            },
+            ..Local::default()
+        };
+        let (app, _) = app_after(vec![Ok(status(vec![], &[]))], local);
+        let lines: Vec<String> = app
+            .model
+            .flow_lines()
+            .iter()
+            .map(|t| t.as_str().to_string())
+            .collect();
+        (lines[1].clone(), lines[4].clone())
+    };
+    assert_eq!(
+        line(Some(ran(None, "success"))),
+        (
+            "- Collector  never ran".to_string(),
+            "- Scanner  never ran".to_string()
+        )
+    );
+    let (c, s) = line(Some(ran(None, "start-limit-hit")));
+    assert_eq!(c, "STOP Collector  never ran; now: start-limit-hit");
+    assert_eq!(s, "STOP Scanner  never ran; now: start-limit-hit");
+    let (c, _) = line(Some(ran(Some(T0 - 86_400), "exit-code")));
+    assert_eq!(c, "STOP Collector  01-14 08:00Z failed (exit-code)");
+    let (c, _) = line(Some(ran(Some(T0 - 60), "start-limit-hit")));
+    assert_eq!(c, "STOP Collector  07:59Z; now: start-limit-hit");
+    let running = units::UnitLast {
+        active_state: "activating",
+        result: "success",
+        started: Some(T0 - 600),
+        exited: None,
+        left_inactive: None,
+    };
+    let (c, _) = line(Some(running));
+    assert_eq!(c, "OK Collector  running since 07:50Z");
+    let (c, _) = line(None);
+    assert_eq!(c, "- Collector  unknown");
 }
