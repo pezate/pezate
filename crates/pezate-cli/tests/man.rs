@@ -1165,6 +1165,16 @@ fn the_plan_expiry_is_documented() {
     // The header as the page writes it, two escaped spaces apart.
     let header = pezate_cli::list::HEADER.join("\\ \\ ");
     assert!(PAGE.contains(&format!(".BR {header} ,")), "{header}");
+    // The column shows the time only while it still matters.
+    let read = commands.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        read.contains(
+            "EXPIRES is shown only for plans that can still be approved or applied; \
+             --json always has the value."
+        ),
+        "{read}"
+    );
+    assert!(!read.contains("expires_at), in every state"), "{read}");
 }
 
 /// The lines of the timers' next starts are documented as printed,

@@ -3715,9 +3715,13 @@ when neither is a UTC time, it is
 .B EXPIRES
 is the procedure's expiry
 .RB ( expires_at ),
-in every state, as the executor gives it;
+as the executor gives it;
 .B \-
 from an older executor and when it is not a UTC time.
+.B EXPIRES
+is shown only for plans that can still be approved or applied;
+.B \-\-json
+always has the value.
 .B STATE
 of a superseded procedure (see
 .BR status )

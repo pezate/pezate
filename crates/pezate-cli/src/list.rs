@@ -12,15 +12,17 @@
 //! ```text
 //! PLAN_ID  STATE    CREATED               EXPIRES               SUMMARY
 //! pp-1     pending  2026-11-21T03:00:00Z  2026-11-22T03:00:00Z  1 package: openssl
-//! pp-2     done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2
+//! pp-2     done     2026-11-20T03:00:00Z  -                     3 packages: curl +2
 //! ```
 //!
 //! - `CREATED` is the procedure's `created_at`; when the executor gave none
 //!   (an older executor) it is the approval time followed by ` (approved)`;
 //!   `-` when neither is a UTC time.
 //! - `EXPIRES` is the procedure's `expires_at` as the executor gave it,
-//!   in every state; `-` from an older executor and when it is not a UTC
-//!   time.
+//!   only while the procedure can still be approved or applied (shown as
+//!   `pending`, `awaiting_second` or `approved`, see [`expiry_matters`]);
+//!   `-` in every other state, from an older executor and when it is not
+//!   a UTC time. `--json` always has the value.
 //! - `SUMMARY` is the executor's fixed-form summary of the package steps
 //!   (`no package steps`, `1 package: <name>`, `<n> packages: <name>
 //!   +<n-1>`, or `1 package` / `<n> packages` when the name was not a
@@ -136,8 +138,24 @@ fn time_text(p: &PlanStatus) -> String {
     }
 }
 
-/// The expiry column: the procedure's expiry, else `-`.
-fn expires_text(p: &PlanStatus) -> String {
+/// Whether the expiry of a procedure shown in `state` still matters:
+/// it can still be approved (`pending`, `awaiting_second`) or applied
+/// (`approved`). These are the states that become `expired` once the
+/// expiry passes ([`crate::status::shown_state`]); in any other state
+/// the time no longer limits anything.
+pub fn expiry_matters(state: State) -> bool {
+    matches!(
+        state,
+        State::Pending | State::AwaitingSecond | State::Approved
+    )
+}
+
+/// The expiry column: the procedure's expiry while it can still be
+/// approved or applied as shown at `now` ([`expiry_matters`]), else `-`.
+fn expires_text(p: &PlanStatus, now: Option<i64>) -> String {
+    if !expiry_matters(crate::status::shown_state(p, now)) {
+        return "-".to_string();
+    }
     match p
         .expires_at
         .as_deref()
@@ -219,7 +237,7 @@ pub fn human_at(plans: &[PlanStatus], now: Option<i64>) -> String {
                 ident(&p.plan_id),
                 state_text(p, now),
                 time_text(p),
-                expires_text(p),
+                expires_text(p, now),
                 p.summary.as_deref().map_or_else(|| "-".to_string(), ident),
             ]
         })

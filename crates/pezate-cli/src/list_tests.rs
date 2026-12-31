@@ -7,8 +7,8 @@ use pezate_ipc::{PlanStatus, State};
 use serde_json::{json, Value};
 
 use super::{
-    human, human_at, human_default, human_default_at, json as list_json, parse_state, select,
-    HEADER, NO_PLANS, STATE_NAMES,
+    expiry_matters, human, human_at, human_default, human_default_at, json as list_json,
+    parse_state, select, HEADER, NO_PLANS, STATE_NAMES,
 };
 
 const HASH: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -49,7 +49,7 @@ fn text_has_a_header_and_one_padded_line_per_plan() {
         t,
         "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
          pp-1       pending  2026-11-21T03:00:00Z  2099-11-22T03:00:00Z  1 package: openssl\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n"
+         pp-long-2  done     2026-11-20T03:00:00Z  -                     3 packages: curl +2\n"
     );
     assert_eq!(
         HEADER,
@@ -173,7 +173,7 @@ fn irreversible_plans_are_listed_apart() {
         t,
         "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
          pp-1       pending  2026-11-21T03:00:00Z  2099-11-22T03:00:00Z  1 package: openssl\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  -                     3 packages: curl +2\n\
          Depth-A (irreversible apply): 1 (restore_disabled_by_admin)\n\
          Restore points are turned off on this host (snapshot.backend = \"none\"), so pezate takes no restore point and cannot roll this change back. If it goes wrong, recovering the host is up to you; pezate is provided without warranty (Apache License 2.0, sections 7 and 8).\n\
          pp-3       pending  2026-11-22T03:00:00Z  -                     1 package: nginx\n"
@@ -251,7 +251,7 @@ fn without_a_state_the_superseded_plans_are_only_counted() {
         human_default(&all),
         "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
          pp-1       pending  2026-11-21T03:00:00Z  2099-11-22T03:00:00Z  1 package: openssl\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  -                     3 packages: curl +2\n\
          superseded: 3 (pezate list --state superseded)\n"
     );
     // None superseded: the same as every procedure.
@@ -288,7 +288,7 @@ fn a_plan_past_its_expiry_shows_as_expired_and_is_hidden() {
     assert_eq!(
         human_default_at(&all, now),
         "PLAN_ID    STATE    CREATED               EXPIRES               SUMMARY\n\
-         pp-long-2  done     2026-11-20T03:00:00Z  2026-11-21T03:00:00Z  3 packages: curl +2\n\
+         pp-long-2  done     2026-11-20T03:00:00Z  -                     3 packages: curl +2\n\
          pp-3       pending  -                     2026-12-20T03:00:00Z  -\n\
          superseded: 1, expired: 2 (pezate list --state <state>)\n"
     );
@@ -309,9 +309,10 @@ fn a_plan_past_its_expiry_shows_as_expired_and_is_hidden() {
     assert!(human_at(&all, None).contains("pp-1       pending  "));
 }
 
-/// The expiry column shows the executor's `expires_at` in every state,
-/// `-` when it is missing or not a UTC time, and every value escaped;
-/// the JSON has the same value or null.
+/// The expiry column shows the executor's `expires_at` while the
+/// procedure can still be approved or applied, `-` when it is missing or
+/// not a UTC time, and every value escaped; the JSON has the same value
+/// or null.
 #[test]
 fn the_expiry_column_is_the_executors_expiry() {
     let p = vec![
@@ -323,7 +324,7 @@ fn the_expiry_column_is_the_executors_expiry() {
             expires_at: Some("2026-12-30 03:00\u{1b}[2J".into()),
             ..plan("pp-2", State::Pending)
         },
-        plan("pp-3", State::Done),
+        plan("pp-3", State::Pending),
     ];
     let t = human(&p);
     let lines: Vec<&str> = t.lines().collect();
@@ -339,9 +340,94 @@ fn the_expiry_column_is_the_executors_expiry() {
         lines[2],
         "pp-2     pending          -        -                     -"
     );
+    assert_eq!(
+        lines[3],
+        "pp-3     pending          -        -                     -"
+    );
     assert!(!t.contains('\u{1b}'), "{t}");
     let v = list_json(&p);
     assert_eq!(v["plans"][0]["expires_at"], "2099-12-30T03:00:00Z");
     assert_eq!(v["plans"][1]["expires_at"], Value::Null);
     assert_eq!(v["plans"][2]["expires_at"], Value::Null);
+}
+
+const LATER: &str = "2099-12-30T03:00:00Z";
+
+/// The EXPIRES cell of one procedure in `state` with a readable expiry
+/// in the future, and its `expires_at` in the JSON.
+fn expires_cell(state: State) -> (String, Value) {
+    let p = vec![PlanStatus {
+        expires_at: Some(LATER.into()),
+        ..plan("pp-1", state)
+    }];
+    let t = human_at(&p, pezate_ipc::utc::parse("2026-12-19T00:00:00Z"));
+    let row = t.lines().nth(1).unwrap().to_string();
+    let cell = row.split_whitespace().nth(3).unwrap().to_string();
+    (cell, list_json(&p)["plans"][0]["expires_at"].clone())
+}
+
+/// A procedure that can still be approved (`pending`, `awaiting_second`)
+/// or applied (`approved`) shows its expiry.
+#[test]
+fn the_expiry_is_shown_while_a_plan_can_be_approved_or_applied() {
+    for s in [State::Pending, State::AwaitingSecond, State::Approved] {
+        assert!(expiry_matters(s), "{s:?}");
+        assert_eq!(expires_cell(s), (LATER.to_string(), json!(LATER)), "{s:?}");
+    }
+}
+
+/// A procedure that is running, applied or being rolled back shows `-`;
+/// the JSON still has the value.
+#[test]
+fn the_expiry_is_a_dash_once_a_plan_is_running_or_applied() {
+    for s in [
+        State::Running,
+        State::Verifying,
+        State::Done,
+        State::RollingBack,
+        State::RolledBack,
+        State::AwaitingReboot,
+        State::NeedsAttention,
+    ] {
+        assert!(!expiry_matters(s), "{s:?}");
+        assert_eq!(expires_cell(s), ("-".to_string(), json!(LATER)), "{s:?}");
+    }
+}
+
+/// A procedure that can no longer be approved shows `-`: rejected,
+/// expired, invalid or superseded, and a waiting one shown as `expired`
+/// past its expiry; the JSON still has the value.
+#[test]
+fn the_expiry_is_a_dash_once_a_plan_can_no_longer_be_approved() {
+    for s in [
+        State::Rejected,
+        State::Expired,
+        State::Invalid,
+        State::Superseded,
+    ] {
+        assert!(!expiry_matters(s), "{s:?}");
+        assert_eq!(expires_cell(s), ("-".to_string(), json!(LATER)), "{s:?}");
+    }
+    let past = "2026-12-18T03:00:00Z";
+    let p = vec![PlanStatus {
+        expires_at: Some(past.into()),
+        ..plan("pp-1", State::Approved)
+    }];
+    let t = human_at(&p, pezate_ipc::utc::parse("2026-12-19T00:00:00Z"));
+    assert!(t.contains("pp-1     expired  -        -"), "{t}");
+    assert!(!t.contains(past), "{t}");
+    assert_eq!(list_json(&p)["plans"][0]["expires_at"], past);
+    // Without a clock the waiting procedure still shows its expiry.
+    assert!(human_at(&p, None).contains(past));
+}
+
+/// Every state name is in exactly one of the groups above.
+#[test]
+fn every_state_is_in_one_expiry_group() {
+    let shown: Vec<&str> = STATE_NAMES
+        .iter()
+        .copied()
+        .filter(|n| expiry_matters(parse_state(n).unwrap()))
+        .collect();
+    assert_eq!(shown, ["pending", "awaiting_second", "approved"]);
 }
