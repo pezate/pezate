@@ -5,13 +5,13 @@
       "paths_present": [
         "show-text:not-planned-headings=1",
         "show-text:not-planned-heading",
-        "show-text:not-planned-blank-before",
         "show-text:not-planned-lead",
         "show-text:not-planned-line:scenario-synth-b:1",
         "show-text:not-planned-lines=1",
         "show-text:not-planned-where",
         "show-text:not-planned-after-steps",
-        "show-text:not-planned-before-claims",
+        "show-text:not-planned-under-claims",
+        "show-text:not-planned-after-cves",
         "show-text:not-planned-before-ai",
         "show-text:not-planned-no-ai-text",
         "show-text:ai-text-shown",
@@ -24,6 +24,7 @@
       ],
       "paths_absent": [
         "show-text:not-planned-absent",
+        "show-text:not-planned-old-heading",
         "show-text:not-planned-line:scenario-synth-a:*",
         "show-text:not-planned-more=*",
         "show-json:not-planned-absent",
@@ -111,7 +112,8 @@
   ],
   "audit_chains": true,
   "approve_screen_contains": [
-    "== Affected packages not in this plan ==",
+    "Affected packages not in this plan (computed by the planner, not checked by the host):",
+    "== Claims from the planner (checked by the planner only) ==",
     "pezate found these packages affected by vulnerabilities that have a fix. This plan does not update them, so they stay vulnerable after it runs.",
     "  scenario-synth-b  open CVEs: 1",
     "The full list is in the planner's audit log (event affected_not_planned). As root: grep affected_not_planned /var/lib/pezate/audit.jsonl"

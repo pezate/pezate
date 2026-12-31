@@ -2,7 +2,7 @@
   "schema": "pezate-scenario-expect/1",
   "outcomes": [
     {
-      "label": "real copy ingested; first-fill line shown midway; no kernel notice left out; the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the facts heading of pezate show, in the signed procedure, and the collector warning in pezate status)",
+      "label": "real copy ingested; first-fill line shown midway; no kernel notice left out; the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the heading of the planner's claims in pezate show, not among the facts, in the signed procedure, and the collector warning in pezate status)",
       "phases": {
         "after_real_osv_fill": {
           "state": "checked",
@@ -125,6 +125,7 @@
             "upstream-old:show-rc=0",
             "upstream-old:show-line=no",
             "upstream-old:show-line-under-facts=no",
+            "upstream-old:show-line-under-claims=no",
             "upstream-old:in-signed-plan=no",
             "upstream-old:status-warning=no"
           ],
@@ -152,7 +153,8 @@
             "old-plan:submit-rc=0",
             "upstream-old:show-rc=0",
             "upstream-old:show-line=yes",
-            "upstream-old:show-line-under-facts=yes",
+            "upstream-old:show-line-under-facts=no",
+            "upstream-old:show-line-under-claims=yes",
             "upstream-old:show-hours=96",
             "upstream-old:in-signed-plan=yes",
             "upstream-old:status-warning=yes",
@@ -172,7 +174,7 @@
       }
     },
     {
-      "label": "real copy ingested; first-fill line shown midway; kernel notices over 1024 CVEs left out and told (audit count equal to the recount, ids in the audit log and journal, count and code in pezate status, the kernel warning at its top and in its JSON with the kernel recount); the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the facts heading of pezate show, in the signed procedure, and the collector warning in pezate status)",
+      "label": "real copy ingested; first-fill line shown midway; kernel notices over 1024 CVEs left out and told (audit count equal to the recount, ids in the audit log and journal, count and code in pezate status, the kernel warning at its top and in its JSON with the kernel recount); the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the heading of the planner's claims in pezate show, not among the facts, in the signed procedure, and the collector warning in pezate status)",
       "phases": {
         "after_real_osv_fill": {
           "state": "checked",
@@ -303,6 +305,7 @@
             "upstream-old:show-rc=0",
             "upstream-old:show-line=no",
             "upstream-old:show-line-under-facts=no",
+            "upstream-old:show-line-under-claims=no",
             "upstream-old:in-signed-plan=no",
             "upstream-old:status-warning=no"
           ],
@@ -330,7 +333,8 @@
             "old-plan:submit-rc=0",
             "upstream-old:show-rc=0",
             "upstream-old:show-line=yes",
-            "upstream-old:show-line-under-facts=yes",
+            "upstream-old:show-line-under-facts=no",
+            "upstream-old:show-line-under-claims=yes",
             "upstream-old:show-hours=96",
             "upstream-old:in-signed-plan=yes",
             "upstream-old:status-warning=yes",
@@ -350,7 +354,7 @@
       }
     },
     {
-      "label": "real copy ingested; first-fill line shown midway; notices over 1024 CVEs left out and told, none of them for a Linux kernel package (audit count equal to the recount, kernel recount 0, no kernel warning in pezate status or its JSON); the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the facts heading of pezate show, in the signed procedure, and the collector warning in pezate status)",
+      "label": "real copy ingested; first-fill line shown midway; notices over 1024 CVEs left out and told, none of them for a Linux kernel package (audit count equal to the recount, kernel recount 0, no kernel warning in pezate status or its JSON); the new notice gives a plan and its notification; with the index time moved past the upstream-old limit, the next plan carries the upstream-old mark (first line under the heading of the planner's claims in pezate show, not among the facts, in the signed procedure, and the collector warning in pezate status)",
       "phases": {
         "after_real_osv_fill": {
           "state": "checked",
@@ -478,6 +482,7 @@
             "upstream-old:show-rc=0",
             "upstream-old:show-line=no",
             "upstream-old:show-line-under-facts=no",
+            "upstream-old:show-line-under-claims=no",
             "upstream-old:in-signed-plan=no",
             "upstream-old:status-warning=no"
           ],
@@ -505,7 +510,8 @@
             "old-plan:submit-rc=0",
             "upstream-old:show-rc=0",
             "upstream-old:show-line=yes",
-            "upstream-old:show-line-under-facts=yes",
+            "upstream-old:show-line-under-facts=no",
+            "upstream-old:show-line-under-claims=yes",
             "upstream-old:show-hours=96",
             "upstream-old:in-signed-plan=yes",
             "upstream-old:status-warning=yes",

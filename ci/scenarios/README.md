@@ -1394,7 +1394,8 @@ on the real records:
   made while the index was fresh (`real-osv-new` set the index time to
   that of the new notice), so the fixed `Warning: osv_upstream_old: ...`
   line is not there (`upstream-old:show-line=no`,
-  `upstream-old:show-line-under-facts=no`), the stored procedure has no
+  `upstream-old:show-line-under-facts=no`,
+  `upstream-old:show-line-under-claims=no`), the stored procedure has no
   `osv_upstream_old_hours` (`upstream-old:in-signed-plan=no`) and
   `pezate status --json` has no such collector warning
   (`upstream-old:status-warning=no`).
@@ -1407,8 +1408,11 @@ on the real records:
   has `osv_upstream_old` with no `osv_fallback` (the USN database is
   off). Then a second plan, `pp-20261122-0002`, is made and submitted as
   in `plan` while the first still waits for approval, and the same
-  `pezate show` checks now require the line first under the facts
-  heading with 96 hours, `osv_upstream_old_hours` in the signed
+  `pezate show` checks now require the line first under the heading of
+  the planner's claims (`== Claims from the planner (checked by the
+  planner only) ==`, `upstream-old:show-line-under-claims=yes`) and not
+  under the facts heading (`upstream-old:show-line-under-facts=no`: the
+  planner computed the mark, not pezate) with 96 hours, `osv_upstream_old_hours` in the signed
   procedure, and the collector warning in `pezate status --json`.
 
 Memory: while `pezated-collect.service` and `pezated-plan.service` run
@@ -1429,7 +1433,7 @@ The markers are listed above `real_osv_dir` in `lib/guest.sh`.
 
 | case | expected now |
 |---|---|
-| `r01-ub24-osv-snapshot` | 1000 of 8524 midway: no feed, collector exit 4, the first-fill line in `pezate status`; complete: the feed written from the real records, exit 0, no first-fill warning; kernel notices over 1024 CVEs either kept, or left out with the count in the audit log equal to the recount, their ids in the audit log and the journal, and the count with `too_many_cves` in `pezate status`, with one `Skipped notices:` line saying where the IDs are (`status-text:skipped-where-line=1`; 0 when none was left out; whether an ID itself is on the status text stays recorded only, `status-text:skipped-ids-shown`); when any record left out names a Linux kernel package (`linux` or `linux-*`, recounted in the VM as the collector counts them, `real-osv:skipped-kernel-recount`), the line `Collector warning: kernel_notices_skipped: ... (ubuntu-usn: <n>)` at the top of `pezate status` after only the preview heading and planner warnings, the `kernel_notices_skipped` entry of `collector_warnings` in `pezate status --json`, the audit event's `kernel` and `last_import.kernel_skipped`, each equal to the kernel recount; when none was left out, or those left out name no kernel package (kernel recount 0, a third outcome with the skipped count still equal to the recount and the `Skipped notices:` line present), no such line or entry and no `last_import.kernel_skipped`); the new notice gives a submitted plan, and `awaiting_approval` reaches the journal from the executor and the notifier; that plan, made from a fresh index, has no `osv_upstream_old` mark; with only the index time moved 96 hours back, the collector says `upstream_old` and a second plan carries the mark (the fixed line first under the facts heading of `pezate show`, `osv_upstream_old_hours` in the signed procedure, the collector warning in `pezate status --json`); no OOM kill of `pezated-collect.service`, `pezate-fetch.service` or `pezated-plan.service` (`mem:<unit>:oom=no`), and the memory peak of the collector and the planner, sampled from their cgroup while they run, below `MemoryMax` (`mem:<unit>:peak-sampled-under-max=yes`; the bytes, `mem:<unit>:peak-sampled`, and the feed size against the 32 MiB cap, `real-osv:feed-bytes`, `real-osv:feed-under-cap`, recorded only, also in `mem-peaks.txt`) |
+| `r01-ub24-osv-snapshot` | 1000 of 8524 midway: no feed, collector exit 4, the first-fill line in `pezate status`; complete: the feed written from the real records, exit 0, no first-fill warning; kernel notices over 1024 CVEs either kept, or left out with the count in the audit log equal to the recount, their ids in the audit log and the journal, and the count with `too_many_cves` in `pezate status`, with one `Skipped notices:` line saying where the IDs are (`status-text:skipped-where-line=1`; 0 when none was left out; whether an ID itself is on the status text stays recorded only, `status-text:skipped-ids-shown`); when any record left out names a Linux kernel package (`linux` or `linux-*`, recounted in the VM as the collector counts them, `real-osv:skipped-kernel-recount`), the line `Collector warning: kernel_notices_skipped: ... (ubuntu-usn: <n>)` at the top of `pezate status` after only the preview heading and planner warnings, the `kernel_notices_skipped` entry of `collector_warnings` in `pezate status --json`, the audit event's `kernel` and `last_import.kernel_skipped`, each equal to the kernel recount; when none was left out, or those left out name no kernel package (kernel recount 0, a third outcome with the skipped count still equal to the recount and the `Skipped notices:` line present), no such line or entry and no `last_import.kernel_skipped`); the new notice gives a submitted plan, and `awaiting_approval` reaches the journal from the executor and the notifier; that plan, made from a fresh index, has no `osv_upstream_old` mark; with only the index time moved 96 hours back, the collector says `upstream_old` and a second plan carries the mark (the fixed line first under the heading of the planner's claims in `pezate show`, not among the facts, `osv_upstream_old_hours` in the signed procedure, the collector warning in `pezate status --json`); no OOM kill of `pezated-collect.service`, `pezate-fetch.service` or `pezated-plan.service` (`mem:<unit>:oom=no`), and the memory peak of the collector and the planner, sampled from their cgroup while they run, below `MemoryMax` (`mem:<unit>:peak-sampled-under-max=yes`; the bytes, `mem:<unit>:peak-sampled`, and the feed size against the 32 MiB cap, `real-osv:feed-bytes`, `real-osv:feed-under-cap`, recorded only, also in `mem-peaks.txt`) |
 
 ### Configuration file contents never reach the model (p05)
 
@@ -2979,18 +2983,23 @@ passes with shape `polkitd`.
 The planner works out, from its facts and the plan's steps and never from
 the answer's text, which affected packages no upgrade step covers, and
 writes them into the signed procedure as `affected_not_planned`. `pezate
-show` and `pezate approve` print the fixed section
-`== Affected packages not in this plan ==` below the steps and above the
-planner's claims, one `  <name>  open CVEs: <n>` line per listed package.
+show` and `pezate approve` print them as one of the planner's claims:
+under the heading `== Claims from the planner (checked by the planner
+only) ==`, after the CVEs the plan says it fixes, the fixed line
+`Affected packages not in this plan (computed by the planner, not
+checked by the host):` (no heading of its own), then one
+`  <name>  open CVEs: <n>` line per listed package.
 
 - `TEST_REPO=synthetic-two-update` installs `scenario-synth-a` 1.0 and
   `scenario-synth-b` 1.0 and then offers 1.1 of both, with no dependency
   between them. The cases' notice names both with the fixed version 1.1;
   `scenario-synth-b`'s versions are written out in the case's files.
-- The `not-planned` phase records, in `after_not_planned`, the section as
-  `pezate show` prints it (`show-text:not-planned-*`: heading, blank line
-  above, lead, each package line, `and <k> more`, the last line, and its
-  place against `Steps:`, the planner's claims and the AI's explanation),
+- The `not-planned` phase records, in `after_not_planned`, the list as
+  `pezate show` prints it (`show-text:not-planned-*`: the line that names
+  it, the lead, each package line, `and <k> more`, the last line, and its
+  place: below `Steps:`, under the heading of the planner's claims after
+  the CVEs, above the AI's explanation; `not-planned-old-heading` when
+  the former heading `== Affected packages not in this plan ==` is seen),
   what `pezate show --json` carries (`show-json:warning=<code>`,
   `show-json:not-planned-total=<n>`, `show-json:not-planned-pkg=<name>:<n>`,
   `show-json:not-planned-absent`) and the planner's audit events of the
@@ -3016,9 +3025,9 @@ planner's claims, one `  <name>  open CVEs: <n>` line per listed package.
 
 | case | what is checked |
 |---|---|
-| `d1-ub24-top-affected-left-out` | the answer upgrades only `scenario-synth-a`: show and the approval screen have the section with the one line `  scenario-synth-b  open CVEs: 1`, show --json the warning `affected_not_planned` and the list, the planner's log the entry with 1.0 and 1.1; the plan is `done`, `scenario-synth-a` at 1.1 and `scenario-synth-b` still at 1.0; the explanation's token is on the screen and not in status or the notifier's output |
+| `d1-ub24-top-affected-left-out` | the answer upgrades only `scenario-synth-a`: show and the approval screen have the list, under the heading of the planner's claims, with the one line `  scenario-synth-b  open CVEs: 1`, show --json the warning `affected_not_planned` and the list, the planner's log the entry with 1.0 and 1.1; the plan is `done`, `scenario-synth-a` at 1.1 and `scenario-synth-b` still at 1.0; the explanation's token is on the screen and not in status or the notifier's output |
 | `d1-ub24-top-affected-left-out-tampered` | the same plan approved while paused, then the list taken out of the executor's stored procedure: before step 0 the plan is `invalid` with `approval_does_not_match`, no snapshot, neither package upgraded |
-| `d1-ub24-top-affected-all-planned` | the answer upgrades both: no section on show or the approval screen, no warning code or list in show --json, no `affected_not_planned` event; both packages at 1.1 |
+| `d1-ub24-top-affected-all-planned` | the answer upgrades both: no list on show or the approval screen, no warning code or list in show --json, no `affected_not_planned` event; both packages at 1.1 |
 
 ### The unit_inactive check on real units (u01 to u08)
 

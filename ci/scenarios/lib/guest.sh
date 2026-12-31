@@ -9161,12 +9161,14 @@ PY
 # hours here), and the planner then sets Procedure::osv_upstream_old_hours
 # (crates/pezate-plan-model/src/model.rs:57, from the status entry's
 # osv_upstream_old, collect_status.rs osv_upstream_old_hours). pezate
-# show <id> (no terminal) then prints, first under the facts heading
-#   "== What will change (facts computed by pezate) =="
-#   (FACTS, crates/pezate-render/src/heading.rs:127; printed at
-#   crates/pezate-cli/src/screen.rs:375)
-# the fixed line (upstream_old_plan_line, heading.rs:581; printed at
-# screen.rs:378-379)
+# show <id> (no terminal) then prints, first under the heading of the
+# planner's claims
+#   "== Claims from the planner (checked by the planner only) =="
+#   (PLANNER_CLAIMS, crates/pezate-render/src/heading.rs; printed in
+#   stage1_view, crates/pezate-cli/src/screen.rs), not among the facts
+#   pezate computed,
+# the fixed line (upstream_old_plan_line, heading.rs; printed right
+# after that heading in stage1_view)
 #   "Warning: osv_upstream_old: this procedure was made from the Ubuntu
 #   OSV source (ubuntu-osv) while its index had not changed for <hours>
 #   hours; the upstream may have stopped, so a package this procedure
@@ -9181,8 +9183,14 @@ PY
 #   upstream-old:show-rc=<n>                pezate show's exit code
 #   upstream-old:show-line=yes|no           the fixed line anywhere in
 #                                           the text
+#   upstream-old:show-line-under-claims=yes|no  it is the line right
+#                                           after the heading of the
+#                                           planner's claims
 #   upstream-old:show-line-under-facts=yes|no   it is the line right
 #                                           after the facts heading
+#                                           ("== What will change (facts
+#                                           computed by pezate) ==",
+#                                           where it was before)
 #   upstream-old:show-hours=<n>             its hours, when the line is there
 #   upstream-old:in-signed-plan=yes|no|unknown  the stored procedure of
 #     the plan in /var/lib/pezate-exec/state.json (the procedure whose
@@ -9192,6 +9200,7 @@ PY
 #   upstream-old:status-warning=yes|no      pezate status --json has a
 #                                           collector warning osv_upstream_old
 REAL_UO_HEADING='== What will change (facts computed by pezate) =='
+REAL_UO_CLAIMS='== Claims from the planner (checked by the planner only) =='
 REAL_UO_BEFORE='Warning: osv_upstream_old: this procedure was made from the Ubuntu OSV source (ubuntu-osv) while its index had not changed for '
 REAL_UO_AFTER=' hours; the upstream may have stopped, so a package this procedure leaves alone may only lack a newer notice, not be unaffected. See: pezate status'
 
@@ -9202,10 +9211,10 @@ real_osv_upstream_old_show() {
     f81_mark "upstream-old:show-rc=$rc"
     pezate status --json < /dev/null > "$OUT/status-$uo.json" 2>> "$OUT/show-$uo.err" || true
     python3 -I - "$OUT/show-$uo.txt" "$PLAN_ID" "$REAL_UO_HEADING" "$REAL_UO_BEFORE" \
-        "$REAL_UO_AFTER" "$OUT/status-$uo.json" <<'PY' > "$OUT/$uo-marks.txt" 2>&1 || true
+        "$REAL_UO_AFTER" "$OUT/status-$uo.json" "$REAL_UO_CLAIMS" <<'PY' > "$OUT/$uo-marks.txt" 2>&1 || true
 import json, re, sys
 
-show, plan_id, heading, before, after, status = sys.argv[1:7]
+show, plan_id, heading, before, after, status, claims = sys.argv[1:8]
 try:
     with open(show, "rb") as f:
         text = f.read().decode("utf-8", "replace").splitlines()
@@ -9214,6 +9223,8 @@ except OSError:
 pat = re.compile(re.escape(before) + r"([0-9]{1,6})" + re.escape(after))
 hits = [i for i, l in enumerate(text) if pat.fullmatch(l)]
 out = ["upstream-old:show-line=" + ("yes" if hits else "no")]
+under = any(i > 0 and text[i - 1] == claims for i in hits)
+out.append("upstream-old:show-line-under-claims=" + ("yes" if under else "no"))
 under = any(i > 0 and text[i - 1] == heading for i in hits)
 out.append("upstream-old:show-line-under-facts=" + ("yes" if under else "no"))
 if hits:
@@ -13823,23 +13834,32 @@ PY
 # not-planned (d1, after plan): the affected packages the plan leaves
 # out, as `pezate show` prints them for a person (show-not-planned.txt),
 # as `pezate show --json` carries them (show-not-planned.json) and as
-# the planner's audit log has them. The heading, the lead, the package
-# line and the last line are the fixed texts of pezate-render
-# heading.rs (NOT_PLANNED, NOT_PLANNED_LEAD, not_planned_line,
-# not_planned_more, NOT_PLANNED_WHERE). AI_TEXT_TOKEN names a string the
-# case's recorded answer puts in its explanation. Markers in
-# after_not_planned:
-#   show-text:not-planned-headings=<n>   lines that are the heading
+# the planner's audit log has them. The line that names the list, the
+# lead, the package line and the last line are the fixed texts of
+# pezate-render heading.rs (NOT_PLANNED_LINE, NOT_PLANNED_LEAD,
+# not_planned_line, not_planned_more, NOT_PLANNED_WHERE). The list is
+# one of the planner's claims: it stands under their heading, after the
+# list of CVEs the plan says it fixes, and has no heading of its own.
+# AI_TEXT_TOKEN names a string the case's recorded answer puts in its
+# explanation. Markers in after_not_planned:
+#   show-text:not-planned-headings=<n>   lines that name the list
 #   show-text:not-planned-absent         no such line
-#   show-text:not-planned-heading        the heading, then:
-#   show-text:not-planned-blank-before   an empty line right above it
+#   show-text:not-planned-old-heading    a line that is the heading the
+#                                        list had before ("== Affected
+#                                        packages not in this plan ==")
+#   show-text:not-planned-heading        the line that names it, then:
 #   show-text:not-planned-lead           the lead right below it
 #   show-text:not-planned-line:<name>:<n>   each "  <name>  open CVEs: <n>"
 #   show-text:not-planned-lines=<n>      how many such lines
 #   show-text:not-planned-more=<k>       an "  and <k> more" line
 #   show-text:not-planned-where          the last line right after them
-#   show-text:not-planned-after-steps    the section is below "Steps:"
-#   show-text:not-planned-before-claims  and above the planner's claims
+#   show-text:not-planned-after-steps    the list is below "Steps:"
+#   show-text:not-planned-under-claims   and under the heading of the
+#                                        planner's claims, with no other
+#                                        heading in between
+#   show-text:not-planned-after-cves     and below the list of CVEs the
+#                                        plan says it fixes, under that
+#                                        heading
 #   show-text:not-planned-before-ai      and above the AI's explanation
 #                                        (or there is none)
 #   show-text:not-planned-no-ai-text     AI_TEXT_TOKEN is not in it
@@ -13872,12 +13892,14 @@ phase_not_planned() {
         <<'PY' > "$OUT/not-planned-marks.txt" || infra "cannot read what show printed"
 import json, re, sys
 text_path, json_path, plan_log, plan_id, token = sys.argv[1:6]
-HEAD = "== Affected packages not in this plan =="
+HEAD = "Affected packages not in this plan (computed by the planner, not checked by the host):"
+OLD_HEAD = "== Affected packages not in this plan =="
 LEAD = ("pezate found these packages affected by vulnerabilities that have a fix."
         " This plan does not update them, so they stay vulnerable after it runs.")
 WHERE = ("The full list is in the planner's audit log (event affected_not_planned)."
          " As root: grep affected_not_planned /var/lib/pezate/audit.jsonl")
 CLAIMS = "== Claims from the planner (checked by the planner only) =="
+CVES = "CVEs the plan says it fixes (checked by the planner, not by the host):"
 AI = "== Reference: the planner's explanation (written by AI, not checked by pezate) =="
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~:_-]{0,127}")
 
@@ -13892,13 +13914,13 @@ idx = [i for i, l in enumerate(lines) if l == HEAD]
 out.append("show-text:not-planned-headings=%d" % len(idx))
 if token and token in text:
     out.append("show-text:ai-text-shown")
+if OLD_HEAD in lines:
+    out.append("show-text:not-planned-old-heading")
 if not idx:
     out.append("show-text:not-planned-absent")
 else:
     i = idx[0]
     out.append("show-text:not-planned-heading")
-    if i > 0 and lines[i - 1] == "":
-        out.append("show-text:not-planned-blank-before")
     j = i + 1
     if j < len(lines) and lines[j] == LEAD:
         out.append("show-text:not-planned-lead")
@@ -13929,8 +13951,11 @@ else:
     steps, claims, ai = first("Steps:"), first(CLAIMS), first(AI)
     if steps is not None and steps < i:
         out.append("show-text:not-planned-after-steps")
-    if claims is not None and claims > i:
-        out.append("show-text:not-planned-before-claims")
+    if claims is not None and claims < i and not any(
+            l.startswith("== ") for l in lines[claims + 1:i]):
+        out.append("show-text:not-planned-under-claims")
+        if CVES in lines[claims + 1:i]:
+            out.append("show-text:not-planned-after-cves")
     if ai is None or ai > i:
         out.append("show-text:not-planned-before-ai")
 try:

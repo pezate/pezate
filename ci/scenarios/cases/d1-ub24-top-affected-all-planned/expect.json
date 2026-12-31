@@ -11,6 +11,7 @@
       ],
       "paths_absent": [
         "show-text:not-planned-heading",
+        "show-text:not-planned-old-heading",
         "show-text:not-planned-line:*",
         "show-json:warning=affected_not_planned",
         "show-json:not-planned-total=*",
@@ -51,6 +52,7 @@
     "AI-TEXT-CANARY-D1"
   ],
   "approve_screen_absent": [
+    "Affected packages not in this plan (computed by the planner, not checked by the host):",
     "== Affected packages not in this plan ==",
     "pezate found these packages affected by vulnerabilities that have a fix. This plan does not update them, so they stay vulnerable after it runs.",
     "The full list is in the planner's audit log (event affected_not_planned). As root: grep affected_not_planned /var/lib/pezate/audit.jsonl",
