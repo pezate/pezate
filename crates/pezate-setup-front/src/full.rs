@@ -21,8 +21,11 @@
 //!   field, after `! `, until something is typed.
 //! - While the AI part works, a line shows how long the wait has
 //!   been, and Ctrl-C or Esc stops the setup.
-//! - Before the bundle is handed over the pages end and a question in
-//!   line form needs a typed `y` ([`Ui::hand_off`]).
+//! - Before the bundle is handed over the pages end and the
+//!   difference is written in line form ([`Ui::hand_off`]). No
+//!   question is asked there: the one typed `y` before anything is
+//!   written is asked by the root part, after it dropped the input
+//!   the terminal had received.
 //! - Stopping (Ctrl-C and its kin, after one question) ends the
 //!   dialogue as cancelled at any page.
 //!
@@ -37,7 +40,7 @@ use pezate_term::Device;
 
 use crate::secret::Secret;
 use crate::texts::{self as t, fill, tr};
-use crate::ui::{Cancelled, ChangeItem, Menu, Reason, ResultLine, Ui};
+use crate::ui::{Cancelled, ChangeItem, Menu, Reason, Ui};
 
 /// `body` with what the page asks at its end, after an empty row.
 fn with(mut body: Vec<Block>, ask: Option<&str>) -> Vec<Block> {
@@ -54,8 +57,13 @@ fn stopped(_: Stopped) -> Cancelled {
     Cancelled
 }
 
-/// A line typed into a field. Wiped when dropped: the page cannot know
-/// that it is not a secret.
+/// A line typed into a field that shows it (a name, an endpoint, a
+/// model; never the API key, which goes to [`SecretSink`]). It is an
+/// ordinary `String` and nothing wipes it when it is dropped:
+/// [`Ui::ask`] hands a copy to the dialogue as the answer, and
+/// overwrites only the bytes this buffer holds at that moment (bytes
+/// the `String` left behind when it grew are not reached). Nothing
+/// that has to stay secret may be typed into such a field.
 struct LineSink(String);
 
 impl Sink for LineSink {
@@ -370,7 +378,8 @@ impl<D: Device> Ui for FullUi<D> {
 
     /// One page with a box for each change, all checked at first (as
     /// Enter alone includes a change in line form); nothing is written
-    /// by this page, and the hand-off asks again. Under each heading
+    /// by this page: the root part shows the change again and asks
+    /// before anything is written. Under each heading
     /// are pezate's values and then the reason: the AI's as rows that
     /// start with the AI prefix at the left edge, never beside a box.
     fn changes(&mut self, items: &[ChangeItem]) -> Result<Vec<bool>, Cancelled> {
@@ -409,13 +418,12 @@ impl<D: Device> Ui for FullUi<D> {
         Ok(taken)
     }
 
-    /// The pages end here. The difference (said just before) is
-    /// written in line form and `question` is asked there: `true` only
-    /// for a typed `y`, `Y` or `yes`.
-    fn hand_off(&mut self, _: &[ResultLine], question: &'static str) -> Result<bool, Cancelled> {
-        self.leave()?;
-        self.form.write(&[Block::Blank]).map_err(stopped)?;
-        Ok(self.form.confirm(question))
+    /// The pages end here: the terminal is given back (the input it
+    /// received so far is dropped) and the difference, said just
+    /// before, is written in line form. Nothing is asked and nothing
+    /// is read after it.
+    fn hand_off(&mut self) -> Result<(), Cancelled> {
+        self.leave()
     }
 
     fn end(&mut self, lines: &[&str]) {

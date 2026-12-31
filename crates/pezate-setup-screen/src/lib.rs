@@ -19,9 +19,11 @@
 //!   input received so far is dropped. Pasted text is never keys
 //!   (pezate-term), and only a lone Enter is Enter. When the key
 //!   reader drops input (a sequence it does not know or one too long,
-//!   a paste on a page of choices), the key behind it is not taken:
-//!   the page is drawn again and the input dropped before the next
-//!   key counts.
+//!   a line end inside text, a paste on a page of choices), a key that
+//!   came with it is not taken: the page is drawn again and the input
+//!   dropped, and the first key pressed after that counts. Only the
+//!   keys that stop (Ctrl-C and its kin) are taken right behind
+//!   dropped input: they open the question before stopping.
 //! - **The program says where the cursor starts.** With one choice to
 //!   make, the marked choice (`(*)`) is the one the cursor is on and
 //!   Enter answers with it; for a page that decides something the
@@ -30,6 +32,9 @@
 //! - **Read to the end first.** Enter and Space act only once the last
 //!   row of the page was in the window; until then they scroll. A
 //!   change of the size starts this again.
+//! - **Only what is seen is answered.** While the row of the cursor
+//!   (or of the field) is outside the window, Enter and Space only
+//!   bring it into the window: nothing is checked, chosen or answered.
 //! - **Nothing is cut off.** Text wider than the page goes on over more
 //!   rows and a page longer than the window scrolls; `^` and `v` on
 //!   the frame say that there is more.
@@ -52,9 +57,13 @@
 //!   shown and only the keys that stop are taken; what was chosen and
 //!   typed so far is kept.
 //!
-//! A decision that matters most is not taken on a page at all:
-//! [`Form::to_lines`] gives the terminal back and [`Form::confirm`]
-//! asks in line form, where only a typed `y` is yes.
+//! No page writes anything, and no page asks for a typed `y`: the one
+//! question before anything is written is asked later by the root
+//! part of the setup, in line form, after it dropped the input the
+//! terminal had received. [`Form::to_lines`] gives the terminal back
+//! (the input received so far is dropped, as pezate-term does) and
+//! [`Form::write`] writes the last lines there; after that nothing is
+//! read here.
 //!
 //! The frame is drawn with `+`, `-` and `|` only and no colour, so it
 //! is the same in every locale and with `NO_COLOR`.
@@ -69,7 +78,7 @@ mod until;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 
-pub use form::{Block, Choice, Extra, Form, Page, Picked, Sink, Stopped, MAX_COLS};
+pub use form::{Block, Choice, Extra, Form, Page, Picked, Sink, Stopped, DROP_LOOK, MAX_COLS};
 pub use until::Until;
 
 #[cfg(test)]

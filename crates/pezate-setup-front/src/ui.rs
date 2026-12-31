@@ -135,15 +135,12 @@ pub trait Ui {
     fn secret(&mut self, prompt: &str, max: usize) -> Result<Secret, Cancelled>;
     /// Show the changes and give, for each, whether it is taken.
     fn changes(&mut self, items: &[ChangeItem]) -> Result<Vec<bool>, Cancelled>;
-    /// The last step before the bundle goes to the launcher: `true` to
-    /// hand it over. The line form hands over without a question (the
-    /// root screen asks); the pages end here, show `result` in line
-    /// form and ask `question`, and only a typed `y` hands over.
-    fn hand_off(
-        &mut self,
-        result: &[ResultLine],
-        question: &'static str,
-    ) -> Result<bool, Cancelled>;
+    /// The last step before the bundle goes to the launcher. Nothing
+    /// is asked here, in either form: the one question before anything
+    /// is written is the root part's. The line form does nothing; the
+    /// pages end here, and what was said and not yet answered (the
+    /// difference) is written in line form, where it stays.
+    fn hand_off(&mut self) -> Result<(), Cancelled>;
     /// The dialogue ends with these lines, after an empty one.
     fn end(&mut self, lines: &[&str]);
 }
@@ -343,8 +340,8 @@ impl Ui for LineUi<'_> {
         Ok(taken)
     }
 
-    fn hand_off(&mut self, _: &[ResultLine], _: &'static str) -> Result<bool, Cancelled> {
-        Ok(true)
+    fn hand_off(&mut self) -> Result<(), Cancelled> {
+        Ok(())
     }
 
     fn end(&mut self, lines: &[&str]) {

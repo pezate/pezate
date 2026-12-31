@@ -3802,9 +3802,13 @@ mod pages {
         pick(1)
     }
 
-    /// Enter on the page of changes with every box checked.
+    /// Enter on the page of changes with every box checked. The page
+    /// is longer than the window: at its end the first change, where
+    /// the cursor starts, is not in the window, and Enter would only
+    /// show it. Down moves the cursor to the second change and brings
+    /// it into the window.
     fn take_all() -> Vec<Step> {
-        vec![ty(key::END), ty(key::ENTER)]
+        vec![ty(key::END), ty(key::DOWN), ty(key::ENTER)]
     }
 
     /// Read a page to its end, a window at a time.
@@ -3839,7 +3843,7 @@ mod pages {
     }
 
     fn whole() -> Vec<Step> {
-        [to_consent(), send(), take_all(), vec![ty(b"y\n")]].concat()
+        [to_consent(), send(), take_all()].concat()
     }
 
     fn stopped_with(r: &Ran, code: &str) {
@@ -3862,7 +3866,6 @@ mod pages {
         assert_eq!(s.mode, COOKED);
         let after = s.after_leaving();
         assert!(after.contains("[DESTINATION]"), "{after}");
-        assert!(after.contains("Hand these changes over to the root screen? [y/N] "));
         assert!(
             after.contains("Handing over to the root screen."),
             "{after}"
@@ -3873,7 +3876,6 @@ mod pages {
             to_consent(),
             send(),
             vec![ty(key::END), ty(key::DOWN), ty(key::SPACE), ty(key::ENTER)],
-            vec![ty(b"y\n")],
         ]
         .concat();
         let r = run(script);
@@ -3881,6 +3883,74 @@ mod pages {
         let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
         let lines = flow::run(&start(Language::En, None), &mut term, &mut ai);
         assert_eq!(bundle_of(&r.outcome).as_ref(), bundle_of(&lines).as_ref());
+        assert_eq!(r.ai.wire(), ai.wire());
+    }
+
+    /// The same for the services with an endpoint of their own (1 and
+    /// 2 of the list; 2 with the model that Enter alone takes) and for
+    /// a language that is named by hand: the bundle and the bytes sent
+    /// to the AI part are those of the line form.
+    #[test]
+    fn every_service_and_a_named_language_give_the_line_forms_bundle() {
+        let rest = ["", "", "", ""];
+        // 1: OpenAI. The endpoint is set; the model is typed.
+        let pages = [
+            pick(0),
+            field(KEY),
+            field(MODEL),
+            pick(1),
+            send(),
+            take_all(),
+        ]
+        .concat();
+        let typed = [&["1", MODEL, LEVEL, "y"][..], &rest[..]].concat();
+        // 2: Anthropic. Enter alone at the model takes its default.
+        let enter = vec![ty(key::ENTER)];
+        let pages_2 = [pick(1), field(KEY), enter, pick(1), send(), take_all()].concat();
+        let typed_2 = [&["2", "", LEVEL, "y"][..], &rest[..]].concat();
+        // 2 again with a model typed, and a box unchecked.
+        let pages_3 = [
+            pick(1),
+            field(KEY),
+            field(MODEL),
+            pick(1),
+            send(),
+            vec![
+                ty(key::END),
+                ty(key::DOWN),
+                ty(key::UP),
+                ty(key::SPACE),
+                ty(key::ENTER),
+            ],
+        ]
+        .concat();
+        let typed_3 = ["2", MODEL, LEVEL, "y", "n", "y", "y", ""].to_vec();
+        // A language named by hand, with the service typed in full.
+        let pages_4 = [field("Portuguese"), whole()].concat();
+        let typed_4 = [&["Portuguese"][..], &answers("y", &rest)[..]].concat();
+        // And with service 1.
+        let pages_5 = [field("Portuguese"), pages.clone()].concat();
+        let typed_5 = [&["Portuguese"][..], &typed[..]].concat();
+        for (language, pages, typed) in [
+            (Language::En, pages, typed),
+            (Language::En, pages_2, typed_2),
+            (Language::En, pages_3, typed_3),
+            (Language::Other, pages_4, typed_4),
+            (Language::Other, pages_5, typed_5),
+            (Language::Ja, whole(), answers("y", &rest)),
+        ] {
+            let r = run_sized(language, SMALLEST, PROPOSAL, pages);
+            let mut term = FakeTerm::new(KEY, &typed);
+            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+            let lines = flow::run(&start(language, None), &mut term, &mut ai);
+            assert_eq!(
+                bundle_of(&r.outcome).as_ref(),
+                bundle_of(&lines).as_ref(),
+                "{language:?} {typed:?}"
+            );
+            assert_eq!(r.ai.wire(), ai.wire(), "{language:?} {typed:?}");
+            assert!(!r.ai.sent.is_empty());
+        }
     }
 
     /// With one choice to make, Enter takes the row the cursor is on,
@@ -3986,8 +4056,7 @@ mod pages {
 
     /// A lone line feed (not Enter) confirms nothing at the consent
     /// page; the byte 0x9B starts a control sequence (0x9B B is Down),
-    /// which like the key confirms nothing. Neither is the typed `y`
-    /// of the hand-off.
+    /// which like the key confirms nothing.
     #[test]
     fn a_line_feed_or_an_eight_bit_sequence_decides_nothing() {
         let down: &[u8] = &[0x9b, b'B'];
@@ -4003,23 +4072,15 @@ mod pages {
             stopped_with(&r, stop::CANCELLED);
             assert!(r.ai.sent.is_empty());
         }
-        for last in [
-            [0x9b, b'\n'].as_slice(),
-            &[0x9b, b'y', b'\n'],
-            &[0x9b, b'A', b'y', b'\n'],
-            &[b'y', 0x9b, b'\n'],
-        ] {
-            let r = run([to_consent(), send(), take_all(), vec![ty(last)]].concat());
-            stopped_with(&r, stop::CANCELLED);
-            assert!(!r.term.borrow().after_leaving().contains("Handing over"));
-        }
     }
 
     /// Input the key reader dropped at the consent page (a sequence it
-    /// does not know): the keys right behind it do not choose Send.
+    /// does not know): the keys that came with it do not choose Send.
+    /// A key pressed later, after the page was drawn again, counts.
     #[test]
-    fn keys_right_behind_dropped_input_do_not_send() {
+    fn keys_that_came_with_dropped_input_do_not_send() {
         let junk: &[u8] = b"\x1b[12;40R";
+        let long = [b"\x1b[".as_slice(), &[b'1'; 300], b"~"].concat();
         // Down in the same input as the dropped sequence: not taken.
         let r = run([
             to_consent(),
@@ -4032,27 +4093,32 @@ mod pages {
         .concat());
         stopped_with(&r, stop::DECLINED);
         assert!(r.ai.sent.is_empty());
-        // Enter behind the dropped sequence is not taken: no answer.
-        let r = run([
-            to_consent(),
-            vec![ty(key::END), ty(key::DOWN), ty(junk), ty(key::ENTER)],
-        ]
-        .concat());
-        stopped_with(&r, stop::CANCELLED);
-        assert!(r.ai.sent.is_empty());
+        // Enter in the same input, or right behind it: no answer.
+        for behind in [
+            vec![ty(&[junk, key::ENTER].concat())],
+            vec![ty(junk), Step::Fast(key::ENTER.to_vec())],
+            vec![ty(&[long.as_slice(), key::ENTER].concat())],
+            vec![ty(b"y\r")],
+        ] {
+            let r = run([to_consent(), vec![ty(key::END), ty(key::DOWN)], behind].concat());
+            stopped_with(&r, stop::CANCELLED);
+            assert!(r.ai.sent.is_empty());
+        }
+        // Enter pressed later is a key: once, on the row of the cursor.
+        for dropped in [junk, long.as_slice(), b"x\r"] {
+            let r = run([
+                to_consent(),
+                vec![ty(key::END), ty(dropped), ty(key::ENTER)],
+            ]
+            .concat());
+            stopped_with(&r, stop::DECLINED);
+            assert!(r.ai.sent.is_empty());
+        }
     }
 
     #[test]
     fn the_key_v_shows_the_exact_bytes_and_asks_again() {
-        let r = run([
-            to_consent(),
-            vec![ty(b"v")],
-            read_all(),
-            send(),
-            take_all(),
-            vec![ty(b"y\n")],
-        ]
-        .concat());
+        let r = run([to_consent(), vec![ty(b"v")], read_all(), send(), take_all()].concat());
         bundle_of(&r.outcome);
         let sent =
             r.ai.sent
@@ -4085,27 +4151,83 @@ mod pages {
         assert!(r.ai.sent.is_empty());
     }
 
+    /// A question in line form asked after the front ended, as the
+    /// root part asks its own before anything is written: the input
+    /// the terminal received is dropped until the terminal is quiet,
+    /// then one line is read and only a typed `y` is yes
+    /// (`pezate_term::Lent::confirm`). It stands for the root part's
+    /// question on the scripted terminal.
+    fn root_question(term: &Rc<RefCell<Shared>>) -> bool {
+        let dev = pezate_setup_screen::fake::Fake(term.clone());
+        let mut lent = pezate_term::Term::enter(dev).unwrap().hand_back().unwrap();
+        lent.confirm("Write these now?")
+    }
+
+    /// The front asks for no `y`: the pages end, the difference is
+    /// written and the bundle is handed over. Nothing typed on the
+    /// pages (typed ahead, Enter held down, a `y` and Enter behind the
+    /// last key) is the answer of the question that follows; only a
+    /// `y` typed at that question is.
     #[test]
-    fn the_hand_off_needs_a_typed_y() {
-        for last in [b"\n".as_slice(), b"n\n", b"Y es\n", b"\r"] {
-            let r = run([to_consent(), send(), take_all(), vec![ty(last)]].concat());
-            stopped_with(&r, stop::CANCELLED);
-            assert!(!r.term.borrow().after_leaving().contains("Handing over"));
+    fn nothing_typed_on_the_pages_answers_the_question_that_follows() {
+        let fast = |b: &[u8]| Step::Fast(b.to_vec());
+        let ahead = |b: &[u8]| Step::Ahead(b.to_vec());
+        for behind in [
+            Vec::new(),
+            vec![ahead(b"y\n")],
+            vec![ahead(b"\r")],
+            vec![ahead(b"y\r")],
+            vec![ahead(b"yes\n\n\n")],
+            vec![ahead(b"\r\r\r\ry\ny\n")],
+            // Still arriving while the question that follows waits for
+            // the terminal to be quiet.
+            vec![fast(b"y\n")],
+            vec![ahead(b"y\n"), fast(b"\r"), fast(b"y\n"), fast(b"y\n")],
+        ] {
+            // No y is typed anywhere: the bundle is handed over.
+            let r = run([whole(), behind.clone()].concat());
+            bundle_of(&r.outcome);
+            {
+                let s = r.term.borrow();
+                assert_eq!(s.mode, COOKED);
+                // No question was written, on a page or after them.
+                assert!(!s.plain().contains("[y/N]"), "{behind:?}");
+                assert!(!s.plain().contains("[Y/n]"), "{behind:?}");
+                let after = s.after_leaving();
+                assert!(after.contains("Handing over to the root screen."));
+                // The front read nothing after its last page: what was
+                // in the terminal's queue was dropped when the pages
+                // ended.
+                assert!(s.queue.is_empty(), "{behind:?}");
+                assert!(!s.script.iter().any(|x| matches!(x, Step::Ahead(_))));
+            }
+            // What was typed on the pages does not answer the question
+            // that follows.
+            assert!(!root_question(&r.term), "{behind:?}");
+
+            // The one y is the one typed at that question.
+            let script = [whole(), behind.clone(), vec![ty(b"y\n")]].concat();
+            let r = run(script);
+            bundle_of(&r.outcome);
+            assert_eq!(r.term.borrow().script.back(), Some(&ty(b"y\n")));
+            assert!(root_question(&r.term), "{behind:?}");
+            // And Enter alone there is no.
+            let r = run([whole(), behind.clone(), vec![ty(b"\n")]].concat());
+            bundle_of(&r.outcome);
+            assert!(!root_question(&r.term), "{behind:?}");
         }
-        // Typed before the question: dropped.
-        let r = run([
-            to_consent(),
-            send(),
-            take_all(),
-            vec![Step::Ahead(b"y\n".to_vec()), ty(b"\n")],
-        ]
-        .concat());
-        stopped_with(&r, stop::CANCELLED);
-        // Enter held down through every page never reaches a bundle.
+        // Enter held down through every page never reaches a bundle:
+        // the key is never typed and "Do not send" is where the cursor
+        // starts.
         let held: Vec<Step> = (0..200).map(|_| ty(key::ENTER)).collect();
         let r = run(held);
         assert!(!matches!(r.outcome, Outcome::Bundle(_)));
         assert!(r.ai.sent.is_empty());
+        // No text of the front is a question for a typed answer of the
+        // hand-off, in any table.
+        for (key, _) in t::KEYED {
+            assert_ne!(*key, "front.handoff_question");
+        }
     }
 
     /// Esc, then Enter alone: back at the step, the answers so far
@@ -4168,7 +4290,6 @@ mod pages {
         }
         interrupted.extend([ty(key::CTRL_C), ty(key::ENTER)]);
         interrupted.extend(take_all());
-        interrupted.push(ty(b"y\n"));
         let r = run(interrupted);
         let plain = run(whole());
         assert_eq!(
@@ -4205,17 +4326,7 @@ mod pages {
         let mut script = pick(2);
         script.push(ty(format!("\x1b[200~{KEY}\x1b[201~").as_bytes()));
         script.push(ty(key::ENTER));
-        script.extend(
-            [
-                field(ENDPOINT),
-                field(MODEL),
-                pick(1),
-                send(),
-                take_all(),
-                vec![ty(b"y\n")],
-            ]
-            .concat(),
-        );
+        script.extend([field(ENDPOINT), field(MODEL), pick(1), send(), take_all()].concat());
         let r = run(script);
         let b = bundle_of(&r.outcome);
         let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
@@ -4302,14 +4413,7 @@ mod pages {
         let hour = || Step::Idle(std::time::Duration::from_secs(3600));
         let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
         ai.busy = 3;
-        let script = [
-            to_consent(),
-            send(),
-            vec![hour()],
-            take_all(),
-            vec![ty(b"y\n")],
-        ]
-        .concat();
+        let script = [to_consent(), send(), vec![hour()], take_all()].concat();
         let r = run_with(Language::En, SMALLEST, ai, script);
         let all = r.term.borrow().plain();
         let line = "Waiting for the AI service: 0:00   Ctrl-C stops the setup (nothing has been";
@@ -4364,14 +4468,7 @@ mod pages {
                 rows: 60,
             },
         ] {
-            let script = [
-                to_consent(),
-                send(),
-                read_all(),
-                take_all(),
-                vec![ty(b"y\n")],
-            ]
-            .concat();
+            let script = [to_consent(), send(), read_all(), take_all()].concat();
             let r = run_sized(Language::En, size, &proposal, script);
             bundle_of(&r.outcome);
             let all = r.term.borrow().plain();

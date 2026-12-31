@@ -3,6 +3,8 @@
 
 //! The pages. See the crate documentation for the rules.
 
+use std::time::Duration;
+
 use pezate_i18n::Lang;
 use pezate_term::{Device, Event, Key, Lent, Size, Term, Text, MIN_SIZE};
 
@@ -14,6 +16,15 @@ pub const MAX_COLS: u16 = 100;
 /// The columns before the label of a choice: the cursor's mark, a
 /// space, the box (`(*)` or `[x]`) and a space.
 const MARK_COLS: usize = 6;
+
+/// How long a page waits for a key before it looks whether the key
+/// reader dropped input without giving a key (a line end inside text
+/// that streamed in, a sequence that was too long with the rest of
+/// its read). The page is then drawn again and the input dropped at
+/// once, so that the next key, pressed after that, counts. A key that
+/// arrives before the page looked is right behind the dropped input
+/// and is not taken.
+pub const DROP_LOOK: Duration = Duration::from_millis(200);
 
 /// One piece of the text of a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +146,19 @@ struct View {
     end_seen: bool,
 }
 
+impl View {
+    /// Bring the rows `first..=last` (a choice, the field) into a
+    /// window of `height` rows, the first row before all else.
+    fn bring(&mut self, (first, last): (usize, usize), height: usize) {
+        if last >= self.top + height {
+            self.top = last + 1 - height;
+        }
+        if first < self.top {
+            self.top = first;
+        }
+    }
+}
+
 /// The rows of a page and where each choice is among them.
 struct Laid {
     rows: Vec<Text>,
@@ -219,6 +243,14 @@ fn block_rows(b: &Block, width: usize, indent: usize, keep: &[&str], out: &mut V
         Block::Ai(s) => out.extend(Text::ai_lines(s, width)),
         Block::Blank => out.push(Text::own("")),
     }
+}
+
+/// Overwrite a paste before it is freed: it may be a secret, and no
+/// copy of it stays here.
+fn wipe(text: String) {
+    let mut bytes = text.into_bytes();
+    bytes.fill(0);
+    std::hint::black_box(&mut bytes);
 }
 
 /// `+----+`, with `mark` near its right end when there is one.
@@ -469,11 +501,12 @@ impl<D: Device> Form<D> {
         }
     }
 
+    /// The next event, or `Event::Timeout` after [`DROP_LOOK`].
     fn next(&mut self) -> Result<Event, Stopped> {
         let State::Full(term) = &mut self.state else {
             return Err(Stopped);
         };
-        match term.next_event(None) {
+        match term.next_event(Some(DROP_LOOK)) {
             Ok(Event::Closed) | Err(_) => Err(Stopped),
             Ok(e) => Ok(e),
         }
@@ -491,10 +524,19 @@ impl<D: Device> Form<D> {
     ///
     /// What was typed before the page was shown is dropped, and again
     /// after every change of the size and whenever the key reader
-    /// dropped input: the page is drawn again first, and the key that
-    /// came right behind the dropped input is not taken. Enter and
-    /// Space act only once the last row of the page was in the window
-    /// at the size the terminal has; until then they scroll. While the
+    /// dropped input: the page is drawn again and the input dropped,
+    /// and a key that came with the dropped input (in the same read,
+    /// or before the page was drawn again, at most [`DROP_LOOK`]
+    /// later) is not taken. The first key pressed after that counts.
+    /// One key is taken even right behind dropped input: Ctrl-C and
+    /// its kin at a page of the setup, which only open the question
+    /// before stopping.
+    ///
+    /// Enter and Space act only once the last row of the page was in
+    /// the window at the size the terminal has; until then they
+    /// scroll. And they act only on what is in the window: while the
+    /// row of the cursor (or of the field) is outside it, they bring
+    /// that row into the window and do nothing else. While the
     /// terminal is too small nothing is taken but the keys that stop.
     ///
     /// `start` is the choice the cursor starts on, and goes back to
@@ -549,23 +591,42 @@ impl<D: Device> Form<D> {
                     term.discard_input().map_err(|_| Stopped)?;
                 }
             }
-            let event = self.next()?;
-            // The reader dropped something on the way to this event (a
-            // sequence it does not know or one too long, a reply of
-            // the terminal): what came in is not what a person typed
-            // at this page. The key that came with it is not taken;
-            // the page is drawn again and the input dropped, as when
-            // the page was first shown.
+            // Wait for an event, and look every `DROP_LOOK` whether
+            // the reader dropped input without giving one.
+            let event = loop {
+                let event = self.next()?;
+                if event != Event::Timeout || self.dropped() != dropped {
+                    break event;
+                }
+            };
+            let ctrl_stop = matches!(event, Event::Key(Key::Ctrl('c' | 'd' | 'z' | '\\')));
+            let stop_key = ctrl_stop || matches!(event, Event::Key(Key::Esc));
+            // The reader dropped something since the page last looked
+            // (a sequence it does not know or one too long, a reply of
+            // the terminal, a line end inside text): what came in is
+            // not what a person typed at this page. A key that came
+            // with it is not taken; the page is drawn again and the
+            // input dropped, as when the page was first shown, and the
+            // key pressed after that counts.
             let now = self.dropped();
             if now != dropped {
                 dropped = now;
+                // A change of the size starts the page again below.
                 if !matches!(event, Event::Resize(_)) {
                     fresh = true;
-                    continue;
+                    // Stopping is never kept from the person: Ctrl-C
+                    // and its kin still open the question before
+                    // stopping, which drops the input before it takes
+                    // an answer and starts on going on. Not Esc, which
+                    // a sequence cut short can leave behind.
+                    if !(ctrl_stop && mode == Mode::Page && g.is_some()) {
+                        if let Event::Paste(text) = event {
+                            wipe(text);
+                        }
+                        continue;
+                    }
                 }
             }
-            let ctrl_stop = matches!(event, Event::Key(Key::Ctrl('c' | 'd' | 'z' | '\\')));
-            let stop_key = ctrl_stop || matches!(event, Event::Key(Key::Esc));
             let key = match event {
                 Event::Resize(_) => {
                     // Nobody answers from a page that was cut or laid
@@ -581,10 +642,7 @@ impl<D: Device> Form<D> {
                         text.chars().for_each(|c| sink.push(c));
                         *note = None;
                     }
-                    // The paste may be a secret: no copy stays here.
-                    let mut bytes = std::mem::take(&mut text).into_bytes();
-                    bytes.fill(0);
-                    std::hint::black_box(&mut bytes);
+                    wipe(std::mem::take(&mut text));
                     // A paste that was not taken is input dropped too.
                     fresh = !field;
                     continue;
@@ -626,6 +684,16 @@ impl<D: Device> Form<D> {
             let max_top = g.laid.rows.len().saturating_sub(g.height);
             let page_down = |view: &mut View| view.top = (view.top + g.height).min(max_top);
             let choosing = matches!(kind, Kind::Radio { .. } | Kind::Checks { .. });
+            // What Enter and Space act on (the choice the cursor is
+            // on, or the field), when its first row is not in the
+            // window: nobody answers with a row they do not see.
+            let unseen = match kind {
+                Kind::Radio { .. } | Kind::Checks { .. } => g.laid.spans.get(view.cursor),
+                Kind::Field { .. } => g.laid.spans.last(),
+                Kind::Read => None,
+            }
+            .copied()
+            .filter(|(first, _)| *first < view.top || *first >= view.top + g.height);
             match key {
                 Key::F(1) if mode == Mode::Page => self.help(page)?,
                 Key::Char('?') if !field && mode == Mode::Page => self.help(page)?,
@@ -642,22 +710,24 @@ impl<D: Device> Form<D> {
                         view.cursor.checked_sub(1).filter(|_| count > 0)
                     };
                     match to.and_then(|n| Some((n, *g.laid.spans.get(n)?))) {
-                        Some((n, (first, last))) => {
+                        Some((n, span)) => {
                             view.cursor = n;
-                            // Bring the whole choice into the window,
-                            // its first row before all else.
-                            if last >= view.top + g.height {
-                                view.top = last + 1 - g.height;
-                            }
-                            if first < view.top {
-                                view.top = first;
-                            }
+                            view.bring(span, g.height);
                         }
                         None if down => view.top = (view.top + 1).min(max_top),
                         None => view.top = view.top.saturating_sub(1),
                     }
                 }
                 Key::Enter if !view.end_seen => page_down(&mut view),
+                Key::Char(' ') if !field && !view.end_seen => page_down(&mut view),
+                // Only shown: nothing is chosen, checked or answered.
+                Key::Enter | Key::Char(' ')
+                    if unseen.is_some() && (key == Key::Enter || !field) =>
+                {
+                    if let Some(span) = unseen {
+                        view.bring(span, g.height);
+                    }
+                }
                 Key::Enter => {
                     if let Kind::Radio { .. } = kind {
                         // The answer: the choice the cursor is on.
@@ -665,7 +735,6 @@ impl<D: Device> Form<D> {
                     }
                     return Ok(());
                 }
-                Key::Char(' ') if !field && !view.end_seen => page_down(&mut view),
                 // Space checks and unchecks; with one choice to make
                 // it does nothing (the mark is where the cursor is).
                 Key::Char(' ') if !field => {
@@ -877,16 +946,5 @@ impl<D: Device> Form<D> {
             }
         }
         Ok(())
-    }
-
-    /// In line form: ask `question`, a fixed text of the program, with
-    /// ` [y/N] ` after it ([`Lent::confirm`]): yes only for `y`, `Y` or
-    /// `yes` typed after the question was asked. No, without asking,
-    /// while the pages are on the full screen.
-    pub fn confirm(&mut self, question: &'static str) -> bool {
-        match &mut self.state {
-            State::Lines(lent) => lent.confirm(question),
-            _ => false,
-        }
     }
 }

@@ -304,100 +304,189 @@ fn an_eight_bit_control_sequence_never_answers_a_page() {
     assert_eq!(checked, [true, true]);
 }
 
-/// Neither is the typed `y` of the question in line form.
-#[test]
-fn a_line_feed_or_an_eight_bit_sequence_is_not_the_typed_y() {
-    for answer in [
-        b"\n".as_slice(),
-        &[0x9b, b'\n'],
-        &[0x9b, b'A', b'\n'],
-        &[0x9b, b'y', b'\n'],
-        &[b'y', 0x9b, b'A', b'\n'],
-        &[0x9b, b'A', b'y', b'\n'],
-    ] {
-        let (mut f, _) = form(vec![Step::Type(answer.to_vec())]);
-        f.to_lines().unwrap();
-        assert!(!f.confirm("Hand over?"), "{answer:?}");
-    }
-}
-
 /// When the key reader dropped input (a sequence it does not know, one
-/// too long, a paste on a page of choices), the key right behind it is
+/// too long, a paste on a page of choices), a key that came with it is
 /// not taken: the page is drawn again and the input dropped first.
 #[test]
-fn a_key_right_behind_dropped_input_is_not_taken() {
+fn a_key_that_came_with_dropped_input_is_not_taken() {
     let unknown: &[u8] = b"\x1b[12;40R";
     let long = [b"\x1b[".as_slice(), &[b'1'; 300], b"~"].concat();
-    // The reader tells of a sequence it dropped with the key behind
-    // it; a paste it tells at once, so the page is drawn again before
-    // a key behind it arrives (one typed ahead of that is dropped).
-    let behind = |paste: bool| {
-        if paste {
-            Step::Ahead(key::ENTER.to_vec())
-        } else {
-            Step::Type(key::ENTER.to_vec())
-        }
-    };
+    let enter = || Step::Type(key::ENTER.to_vec());
+    let draws = |s: &Rc<RefCell<Shared>>| s.borrow().plain().matches("Send?").count();
     // A sequence that is too long takes the rest of its read with it:
-    // a key in the same input gives no event, and the reader's drop is
-    // seen with the next key, which is not taken either.
+    // a key in the same input gives no event.
     for (junk, pasted, takes_rest) in [
         (unknown.to_vec(), false, false),
         (long.clone(), false, true),
         (paste("y\r"), true, false),
     ] {
-        let draws = |s: &Rc<RefCell<Shared>>| s.borrow().plain().matches("Send?").count();
-        // Enter behind it does not answer.
-        let (mut f, s) = form(vec![Step::Type(junk.clone()), behind(pasted)]);
-        assert_eq!(decide(&mut f), Err(Stopped), "{junk:?}");
-        // Drawn when shown and again after the drop, and the input was
-        // dropped both times.
-        assert!(draws(&s) >= 2, "{junk:?}");
-        assert!(s.borrow().discards >= 2, "{junk:?}");
-        // The Enter after the page was drawn again does.
-        let (mut f, _) = form(vec![
-            Step::Type(junk.clone()),
-            behind(pasted),
-            Step::Type(key::ENTER.to_vec()),
-        ]);
-        assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
-        // Down in the same input, or behind it, does not move the mark
-        // to "Send".
-        let both = [junk.as_slice(), key::DOWN].concat();
-        let after = if pasted {
-            Step::Ahead(key::DOWN.to_vec())
-        } else {
-            Step::Type(key::DOWN.to_vec())
-        };
-        let enter = || Step::Type(key::ENTER.to_vec());
-        let same_input = if takes_rest {
-            // The first Enter draws the page again; the second answers.
-            vec![Step::Type(both.clone()), enter()]
-        } else {
-            vec![Step::Type(both.clone())]
-        };
-        for down in [
-            same_input,
-            vec![Step::Type(junk.clone()), after],
-            vec![Step::Type(junk.clone()), Step::Ahead(key::DOWN.to_vec())],
+        // Keys in the same input, right behind it (no time passed) or
+        // typed ahead of the page being drawn again: none is taken, so
+        // Enter does not answer and Down does not move the mark.
+        for behind in [
+            vec![Step::Type([junk.as_slice(), key::ENTER].concat())],
+            vec![Step::Type(
+                [junk.as_slice(), key::DOWN, key::ENTER].concat(),
+            )],
+            vec![Step::Type(junk.clone()), Step::Fast(key::ENTER.to_vec())],
+            vec![Step::Type(junk.clone()), Step::Ahead(key::ENTER.to_vec())],
         ] {
-            let script = [down, vec![enter()]].concat();
-            let (mut f, _) = form(script);
+            // (The terminal stays for a second, then it is gone.)
+            let idle = vec![Step::Idle(Duration::from_secs(1))];
+            let (mut f, s) = form([behind.clone(), idle].concat());
+            assert_eq!(decide(&mut f), Err(Stopped), "{junk:?}");
+            // Drawn when shown and again after the drop, and the input
+            // was dropped both times.
+            assert!(draws(&s) >= 2, "{junk:?}");
+            assert!(s.borrow().discards >= 2, "{junk:?}");
+        }
+        let mut downs = vec![
+            vec![Step::Type([junk.as_slice(), key::DOWN].concat())],
+            vec![Step::Type(junk.clone()), Step::Ahead(key::DOWN.to_vec())],
+        ];
+        if !pasted {
+            // (A whole paste is told at once and the page drawn again
+            // at once: a key that arrives after that is a key.)
+            downs.push(vec![
+                Step::Type(junk.clone()),
+                Step::Fast(key::DOWN.to_vec()),
+            ]);
+        }
+        for down in downs {
+            let (mut f, _) = form([down, vec![enter()]].concat());
             assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
         }
-        if takes_rest {
-            // Down and Enter in the same input as the sequence: neither
-            // is a key, and one Enter behind them is not taken.
-            let all = [junk.as_slice(), key::DOWN, key::ENTER].concat();
-            let (mut f, _) = form(vec![Step::Type(all.clone()), enter()]);
-            assert_eq!(decide(&mut f), Err(Stopped), "{junk:?}");
-            let (mut f, _) = form(vec![Step::Type(all), enter(), enter()]);
-            assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
+        if !pasted && !takes_rest {
+            // Down in the same input as a sequence the reader does not
+            // know is a key of its own: it is the key not taken.
+            let (mut f, s) = form(vec![
+                Step::Type([junk.as_slice(), key::DOWN].concat()),
+                enter(),
+            ]);
+            assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
+            assert!(!s.borrow().plain().contains("(*) Send"));
         }
     }
     // Without dropped input the same keys do choose it.
     let (mut f, _) = form(typed(&[key::DOWN, key::ENTER]));
     assert_eq!(decide(&mut f), Ok(SEND));
+}
+
+/// After input was dropped the page is drawn again and the input
+/// dropped at once, not only when the next key arrives: the first key
+/// pressed after that, in a read of its own, counts. Nobody has to
+/// press Enter twice.
+#[test]
+fn the_first_key_pressed_after_dropped_input_counts() {
+    let long = [b"\x1b[".as_slice(), &[b'1'; 300], b"~"].concat();
+    let long_string = [b"\x1b]0;".as_slice(), &[b'a'; 300], b"\x07"].concat();
+    let enter = || Step::Type(key::ENTER.to_vec());
+    let down = || Step::Type(key::DOWN.to_vec());
+    let draws = |s: &Rc<RefCell<Shared>>| s.borrow().plain().matches("Send?").count();
+    for junk in [
+        // Text pasted on a terminal without the paste marks: its line
+        // end is no Enter and is dropped.
+        b"x\r".to_vec(),
+        b"some text\r\nmore\r".to_vec(),
+        // A sequence that is too long, alone and with keys behind it
+        // in the same read.
+        long.clone(),
+        [long.as_slice(), key::DOWN, key::ENTER].concat(),
+        long_string,
+        // A sequence the reader does not know; a reply of the terminal.
+        b"\x1b[12;40R".to_vec(),
+        b"\x1b[?62;4c".to_vec(),
+        // A paste on a page of choices, and one that is too long.
+        paste("y\r"),
+        paste(&"a".repeat(pezate_term::keys::PASTE_MAX + 1)),
+    ] {
+        // One Enter, pressed later: it answers, and with the row the
+        // cursor started on.
+        let (mut f, s) = form(vec![Step::Type(junk.clone()), enter()]);
+        assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
+        // The page was drawn again and the input dropped again before
+        // that Enter was read.
+        assert!(draws(&s) >= 2, "{junk:?}");
+        assert!(s.borrow().discards >= 2, "{junk:?}");
+        // The keys pressed later are keys: Down, then Enter, sends.
+        let (mut f, _) = form(vec![Step::Type(junk.clone()), down(), enter()]);
+        assert_eq!(decide(&mut f), Ok(SEND), "{junk:?}");
+        // Nothing of the dropped input answered: without a key after
+        // it there is no answer.
+        let (mut f, _) = form(vec![Step::Type(junk.clone())]);
+        assert_eq!(decide(&mut f), Err(Stopped), "{junk:?}");
+    }
+    // The same at a field and at boxes: one Enter after the drop.
+    let (mut f, _) = form(vec![Step::Type(b"abc".to_vec()), Step::Type(long), enter()]);
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Name:"]), &mut line, None), Ok(()));
+    assert_eq!(line.0, "abc");
+    let c = choices(&["One", "Two"]);
+    let mut checked = [true, false];
+    let (mut f, _) = form(vec![Step::Type(b"\x1b[12;40R \r".to_vec()), enter()]);
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert_eq!(checked, [true, false]);
+}
+
+/// Ctrl-C right behind dropped input still opens the question before
+/// stopping (its cursor on going on); Esc there is not taken, and at
+/// the question itself nothing right behind dropped input is taken.
+#[test]
+fn ctrl_c_behind_dropped_input_still_opens_the_stop_question() {
+    let junk: &[u8] = b"\x1b[12;40R";
+    for stop in [key::CTRL_C, b"\x04".as_slice(), b"\x1a", b"\x1c"] {
+        let both = [junk, stop].concat();
+        let (mut f, s) = form(vec![Step::Type(both.clone())]);
+        assert_eq!(decide(&mut f), Err(Stopped), "{stop:?}");
+        let text = s.borrow().screen_text();
+        assert!(text.contains(t::STOP_QUESTION), "{text}");
+        assert!(text.contains(&format!("> (*) {}", t::STOP_KEEP)), "{text}");
+        // Enter there goes on, and the page takes its answer after it.
+        let (mut f, _) = form(vec![
+            Step::Type(both.clone()),
+            Step::Type(key::ENTER.to_vec()),
+            Step::Type(key::ENTER.to_vec()),
+        ]);
+        assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{stop:?}");
+        // Choosing to stop stops.
+        let (mut f, _) = form(vec![
+            Step::Type(both),
+            Step::Type(key::DOWN.to_vec()),
+            Step::Type(key::ENTER.to_vec()),
+        ]);
+        assert_eq!(decide(&mut f), Err(Stopped), "{stop:?}");
+    }
+    // Ctrl-C in the read of a sequence that was too long is no key.
+    let long = [b"\x1b[".as_slice(), &[b'1'; 300], b"~", key::CTRL_C].concat();
+    let (mut f, s) = form(vec![Step::Type(long)]);
+    assert_eq!(decide(&mut f), Err(Stopped));
+    assert!(!s.borrow().plain().contains(t::STOP_QUESTION));
+    // Esc behind dropped input opens nothing.
+    let (mut f, s) = form(vec![
+        Step::Type(junk.to_vec()),
+        Step::Fast(b"\x1b".to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
+    assert!(!s.borrow().plain().contains(t::STOP_QUESTION));
+    // At the question before stopping, Ctrl-C pressed again stops; one
+    // right behind dropped input is not taken, and the question stays.
+    let (mut f, s) = form(vec![
+        Step::Type(key::CTRL_C.to_vec()),
+        Step::Type([junk, key::CTRL_C].concat()),
+        Step::Type(key::ENTER.to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
+    assert!(s.borrow().plain().contains(t::STOP_QUESTION));
+    // While the terminal is too small it is not taken either.
+    let (mut f, _) = form(vec![
+        Step::Resize(Size { cols: 60, rows: 10 }),
+        Step::Type([junk, key::CTRL_C].concat()),
+        Step::Resize(Size { cols: 80, rows: 24 }),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    assert_eq!(decide(&mut f), Ok(DO_NOT_SEND));
 }
 
 #[test]
@@ -417,6 +506,78 @@ fn enter_and_space_scroll_until_the_last_row_was_shown() {
     let (mut f, s) = form(Vec::new());
     assert_eq!(f.read(&page(&refs)), Err(Stopped));
     assert!(s.borrow().plain().contains(" v -+"));
+}
+
+/// Enter and Space act on the row of the cursor only while that row
+/// is in the window. When it is outside (the window was moved away),
+/// the key only brings the row back into the window: no box is
+/// checked or unchecked and nothing is chosen.
+#[test]
+fn enter_and_space_only_show_a_cursor_row_outside_the_window() {
+    let lines: Vec<String> = (1..=40).map(|n| format!("Line {n}.")).collect();
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let c = choices(&["First", "Second"]);
+    let home: &[u8] = b"\x1b[H";
+    // The end was shown, then the window went back to the top: the
+    // boxes are 40 rows below it.
+    for act in [key::SPACE, key::ENTER] {
+        let mut checked = [true, false];
+        let (mut f, s) = form(typed(&[key::END, key::DOWN, home, act]));
+        assert_eq!(f.checks(&page(&refs), &c, &mut checked), Err(Stopped));
+        assert_eq!(checked, [true, false], "{act:?}");
+        // The key showed the row of the cursor.
+        let screen = s.borrow().screen_text();
+        assert!(screen.contains("> [ ] Second"), "{screen}");
+    }
+    // The same key again, now on a row that is seen, acts.
+    let mut checked = [true, false];
+    let (mut f, _) = form(typed(&[
+        key::END,
+        key::DOWN,
+        home,
+        key::SPACE,
+        key::SPACE,
+        home,
+        key::ENTER,
+        key::ENTER,
+    ]));
+    assert_eq!(f.checks(&page(&refs), &c, &mut checked), Ok(()));
+    assert_eq!(checked, [true, true]);
+    // With one choice to make: Enter does not answer with a row that
+    // is not in the window.
+    let (mut f, s) = form(typed(&[
+        key::END,
+        key::DOWN,
+        key::PAGE_UP,
+        key::PAGE_UP,
+        key::ENTER,
+    ]));
+    assert_eq!(f.radio(&page(&refs), &c, 0, None), Err(Stopped));
+    assert!(s.borrow().screen_text().contains("> (*) Second"));
+    let (mut f, _) = form(typed(&[
+        key::END,
+        key::DOWN,
+        key::PAGE_UP,
+        key::PAGE_UP,
+        key::ENTER,
+        key::ENTER,
+    ]));
+    assert_eq!(f.radio(&page(&refs), &c, 0, None), Ok(Picked::Choice(1)));
+    // A field that was scrolled away is shown again before Enter ends
+    // it.
+    let mut line = Line(String::new());
+    let (mut f, _) = form(typed(&[b"abc", key::PAGE_UP, key::PAGE_UP, key::ENTER]));
+    assert_eq!(f.field(&page(&refs), &mut line, None), Err(Stopped));
+    let mut line = Line(String::new());
+    let (mut f, _) = form(typed(&[
+        b"abc",
+        key::PAGE_UP,
+        key::PAGE_UP,
+        key::ENTER,
+        key::ENTER,
+    ]));
+    assert_eq!(f.field(&page(&refs), &mut line, None), Ok(()));
+    assert_eq!(line.0, "abc");
 }
 
 #[test]
@@ -679,39 +840,35 @@ fn a_wide_terminal_keeps_the_page_at_its_widest() {
     assert_eq!(screen.len(), 50);
 }
 
+/// After the pages the terminal is in line form and only written to:
+/// what was typed before is dropped when the pages end, no question
+/// is asked and nothing is read.
 #[test]
-fn the_line_form_after_the_pages_needs_a_typed_y() {
-    for (answer, yes) in [
-        (b"y\n".as_slice(), true),
-        (b"yes\n", true),
-        (b"\n", false),
-        (b"n\n", false),
-        (b"j\n", false),
-    ] {
-        let (mut f, s) = form(vec![
-            Step::Ahead(b"y\n".to_vec()),
-            Step::Type(answer.to_vec()),
-        ]);
-        f.to_lines().unwrap();
-        assert!(!f.is_full());
-        f.write(&[
-            Block::Own("The result.".to_string()),
-            Block::Ai("a reason".to_string()),
-        ])
-        .unwrap();
-        assert_eq!(f.confirm("Hand over?"), yes, "{answer:?}");
-        let after = s.borrow().after_leaving();
-        assert!(after.contains("The result."), "{after:?}");
-        assert!(after.contains("AI> a reason"), "{after:?}");
-        assert!(after.contains("Hand over? [y/N] "), "{after:?}");
-    }
-    // Typed ahead only: no.
-    let (mut f, _) = form(vec![Step::Ahead(b"y\n".to_vec())]);
+fn the_line_form_after_the_pages_only_writes() {
+    let (mut f, s) = form(vec![
+        Step::Ahead(b"y\n".to_vec()),
+        Step::Type(b"y\n".to_vec()),
+    ]);
+    let before = s.borrow().discards;
     f.to_lines().unwrap();
-    assert!(!f.confirm("Hand over?"));
-    // On the full screen nothing is asked and the answer is no.
-    let (mut f, _) = form(typed(&[b"y\n"]));
-    assert!(!f.confirm("Hand over?"));
+    assert!(!f.is_full());
+    f.write(&[
+        Block::Own("The result.".to_string()),
+        Block::Ai("a reason".to_string()),
+    ])
+    .unwrap();
+    drop(f);
+    let s = s.borrow();
+    let after = s.after_leaving();
+    assert!(after.contains("The result."), "{after:?}");
+    assert!(after.contains("AI> a reason"), "{after:?}");
+    assert!(!after.contains("[y/N]"), "{after:?}");
+    // What was typed ahead was dropped; what is typed later was not
+    // read here and is left for whoever asks next.
+    assert!(s.discards > before);
+    assert!(s.queue.is_empty());
+    assert_eq!(s.script, [Step::Type(b"y\n".to_vec())]);
+    assert_eq!(s.mode, COOKED);
 }
 
 /// While the program works: the keys that stop stop at once, every
@@ -749,15 +906,6 @@ fn after_the_time_limit_every_page_ends_without_an_answer() {
     let end = s.borrow().base + Duration::from_secs(60);
     let mut f = Form::enter(Until::new(dev, Some(end)), Lang::En, "pezate setup", &[]).unwrap();
     assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
-    // And the question in line form is a no.
-    let (dev, s) = fake(vec![
-        Step::Idle(Duration::from_secs(120)),
-        Step::Type(b"y\n".to_vec()),
-    ]);
-    let end = s.borrow().base + Duration::from_secs(60);
-    let mut f = Form::enter(Until::new(dev, Some(end)), Lang::En, "pezate setup", &[]).unwrap();
-    f.to_lines().unwrap();
-    assert!(!f.confirm("Hand over?"));
     // Before the limit it works as without one.
     let (dev, s) = fake(typed(&[key::ENTER]));
     let end = s.borrow().base + Duration::from_secs(60);

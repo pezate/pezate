@@ -23,7 +23,7 @@ pub const KEYS_FIELD: &str = "Type the answer  Enter Next  F1 Help  Esc Cancel";
 pub const KEYS_READ: &str = "Enter Next  ? Help  Esc Cancel";
 
 /// Under the help.
-pub const KEYS_HELP: &str = "Enter Back  PgUp/PgDn Scroll";
+pub const KEYS_HELP: &str = "Enter Back  Esc Back  PgUp/PgDn Scroll";
 
 /// The one question before the setup stops, after Esc or Ctrl-C.
 pub const STOP_QUESTION: &str =
@@ -34,7 +34,8 @@ pub const STOP_KEEP: &str = "Keep going";
 pub const STOP_STOP: &str = "Stop the setup";
 
 /// Alone on the screen while the terminal is smaller than 80x24.
-pub const TOO_SMALL: &str = "The terminal is too small: the setup needs 80x24.";
+pub const TOO_SMALL: &str = "The terminal is too small: the setup needs 80x24. Make the \
+     window larger, or run: TERM=dumb pezate setup";
 
 /// The band's name of the help.
 pub const HELP_TITLE: &str = "Help";

@@ -302,11 +302,6 @@ pub const FACTS_INVALID_LINE: &str =
 pub const HANDOFF_LINE: &str = "Handing over to the root screen. It shows the change again \
      and asks you before anything is written.";
 
-/// Asked in line form before the hand-off when the answers were
-/// chosen on full-screen pages; ` [y/N] ` follows it and only a typed
-/// `y` goes on (the line form itself hands over without a question).
-pub const HANDOFF_QUESTION: &str = "Hand these changes over to the root screen?";
-
 /// The question of the consent page (full screen only; the line
 /// form's question and its `[Y/n/v]` are not shown there).
 pub const CONSENT_QUESTION: &str = "Send these facts to the AI service?";
@@ -343,7 +338,6 @@ pub const HELP_CHANGES: &str = "Each change is included only while its box is ch
 /// does. Translated to Japanese; the other tables hold the English
 /// text for now.
 pub const PAGES_ONLY: &[&str] = &[
-    HANDOFF_QUESTION,
     CONSENT_QUESTION,
     CONSENT_DO_NOT_SEND,
     CONSENT_STOPS,
@@ -625,7 +619,6 @@ pub const ALL: &[&str] = &[
     CONFIG_INVALID_LINE,
     FACTS_INVALID_LINE,
     HANDOFF_LINE,
-    HANDOFF_QUESTION,
     CONSENT_QUESTION,
     CONSENT_DO_NOT_SEND,
     CONSENT_STOPS,
@@ -744,7 +737,6 @@ pub const KEYED: &[(&str, &str)] = &[
     ("front.config_invalid", CONFIG_INVALID_CODE),
     ("front.facts_invalid", FACTS_INVALID_LINE),
     ("front.handoff", HANDOFF_LINE),
-    ("front.handoff_question", HANDOFF_QUESTION),
     ("front.consent_question", CONSENT_QUESTION),
     ("front.consent_do_not_send", CONSENT_DO_NOT_SEND),
     ("front.consent_stops", CONSENT_STOPS),

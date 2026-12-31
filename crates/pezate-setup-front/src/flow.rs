@@ -1246,16 +1246,11 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
         }
     };
     drop(key);
-    // On full-screen pages this is the last decision of the front and
-    // it is taken in line form: the pages end, the difference is shown
-    // again and only a typed `y` hands the bundle over. In line form
-    // nothing is asked here, as before: the root screen asks.
-    if !ui
-        .hand_off(&result, tr(lang, t::HANDOFF_QUESTION))
-        .map_err(c)?
-    {
-        return Err(Outcome::Stop(stop::CANCELLED));
-    }
+    // Nothing is asked here, on pages or in line form: the root screen
+    // asks, and the one typed `y` before anything is written is its
+    // own. The pages end here and the difference, said above, is
+    // written in line form, where it stays on the terminal.
+    ui.hand_off().map_err(c)?;
     blank(ui).map_err(c)?;
     say(ui, tr(lang, t::HANDOFF_LINE)).map_err(c)?;
     Ok(Outcome::Bundle(b))

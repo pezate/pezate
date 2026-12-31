@@ -119,8 +119,9 @@
 //! goes through the checks, the limit of tries and the deadline of the
 //! line form. On the pages the consent step marks "Do not send", the
 //! key is not drawn at all, and before the bundle is sent the pages end
-//! and a question in line form needs a typed `y`; stopping (Ctrl-C)
-//! sends `STOP cancelled`.
+//! and the difference is written in line form, with no question: the
+//! one typed `y` before anything is written is the root writer's.
+//! Stopping (Ctrl-C) sends `STOP cancelled`.
 //!
 //! Deadlines: see [`FRONT_DEADLINE`] and [`ANSWER_TIMEOUT`].
 //!

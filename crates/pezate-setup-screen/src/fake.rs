@@ -24,8 +24,8 @@ pub const RAW: u32 = 0x100;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// Type these bytes once the program waits: what one read gives.
-    /// The clock moves on a second first, so an Enter is a key press of
-    /// its own.
+    /// The clock moves on a second first (over as many waits of the
+    /// program as that takes), so an Enter is a key press of its own.
     Type(Vec<u8>),
     /// These bytes were typed before the program asked: they are in
     /// the terminal's queue already, and are dropped when the program
@@ -88,6 +88,9 @@ pub struct Shared {
     pub now: Duration,
     /// Where the clock starts.
     pub base: Instant,
+    /// How much of the second before the next [`Step::Type`] passed
+    /// in waits that ended before it.
+    pub waited: Duration,
 }
 
 /// A scripted terminal.
@@ -104,6 +107,7 @@ pub fn fake(script: Vec<Step>) -> (Fake, Rc<RefCell<Shared>>) {
         discards: 0,
         now: Duration::ZERO,
         base: Instant::now(),
+        waited: Duration::ZERO,
     }));
     (Fake(shared.clone()), shared)
 }
@@ -125,15 +129,17 @@ impl Shared {
             }
             let wait = match self.script.front() {
                 None => return true,
-                Some(Step::Type(_)) => Duration::from_secs(1),
+                Some(Step::Type(_)) => Duration::from_secs(1).saturating_sub(self.waited),
                 Some(Step::Idle(d)) => *d,
                 Some(_) => Duration::ZERO,
             };
             if let Some(l) = left {
                 if wait > l {
                     self.now += l;
-                    if let Some(Step::Idle(d)) = self.script.front_mut() {
-                        *d -= l;
+                    match self.script.front_mut() {
+                        Some(Step::Idle(d)) => *d -= l,
+                        Some(Step::Type(_)) => self.waited += l,
+                        _ => {}
                     }
                     return false;
                 }
@@ -141,7 +147,11 @@ impl Shared {
             }
             self.now += wait;
             match self.script.pop_front() {
-                Some(Step::Type(b) | Step::Ahead(b) | Step::Fast(b)) => self.queue.push_back(b),
+                Some(Step::Type(b)) => {
+                    self.waited = Duration::ZERO;
+                    self.queue.push_back(b);
+                }
+                Some(Step::Ahead(b) | Step::Fast(b)) => self.queue.push_back(b),
                 Some(Step::Resize(s)) => {
                     self.size = Some(s);
                     // A caller that looks at the size before it waits
