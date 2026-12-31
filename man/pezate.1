@@ -2685,6 +2685,32 @@ when not read) and
 .BR start\-limit\-hit ,
 or null).
 .PP
+After the
+.B "Last scan"
+line (and the scanner's start-limit sentence) come, each only when
+systemd gives it,
+.BI "Next fetch: " time
+and
+.BI "Next scan: " time\fR:
+when
+.B pezate\-fetch.timer
+and
+.B pezate\-scan.timer
+next start the fetcher and the scanner, a UTC time (the timer's
+.BR NextElapseUSecRealtime ,
+read in the same
+.B "systemctl show"
+as the units above; the scanner's random delay is already in it).
+A line is left out when its timer is not loaded or not active, has no
+next start, or could not be read; that is not an error, and the exit
+status does not change.
+With
+.BR \-\-json ,
+.B next_fetch
+and
+.B next_scan
+are those times, or null when the line is left out.
+.PP
 After those two lines,
 .B status
 asks systemd, read only, with a second

@@ -1166,3 +1166,24 @@ fn the_plan_expiry_is_documented() {
     let header = pezate_cli::list::HEADER.join("\\ \\ ");
     assert!(PAGE.contains(&format!(".BR {header} ,")), "{header}");
 }
+
+/// The lines of the timers' next starts are documented as printed,
+/// with their JSON keys, the timers and the property read.
+#[test]
+fn the_next_start_lines_are_documented() {
+    use pezate_cli::status::units;
+    let commands = plain(&rendered(&section(PAGE, "COMMANDS")).join("\n"));
+    for t in [units::NEXT_FETCH, units::NEXT_SCAN] {
+        let t = t.replace("{time}", "time");
+        assert!(commands.contains(&t), "{t}");
+    }
+    for w in [
+        "next_fetch",
+        "next_scan",
+        units::FETCH_TIMER,
+        units::SCAN_TIMER,
+        "NextElapseUSecRealtime",
+    ] {
+        assert!(commands.contains(w), "{w}");
+    }
+}

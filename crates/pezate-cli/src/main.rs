@@ -1051,6 +1051,9 @@ fn show_status(a: &Args, socket: &std::path::Path) -> Result<(), String> {
                     status::service::planner_json(&ai.unit),
                 );
                 o.insert("units".into(), status::units::json(&runs));
+                for (key, value) in status::units::next_json(&runs) {
+                    o.insert(key.into(), value);
+                }
                 o.insert(
                     "audit_path".into(),
                     status::audit_path::json(runs.audit_path.as_ref()),

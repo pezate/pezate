@@ -3,13 +3,15 @@
 
 //! The last run of the fetcher's and the scanner's units
 //! ([`FETCH_UNIT`], [`SCAN_UNIT`]), so a person sees when fetching does
-//! not run (for example after systemd's start limit, `start-limit-hit`).
+//! not run (for example after systemd's start limit, `start-limit-hit`),
+//! and when the fetcher's and the scanner's timers ([`FETCH_TIMER`],
+//! [`SCAN_TIMER`]) next start them.
 //!
 //! Written from systemctl(1) (`show`, `-p`, `--timestamp=`),
-//! systemd.exec(5) (the `$SERVICE_RESULT` values), systemd.service(5) and
-//! org.freedesktop.systemd1(5) (`ActiveState`, `Result`,
-//! `ExecMainStartTimestamp`, `ExecMainExitTimestamp`,
-//! `InactiveExitTimestamp`) only.
+//! systemd.exec(5) (the `$SERVICE_RESULT` values), systemd.service(5),
+//! systemd.timer(5) and org.freedesktop.systemd1(5) (`ActiveState`,
+//! `Result`, `ExecMainStartTimestamp`, `ExecMainExitTimestamp`,
+//! `InactiveExitTimestamp`, and a timer's `NextElapseUSecRealtime`) only.
 //!
 //! One run of `systemctl show` with a fixed argument list
 //! ([`UNITS_ARGS`]), through the same runner as the executor's and the
@@ -24,11 +26,24 @@
 //! `systemctl` older than 251 refuses the option and fails, and the units
 //! are then `unknown`. An unset time is printed as an empty value.
 //!
-//! The answer is parsed strictly ([`parse`]): two blocks separated by one
-//! empty line, one per unit, told apart by `Id`, each with exactly `Id`,
-//! `ActiveState`, `Result`, `ExecMainStartTimestamp` and
-//! `ExecMainExitTimestamp`, once each, and at most once
-//! `InactiveExitTimestamp`, in any order. `ActiveState` and
+//! The two timers' blocks are read apart and leniently, so that they
+//! never make the units unknown: a timer's next start is kept only when
+//! its block has `LoadState=loaded`, `ActiveState=active` and one
+//! `NextElapseUSecRealtime` that is a time of the form above and not 0;
+//! anything else in that block (another form of the value, a key twice, a
+//! line without `=`) only leaves that time unknown, and then no
+//! `Next fetch:` or `Next scan:` line is printed. A timer block may be
+//! missing; one timer named twice makes both units `unknown`. The next
+//! start is the realtime (calendar) one only, which is what both
+//! packaged timers use (`OnCalendar=`); the scanner's random delay
+//! (`RandomizedDelaySec=`) is already in it.
+//!
+//! The answer is parsed strictly ([`parse`]): besides the timers' blocks,
+//! two blocks separated by one empty line, one per unit, told apart by
+//! `Id`, each with exactly `Id`, `ActiveState`, `Result`,
+//! `ExecMainStartTimestamp` and `ExecMainExitTimestamp`, once each, and
+//! at most once `InactiveExitTimestamp` and `NextElapseUSecRealtime`
+//! (asked for the timers, not used here), in any order. `ActiveState` and
 //! `Result` must be 1 to 64 bytes of `a-z`, `0-9` and `-`, and are kept
 //! only as words of closed lists ([`ACTIVE_STATES`], [`RESULT_WORDS`],
 //! else `other`); a time must be empty or `@` and 1 to 19 digits not
@@ -85,6 +100,12 @@ use super::service::{run_systemctl, SYSTEMCTL};
 pub const FETCH_UNIT: &str = "pezate-fetch.service";
 /// The scanner's unit.
 pub const SCAN_UNIT: &str = "pezate-scan.service";
+/// The fetcher's timer.
+pub const FETCH_TIMER: &str = "pezate-fetch.timer";
+/// The scanner's timer.
+pub const SCAN_TIMER: &str = "pezate-scan.timer";
+/// The timers asked, in the order of [`UNITS_ARGS`].
+const TIMERS: [&str; 2] = [FETCH_TIMER, SCAN_TIMER];
 /// The whole argument list, fixed.
 pub const UNITS_ARGS: &[&str] = &[
     "show",
@@ -102,8 +123,12 @@ pub const UNITS_ARGS: &[&str] = &[
     "ExecMainExitTimestamp",
     "-p",
     "InactiveExitTimestamp",
+    "-p",
+    "NextElapseUSecRealtime",
     FETCH_UNIT,
     SCAN_UNIT,
+    FETCH_TIMER,
+    SCAN_TIMER,
 ];
 /// The most bytes of the answer read; more is unknown.
 pub const UNITS_MAX_OUTPUT: usize = 4096;
@@ -199,6 +224,12 @@ pub struct Units {
     pub audit_path: Option<super::audit_path::PathState>,
     /// The fetcher's last run fetched nothing ([`fetch_idle`]).
     pub fetch_idle: Option<FetchIdle>,
+    /// When [`FETCH_TIMER`] next starts the fetcher, seconds since 1970;
+    /// `None` when not read.
+    pub next_fetch: Option<i64>,
+    /// When [`SCAN_TIMER`] next starts the scanner, seconds since 1970;
+    /// `None` when not read.
+    pub next_scan: Option<i64>,
 }
 
 /// Why the fetcher's last run, which succeeded, fetched nothing.
@@ -310,7 +341,7 @@ fn time(v: &str) -> Option<Option<i64>> {
 
 fn block(text: &str) -> Option<(&str, UnitLast)> {
     let (mut id, mut active, mut result, mut started, mut exited) = (None, None, None, None, None);
-    let mut left_inactive = None;
+    let (mut left_inactive, mut next) = (None, None);
     for line in text.split('\n') {
         let (key, value) = line.split_once('=')?;
         let fresh = match key {
@@ -325,6 +356,8 @@ fn block(text: &str) -> Option<(&str, UnitLast)> {
             "ExecMainStartTimestamp" => started.replace(time(value)?).is_none(),
             "ExecMainExitTimestamp" => exited.replace(time(value)?).is_none(),
             "InactiveExitTimestamp" => left_inactive.replace(time(value)?).is_none(),
+            // Asked for the timers; not used here.
+            "NextElapseUSecRealtime" => next.replace(value).is_none(),
             _ => return None,
         };
         if !fresh {
@@ -343,22 +376,64 @@ fn block(text: &str) -> Option<(&str, UnitLast)> {
     ))
 }
 
+/// The timer a block is of: its only `Id` line names one of
+/// [`TIMERS`]. `None` for any other block.
+fn timer_id(text: &str) -> Option<&'static str> {
+    let mut ids = text.split('\n').filter_map(|l| l.strip_prefix("Id="));
+    let id = ids.next()?;
+    if ids.next().is_some() {
+        return None;
+    }
+    TIMERS.into_iter().find(|t| *t == id)
+}
+
+/// A timer's next start from its block, as the module says: `None`
+/// unless the timer is loaded and active and gives one time that is set.
+fn timer_next(text: &str) -> Option<i64> {
+    let (mut load, mut active, mut next) = (None, None, None);
+    for line in text.split('\n') {
+        let (key, value) = line.split_once('=')?;
+        let slot = match key {
+            "LoadState" => &mut load,
+            "ActiveState" => &mut active,
+            "NextElapseUSecRealtime" => &mut next,
+            _ => continue,
+        };
+        if slot.replace(value).is_some() {
+            return None;
+        }
+    }
+    if load? != "loaded" || active? != "active" {
+        return None;
+    }
+    time(next?)?
+}
+
 /// Both units from `systemctl show`'s answer to [`UNITS_ARGS`], or
-/// `None` unless it is exactly two blocks as the module says, one for
-/// each unit.
+/// `None` unless it is exactly one block for each unit and at most one
+/// for each timer, as the module says.
 pub fn parse(out: &[u8]) -> Option<Units> {
     if out.len() > UNITS_MAX_OUTPUT {
         return None;
     }
     let text = std::str::from_utf8(out).ok()?;
     let body = text.strip_suffix('\n')?;
-    let mut blocks = body.split("\n\n");
-    let (a, b) = (blocks.next()?, blocks.next()?);
-    if blocks.next().is_some() {
-        return None;
-    }
     let (mut units, mut seen) = (Units::default(), Vec::new());
-    for (id, u) in [block(a)?, block(b)?] {
+    for text in body.split("\n\n") {
+        if let Some(timer) = timer_id(text) {
+            if seen.contains(&timer) {
+                return None;
+            }
+            seen.push(timer);
+            let next = timer_next(text);
+            if timer == FETCH_TIMER {
+                units.next_fetch = next;
+            } else {
+                units.next_scan = next;
+            }
+            continue;
+        }
+        let (id, u) = block(text)?;
         if seen.contains(&id) {
             return None;
         }
@@ -369,7 +444,7 @@ pub fn parse(out: &[u8]) -> Option<Units> {
             units.scan = Some(u);
         }
     }
-    Some(units)
+    (units.fetch.is_some() && units.scan.is_some()).then_some(units)
 }
 
 fn time_text(t: Option<i64>) -> String {
@@ -418,9 +493,15 @@ fn scan_at_start_limit(u: &UnitLast) -> bool {
     !u.running() && u.result == START_LIMIT_HIT
 }
 
+/// When the fetcher's timer next starts it; `{time}` a UTC time.
+pub const NEXT_FETCH: &str = "Next fetch: {time}";
+/// When the scanner's timer next starts it; `{time}` a UTC time.
+pub const NEXT_SCAN: &str = "Next scan: {time}";
+
 /// `Last fetch: ...` and `Last scan: ...`, for a person, then, when the
 /// scanner is at its start limit, [`super::texts::SCAN_START_LIMIT`],
-/// then the auditor's path unit's line when it has failed
+/// then [`NEXT_FETCH`] and [`NEXT_SCAN`], each only when its timer's
+/// next start was read, then the auditor's path unit's line when it has failed
 /// ([`super::audit_path::human`]).
 pub fn human(u: &Units) -> String {
     let mut o = String::new();
@@ -446,6 +527,12 @@ pub fn human(u: &Units) -> String {
     );
     if u.scan.as_ref().is_some_and(scan_at_start_limit) {
         let _ = writeln!(o, "{}", super::texts::scan_start_limit());
+    }
+    for (template, next) in [(NEXT_FETCH, u.next_fetch), (NEXT_SCAN, u.next_scan)] {
+        if let Some(t) = next {
+            let time = ident(&pezate_ipc::utc::format(t));
+            let _ = writeln!(o, "{}", template.replace("{time}", &time));
+        }
     }
     o.push_str(&super::audit_path::human(u.audit_path.as_ref()));
     o
@@ -480,6 +567,17 @@ fn unit_json(name: &str, u: Option<&UnitLast>, idle: Option<&FetchIdle>) -> Valu
             })
         }
     }
+}
+
+/// The values of `next_fetch` and `next_scan` in `status --json`, with
+/// their keys: each the UTC time of the timer's next start, or `null`
+/// when it was not read.
+pub fn next_json(u: &Units) -> [(&'static str, Value); 2] {
+    let one = |t: Option<i64>| json!(t.map(pezate_ipc::utc::format));
+    [
+        ("next_fetch", one(u.next_fetch)),
+        ("next_scan", one(u.next_scan)),
+    ]
 }
 
 /// The value of `units` in `status --json`: one object per unit, the
@@ -546,8 +644,12 @@ ExecMainStartTimestamp=@1795880590\nActiveState=inactive\n";
                 "ExecMainExitTimestamp",
                 "-p",
                 "InactiveExitTimestamp",
+                "-p",
+                "NextElapseUSecRealtime",
                 "pezate-fetch.service",
-                "pezate-scan.service"
+                "pezate-scan.service",
+                "pezate-fetch.timer",
+                "pezate-scan.timer"
             ]
         );
         for w in ["start", "restart", "reset-failed", "stop", "kill", "enable"] {
@@ -919,6 +1021,176 @@ ExecMainExitTimestamp=@1795800000",
         assert_eq!(json(&ask(Ok(out)).0)[0]["active_state"], "other");
     }
 
+    /// The timers asked are the packaged ones, each starting its
+    /// service on a calendar time.
+    #[test]
+    fn the_timers_are_the_packaged_ones() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/systemd");
+        for unit in TIMERS {
+            assert!(dir.join(unit).is_file(), "{unit}");
+            assert_eq!(
+                UNITS_ARGS.iter().filter(|a| **a == unit).count(),
+                1,
+                "{unit}"
+            );
+        }
+        for (timer, service) in [(FETCH_TIMER, FETCH_UNIT), (SCAN_TIMER, SCAN_UNIT)] {
+            let text = std::fs::read_to_string(dir.join(timer)).unwrap();
+            assert!(text.contains(&format!("\nUnit={service}\n")), "{timer}");
+            assert!(text.contains("\nOnCalendar="), "{timer}");
+        }
+    }
+
+    /// The two timers' blocks of an answer, as systemd gives them when
+    /// both wait for their next start.
+    const TIMERS_OK: &str = "Id=pezate-fetch.timer\nLoadState=loaded\nActiveState=active\n\
+Result=success\nInactiveExitTimestamp=@1795870000\nNextElapseUSecRealtime=@1795884000\n\n\
+NextElapseUSecRealtime=@1795950000\nId=pezate-scan.timer\nLoadState=loaded\n\
+ActiveState=active\nResult=success\nInactiveExitTimestamp=@1795870000\n";
+
+    /// [`OK`] with the timer blocks `timers` after it.
+    fn with_timers(timers: &str) -> Vec<u8> {
+        let mut out = OK.to_vec();
+        out.push(b'\n');
+        out.extend_from_slice(timers.as_bytes());
+        out
+    }
+
+    /// The next starts are read from the same answer and printed after
+    /// the scanner's line, and in the JSON.
+    #[test]
+    fn the_timers_next_starts_are_shown() {
+        let (u, runs) = ask(Ok(with_timers(TIMERS_OK)));
+        assert_eq!(runs.len(), 1);
+        assert_eq!(u.next_fetch, Some(1_795_884_000));
+        assert_eq!(u.next_scan, Some(1_795_950_000));
+        assert!(u.fetch.is_some() && u.scan.is_some());
+        let t = human(&u);
+        assert_eq!(
+            t,
+            "Last fetch: 2026-11-28T15:42:02Z success\n\
+             Last scan: 2026-11-28T15:43:20Z success\n\
+             Next fetch: 2026-11-28T16:40:00Z\n\
+             Next scan: 2026-11-29T11:00:00Z\n"
+        );
+        assert_eq!(
+            next_json(&u),
+            [
+                ("next_fetch", json!("2026-11-28T16:40:00Z")),
+                ("next_scan", json!("2026-11-29T11:00:00Z")),
+            ]
+        );
+        // Only one of them read: only its line.
+        let one = TIMERS_OK.replace(
+            "NextElapseUSecRealtime=@1795884000",
+            "NextElapseUSecRealtime=",
+        );
+        let u = parse(&with_timers(&one)).unwrap();
+        assert_eq!((u.next_fetch, u.next_scan), (None, Some(1_795_950_000)));
+        let t = human(&u);
+        assert!(
+            !t.contains("Next fetch:") && t.contains("Next scan: "),
+            "{t}"
+        );
+    }
+
+    /// A timer that is not read gives no line and no time, and never
+    /// makes the units unknown.
+    #[test]
+    fn a_timer_not_read_gives_no_line() {
+        let fetch = |from: &str, to: &str| TIMERS_OK.replacen(from, to, 1);
+        let cases = [
+            // No timer blocks at all.
+            String::new(),
+            fetch(
+                "NextElapseUSecRealtime=@1795884000",
+                "NextElapseUSecRealtime=",
+            ),
+            fetch(
+                "NextElapseUSecRealtime=@1795884000",
+                "NextElapseUSecRealtime=@0",
+            ),
+            fetch(
+                "NextElapseUSecRealtime=@1795884000",
+                "NextElapseUSecRealtime=1795884000",
+            ),
+            fetch(
+                "NextElapseUSecRealtime=@1795884000",
+                "NextElapseUSecRealtime=Sat 2026-11-28 16:40:00 UTC",
+            ),
+            fetch(
+                "NextElapseUSecRealtime=@1795884000",
+                "NextElapseUSecRealtime=@99999999999999",
+            ),
+            fetch("NextElapseUSecRealtime=@1795884000\n", ""),
+            fetch(
+                "NextElapseUSecRealtime=@1795884000",
+                "NextElapseUSecRealtime=@1795884000\nNextElapseUSecRealtime=@1795884001",
+            ),
+            fetch("ActiveState=active", "ActiveState=inactive"),
+            fetch("ActiveState=active", "ActiveState=failed"),
+            fetch("LoadState=loaded", "LoadState=not-found"),
+            fetch("LoadState=loaded", "LoadState=masked"),
+            fetch("Result=success", "garbage"),
+            fetch("ActiveState=active", "ActiveState=\u{1b}[2J"),
+        ];
+        for timers in cases {
+            let out = if timers.is_empty() {
+                OK.to_vec()
+            } else {
+                with_timers(&timers)
+            };
+            let u = parse(&out);
+            assert!(u.is_some(), "{timers}");
+            let u = u.unwrap();
+            assert_eq!(u.next_fetch, None, "{timers}");
+            assert!(u.fetch.is_some() && u.scan.is_some(), "{timers}");
+            let t = human(&u);
+            assert!(!t.contains("Next fetch"), "{timers}\n{t}");
+            assert!(!t.contains('\u{1b}'), "{t}");
+            assert_eq!(next_json(&u)[0], ("next_fetch", Value::Null), "{timers}");
+        }
+        // The whole answer not read: no line either.
+        for out in [Err("timeout"), Ok(b"x".to_vec())] {
+            let (u, _) = ask(out);
+            assert_eq!((u.next_fetch, u.next_scan), (None, None));
+            assert!(!human(&u).contains("Next "));
+            assert_eq!(
+                next_json(&u),
+                [("next_fetch", Value::Null), ("next_scan", Value::Null)]
+            );
+        }
+    }
+
+    /// The answer's form stays strict for the units: a timer named
+    /// twice, or the timer's key twice in a service's block, makes both
+    /// units unknown; once there, a service's is not used.
+    #[test]
+    fn the_timer_keys_keep_the_answer_strict() {
+        let twice = format!(
+            "{TIMERS_OK}\n{}",
+            &TIMERS_OK[..TIMERS_OK.find("\n\n").unwrap() + 1]
+        );
+        assert_eq!(parse(&with_timers(&twice)), None);
+        let once = with(
+            "ActiveState=inactive\nResult=success\nExecMainStartTimestamp=\n\
+ExecMainExitTimestamp=\nNextElapseUSecRealtime=",
+            "ActiveState=inactive\nResult=success\nExecMainStartTimestamp=\nExecMainExitTimestamp=",
+        );
+        let u = parse(&once).unwrap();
+        assert_eq!((u.next_fetch, u.next_scan), (None, None));
+        let two = with(
+            "ActiveState=inactive\nResult=success\nExecMainStartTimestamp=\n\
+ExecMainExitTimestamp=\nNextElapseUSecRealtime=\nNextElapseUSecRealtime=",
+            "ActiveState=inactive\nResult=success\nExecMainStartTimestamp=\nExecMainExitTimestamp=",
+        );
+        assert_eq!(parse(&two), None);
+        // Only the timers: the units are still needed.
+        assert_eq!(parse(TIMERS_OK.as_bytes()), None);
+        // The answer with the timers stays well under the limit.
+        assert!(with_timers(TIMERS_OK).len() < UNITS_MAX_OUTPUT / 2);
+    }
+
     #[test]
     fn the_failure_words_are_the_ones_check_reports() {
         assert_eq!(
@@ -935,6 +1207,7 @@ ExecMainExitTimestamp=@1795800000",
             .chain(RESULT_WORDS)
             .chain(ACTIVE_STATES)
             .chain(&[SUCCESS, OTHER, JSON_RUNNING, JSON_NEVER_RAN, JSON_UNKNOWN])
+            .chain(&[NEXT_FETCH, NEXT_SCAN])
         {
             assert!(t.bytes().all(|b| (0x20..0x7f).contains(&b)), "{t}");
             assert_eq!(ident(t), *t);
