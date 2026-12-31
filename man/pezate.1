@@ -559,6 +559,13 @@ A rollback restores them when they are in the same subvolume as
 and leaves them as they are when they are on another subvolume or file
 system.
 So assume that changes made there after the snapshot are lost.
+On a server where
+.I /home
+and
+.I /root
+are on the same btrfs subvolume as
+.IR / ,
+a rollback restores them too: changes made there after the snapshot are lost.
 Last, under
 .BR "Not checked; may be outside the snapshot and not rolled back" ,
 come places on a file system that may keep its data in the root

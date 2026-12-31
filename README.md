@@ -43,7 +43,7 @@ Some features are not developed yet. For example, v0.5 has no Level-B steps (scr
 ### Limits in this preview
 
 - On a host that rolls back with snapshots, pezate does not apply updates where dracut is installed or configured; it stops and shows the reason. Reading the dracut configuration is *planned for 1.0*.
-- Package scripts run as root and are not tried out first. Changes they make under `/etc/systemd/system` and `/etc/systemd/user` are recorded in the audit log but not warned about; other changes, such as users, keys and cron entries they add, are not recorded. A snapshot rollback removes them.
+- Package scripts run as root and are not tried out first. Changes they make under `/etc/systemd/system` and `/etc/systemd/user` are recorded in the audit log but not warned about; other changes, such as users, keys and cron entries they add, are not recorded. A snapshot rollback removes them if they are inside the snapshot.
 - `[ai] endpoint` must not contain a query string or a fragment (`?` or `#`, for example `?key=...`). Every pezate service refuses such a `pezate.toml` when it reads it, so a file that earlier test builds accepted may stop working after the upgrade. Put the API key in `/etc/pezate/ai.d/api-key` instead. See [3. Configure](docs/getting-started.md#3-configure).
 
 ### Known issues
@@ -61,6 +61,8 @@ Some features are not developed yet. For example, v0.5 has no Level-B steps (scr
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/pezate/pezate/releases/download/v0.5.2/install_pezate.sh | bash
 ```
+
+See [SECURITY.md](SECURITY.md) to check the signing key.
 
 Other ways to install, and how the install script works: [INSTALL.md](INSTALL.md).
 
@@ -358,7 +360,7 @@ This section describes rollback with btrfs and snapper, the recommended method. 
 - **Fixed limits.** In any 24 hours the executor starts at most 5 plans, and it starts no new plan once 3 rollbacks of any kind have started (`budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`); approved plans stay approved and start when the window reopens, which `pezate status` shows as `Limits reopen at:`. After 2 automatic rollbacks in a row with no plan done between them, the executor pauses itself (`consecutive_auto_rollbacks`) until you check the machine and run `pezate resume`; a restart or waiting does not clear this. These limits do not hold back a rollback. A rollback you sign by hand has its own limit: at most 3 in 24 hours (`rollback_limit_reached`). At most 16 procedures wait for approval at a time; a new one past that is refused (`too_many_pending`).
 - **A procedure that needs attention** is shown in `pezate status` as `Needs attention: <plan_id> <class>: <sentence>`, with one of three classes: `recovery_required` (pezate did not switch the system back), `rollback_failed` (a rollback was tried and did not land where it was recorded, or was refused before any change) or `state_unknown` (pezate cannot tell). pezate applies nothing on the host until a person has acted; see [Recovery](#recovery).
 - **Keeping a stopped procedure as it is.** When a procedure stopped for a person to act on (for example `rollback_manual_required` with `[rollback] mode = "manual"`, or a rollback that waited too long for the package manager), it holds the host and no other plan starts. Instead of a rollback, you can check the host yourself and run `pezate keep <plan_id> [--key <path>] --reason fixed_by_hand` (you repaired it by hand) or `--reason accepted_as_is` (you accept it as it is); no other text is taken. pezate shows the procedure, the reason it stopped for and your reason, asks you to confirm, and you sign a record that is valid for 600 seconds and used once. Nothing on the host changes. The procedure becomes `done` with the reason `kept_as_is`, `pezate status` shows `Kept as is by a person:` and `Last kept as is:`, a `kept_as_is` notification is sent, and the executor's audit log records `keep_issued`, `keep_refused`, `keep_first_signed` (the first of two signatures, when a second signer is required) and `keep_as_is`. A kept procedure counts as applied, never as rolled back, so an older procedure can no longer be rolled back by hand. Any other reason, such as `rollback_unverified`, is refused with `keep_state_not_allowed`.
-- Data you exclude from snapshots (such as databases under `/var/lib`) is listed under "Cannot be rolled back:" (Paths outside the snapshot) on the approval screen before you approve.
+- Data you exclude from snapshots is listed under "Cannot be rolled back:" (Paths outside the snapshot) on the approval screen before you approve, for the places pezate checks: `/home`, `/opt`, `/root`, `/srv`, `/usr/local`, `/var`, `/var/cache`, `/var/lib`, `/var/log`, `/var/log/journal`, `/var/spool` and `/var/tmp`. Data on a separate subvolume below those places (for example, a database directory under `/var/lib`) is not listed; check such data yourself before you approve.
 - pezate does not delete its snapshots in this version: it creates them without a snapper cleanup algorithm, and `[snapshot] retain_days` does not delete anything yet. Remove old snapshots yourself with snapper. A manual rollback is refused for a snapshot older than 7 days (`snapshot_too_old`), and for a procedure whose snapshot is gone (`snapshot_missing`). This 7-day window is fixed: `[snapshot] retain_days` takes 1 to 7, and a value above 7, which earlier versions accepted, is read as 7 and `pezate status` warns `retain_days_rounded` (the executor still starts).
 
 #### Diff backup (experimental)
@@ -785,6 +787,7 @@ pezate is provided under the [Apache License 2.0](LICENSE), "AS IS", without war
 - [Data sources and attribution](docs/data-sources.md)
 - [Contributing](CONTRIBUTING.md): contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org/) (`git commit -s`).
 - [Use of the pezate name](TRADEMARKS.md)
+- For questions and feedback, use [Discussions](https://github.com/pezate/pezate/discussions).
 - To report a security problem, see [SECURITY.md](SECURITY.md). Please do not use public issues for that.
 
 ## License
