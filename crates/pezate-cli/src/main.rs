@@ -503,18 +503,45 @@ fn stop(s: Stop) -> String {
 /// continue` line with its code, then the fixed sentence with the way
 /// out. Every command that signs takes its key from here.
 fn approval_key(a: &Args) -> Result<PathBuf, String> {
+    chosen_key(a).map(|(key, _)| key)
+}
+
+/// [`approval_key`], and the key's fingerprint (`SHA256:<base64>`, as
+/// ssh-keygen(1) `-l` prints it) for the lines a person confirms on: of
+/// the default key always (the one compared with `signers.d`); of a
+/// `--key` when its public key can be read as one key
+/// ([`pezate_cli::default_key::given_fingerprint`]), `None` otherwise.
+/// The checks and their order are those of [`approval_key`]; the
+/// fingerprint of a `--key` is read after them.
+fn approval_key_with_fingerprint(a: &Args) -> Result<(PathBuf, Option<String>), String> {
+    let (key, fingerprint) = chosen_key(a)?;
+    let fingerprint = match &a.key {
+        Some(_) => pezate_cli::default_key::given_fingerprint(&key),
+        None => fingerprint,
+    };
+    Ok((key, fingerprint))
+}
+
+/// The work of [`approval_key`]: the key, and the fingerprint the
+/// default key was found in `signers.d` by (`None` for a `--key`).
+fn chosen_key(a: &Args) -> Result<(PathBuf, Option<String>), String> {
     use pezate_cli::default_key as dk;
     let p = &a.key_places;
     let signers = || match &p.signers {
         Some(s) => s.clone(),
         None => dk::configured_signers(status::config::read_current(&p.config).as_deref()),
     };
+    let mut fingerprint = None;
     let key = dk::choose(a.key.as_deref(), || {
-        dk::find(&dk::Places {
+        dk::find_with_fingerprint(&dk::Places {
             passwd: &p.passwd,
             signers: &signers(),
             uid: p.uid.unwrap_or_else(|| rustix::process::getuid().as_raw()),
             root: p.root,
+        })
+        .map(|(key, mine)| {
+            fingerprint = Some(mine);
+            key
         })
     })
     .and_then(|k| match &a.key {
@@ -526,7 +553,7 @@ fn approval_key(a: &Args) -> Result<PathBuf, String> {
     })
     .map_err(key_refusal)?;
     key_has_passphrase(a, &key)?;
-    Ok(key)
+    Ok((key, fingerprint))
 }
 
 /// Refuse `key` when it opens with an empty passphrase
@@ -710,9 +737,66 @@ fn print_run_result(socket: &std::path::Path, id: &str) {
     }
 }
 
-fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
-    let id = a.plan_id.clone().ok_or("plan_id needed")?;
-    let key = approval_key(a)?;
+/// What [`approve_prepare`] made ready for one stage-1 approval: the key,
+/// the checked answer of one `show` and the screen made from it. It is
+/// used for one signature at most: [`approve_sign_send`] takes it by
+/// value. Nothing of it is written to a file.
+#[derive(Debug)]
+struct Prepared {
+    /// The plan id as it was asked for; the one the approval is sent
+    /// with.
+    plan_id: String,
+    /// The key to sign with ([`approval_key`]).
+    key: PathBuf,
+    /// Its fingerprint (`SHA256:<base64>`), when its public key could be
+    /// read; for the lines a person confirms on.
+    #[cfg_attr(not(test), allow(dead_code))]
+    key_fingerprint: Option<String>,
+    /// The checked answer: the record's exact bytes and its hashes.
+    c: check::Checked,
+    /// The approval screen ([`screen::approve_screen_at`]), not yet
+    /// written anywhere; its last line is [`screen::signed_ids_line`].
+    screen: String,
+    /// When the answer of `show` was received, for a caller that lets a
+    /// person read only so long before asking again.
+    #[cfg_attr(not(test), allow(dead_code))]
+    opened: std::time::Instant,
+}
+
+/// Why [`approve_prepare`] stopped: the line to refuse with, and whether
+/// the executor said the plan no longer waits for an approval (the
+/// caller then says how its run ended, before the line).
+#[derive(Debug)]
+struct PrepareStop {
+    line: String,
+    after_not_pending: bool,
+}
+
+impl From<String> for PrepareStop {
+    fn from(line: String) -> PrepareStop {
+        PrepareStop {
+            line,
+            after_not_pending: false,
+        }
+    }
+}
+
+/// The first part of a stage-1 approval: choose and check the key
+/// ([`approval_key_with_fingerprint`]), ask the executor to `show` the
+/// plan once, check the answer ([`check::stage1`]) and make the screen
+/// from it, with text written by the AI model folded at `width`. It
+/// writes nothing to standard output and reads nothing from a terminal;
+/// the caller shows [`Prepared::screen`].
+fn approve_prepare(
+    a: &Args,
+    socket: &std::path::Path,
+    width: usize,
+) -> Result<Prepared, PrepareStop> {
+    let id = a
+        .plan_id
+        .clone()
+        .ok_or_else(|| "plan_id needed".to_string())?;
+    let (key, key_fingerprint) = approval_key_with_fingerprint(a)?;
     let shown: Shown = match call(
         socket,
         &AdminRequest::Show {
@@ -720,27 +804,42 @@ fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
         },
     ) {
         Ok(v) => v,
+        // Approved and run already: a failure and its rollback are
+        // said with the refusal.
         Err(e) if e.starts_with("executor refused: not_pending (") => {
-            // Approved and run already: a failure and its rollback are
-            // said with the refusal.
-            print_run_result(socket, &id);
-            return Err(e);
+            return Err(PrepareStop {
+                line: e,
+                after_not_pending: true,
+            });
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
+    let opened = std::time::Instant::now();
     // The trial record the answer carries is checked against the record
     // here, and shown before the question.
     let c = check::stage1(&shown).map_err(stop)?;
-    print!(
-        "{}",
-        screen::approve_screen_at(
-            &c,
-            current_config().as_deref(),
-            &status::collector::load(),
-            &|i| current_file(&c.proc, i),
-            terminal_width(),
-        )
+    let screen = screen::approve_screen_at(
+        &c,
+        current_config().as_deref(),
+        &status::collector::load(),
+        &|i| current_file(&c.proc, i),
+        width,
     );
+    Ok(Prepared {
+        plan_id: id,
+        key,
+        key_fingerprint,
+        c,
+        screen,
+        opened,
+    })
+}
+
+/// The second part: the yes or no of the person. Asked only when the
+/// standard input and output are both terminals ([`question_terminal`])
+/// and the terminal ssh-keygen asks for the passphrase on can be opened
+/// ([`signing_terminal`]); anything but a yes is `not approved`.
+fn approve_confirm(a: &Args) -> Result<(), String> {
     if !question_terminal() {
         return Err(E_APPROVE_TERMINAL.into());
     }
@@ -748,28 +847,117 @@ fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     if !ask("Approve this procedure?") {
         return Err("not approved".into());
     }
+    Ok(())
+}
+
+/// The code [`approve_sign_send`] refuses with when what was shown for
+/// the yes is not the record about to be signed.
+const REVIEW_DIFFERS: &str = "review_differs";
+
+/// The `plan_hash` and the `approval_id` of the record of `c`, as the
+/// value a shown review carries ([`pezate_review::CheckValue`]). It only
+/// tells one record from another; an approval is decided by the
+/// signature over the record, never by this value.
+fn check_value_of(c: &check::Checked) -> Result<pezate_review::CheckValue, String> {
+    pezate_review::CheckValue::approval(&c.plan_hash, &c.record.approval_id)
+        .map_err(|r| stop(Stop { code: r.code() }))
+}
+
+/// The result of [`approve_sign_send`]: the state the executor answered
+/// the approval with, and the plan id of the procedure approved.
+#[derive(Debug)]
+struct Sent {
+    state: State,
+    plan_id: String,
+}
+
+/// The third part: sign the record of `p` and send the approval. `drawn`
+/// is the value of what the person was shown and said yes to; when it is
+/// not that of `p` (a mix-up of two plans in the caller), nothing is
+/// signed or sent ([`REVIEW_DIFFERS`]). The key's passphrase is checked
+/// again right before the signature ([`key_has_passphrase`]); ssh-keygen
+/// then asks for it on the terminal and signs the exact bytes of the
+/// record the answer of `show` held. `p` is taken by value: whatever the
+/// end, the same record is not signed twice.
+fn approve_sign_send(
+    a: &Args,
+    socket: &std::path::Path,
+    p: Prepared,
+    drawn: &pezate_review::CheckValue,
+) -> Result<Sent, String> {
+    if check_value_of(&p.c)? != *drawn {
+        return Err(stop(Stop {
+            code: REVIEW_DIFFERS,
+        }));
+    }
+    let Prepared {
+        plan_id, key, c, ..
+    } = p;
     key_has_passphrase(a, &key)?;
     let sig = sign::sign(a.ssh_keygen(), &key, &c.record_bytes).map_err(stop)?;
     let state: State = call(
         socket,
         &AdminRequest::Approve {
-            plan_id: id,
+            plan_id,
             plan_hash: c.plan_hash,
             txn_hash: c.txn_hash,
             signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
         },
     )?;
-    match state {
-        State::AwaitingSecond => println!(
+    Ok(Sent {
+        state,
+        plan_id: c.proc.plan_id,
+    })
+}
+
+/// The line that says an approval was taken: for a plan that now waits
+/// for its second stage, how to go on; otherwise `Approved.`.
+fn approved_line(s: &Sent) -> String {
+    match s.state {
+        State::AwaitingSecond => format!(
             "Approved (stage 1). The second stage is needed: pezate approve --dangerous {}",
-            pezate_render::ident(&c.proc.plan_id)
+            pezate_render::ident(&s.plan_id)
         ),
-        _ => {
-            println!("Approved.");
-            print_run_result(socket, &c.proc.plan_id);
-        }
+        _ => "Approved.".to_string(),
     }
+}
+
+/// The last part: say the result of [`approve_sign_send`] on standard
+/// output, and, unless a second stage is awaited, how the plan's run
+/// ended when it has ended already ([`print_run_result`]).
+fn approve_report(socket: &std::path::Path, s: &Sent) {
+    println!("{}", approved_line(s));
+    if !matches!(s.state, State::AwaitingSecond) {
+        print_run_result(socket, &s.plan_id);
+    }
+}
+
+/// `pezate approve` (stage 1): [`approve_prepare`], the screen, then
+/// [`approve_confirm`], [`approve_sign_send`] and [`approve_report`].
+fn approve(a: &Args, socket: &std::path::Path) -> Result<(), String> {
+    let p = match approve_prepare(a, socket, terminal_width()) {
+        Ok(p) => p,
+        Err(e) => {
+            if e.after_not_pending {
+                if let Some(id) = &a.plan_id {
+                    print_run_result(socket, id);
+                }
+            }
+            return Err(e.line);
+        }
+    };
+    print!("{}", p.screen);
+    approve_confirm(a)?;
+    // What was shown is what is signed: both come from `p`.
+    let drawn = check_value_of(&p.c)?;
+    let sent = approve_sign_send(a, socket, p, &drawn)?;
+    approve_report(socket, &sent);
     Ok(())
+}
+
+/// `pezate reject`: one request, answered with nothing.
+fn reject_send(socket: &std::path::Path, plan_id: String, reason: String) -> Result<(), String> {
+    call::<Empty>(socket, &AdminRequest::Reject { plan_id, reason }).map(|_| ())
 }
 
 fn approve_dangerous(a: &Args, socket: &std::path::Path) -> Result<(), String> {
@@ -1250,13 +1438,7 @@ fn run(a: &Args) -> Result<(), String> {
         "reject" => {
             let id = a.plan_id.clone().ok_or("plan_id needed")?;
             let reason = a.reason.clone().ok_or("--reason needed")?;
-            let _: Empty = call(
-                &socket,
-                &AdminRequest::Reject {
-                    plan_id: id,
-                    reason,
-                },
-            )?;
+            reject_send(&socket, id, reason)?;
             println!("Rejected.");
             Ok(())
         }
@@ -2913,5 +3095,664 @@ mod tests {
             assert_eq!(read_regular(&s(&fifo)), Err(()), "a FIFO is not opened");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    use super::State;
+
+    /// A fake executor on the socket `sock`: the n-th request is answered
+    /// with the n-th of `answers` (the last one again after them), and
+    /// every request is kept.
+    struct FakeExec {
+        sock: std::path::PathBuf,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        server: std::thread::JoinHandle<Vec<String>>,
+    }
+
+    impl FakeExec {
+        fn start(dir: &std::path::Path, name: &str, answers: Vec<String>) -> FakeExec {
+            use std::io::Write;
+            use std::sync::atomic::Ordering;
+            let sock = dir.join(name);
+            let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            l.set_nonblocking(true).unwrap();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let done = stop.clone();
+            let server = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                while !done.load(Ordering::SeqCst) {
+                    let Ok((mut s, _)) = l.accept() else {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    };
+                    s.set_nonblocking(false).unwrap();
+                    let mut req = Vec::new();
+                    let _ = std::io::Read::read_to_end(&mut s, &mut req);
+                    let n = seen.len().min(answers.len() - 1);
+                    seen.push(String::from_utf8_lossy(&req).into_owned());
+                    let _ = s.write_all(answers[n].as_bytes());
+                    let _ = s.write_all(b"\n");
+                }
+                seen
+            });
+            FakeExec { sock, stop, server }
+        }
+
+        /// Stop, and the requests received, in order.
+        fn seen(self) -> Vec<String> {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.server.join().unwrap()
+        }
+    }
+
+    fn ok_answer(result: &serde_json::Value) -> String {
+        format!(r#"{{"v":1,"ok":true,"result":{result}}}"#)
+    }
+
+    fn refused_answer(code: &str) -> String {
+        format!(
+            r#"{{"v":1,"ok":false,"error":{{"code":"{code}","detail":"refused by the executor"}}}}"#
+        )
+    }
+
+    /// The `op` of each request of `seen`.
+    fn ops(seen: &[String]) -> Vec<String> {
+        seen.iter()
+            .map(|r| {
+                let v: serde_json::Value = serde_json::from_str(r.trim_end()).unwrap();
+                v["op"].as_str().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    /// A synthetic `show` answer that passes [`pezate_cli::check::stage1`]:
+    /// a procedure without upgrades, and the stage-1 record built for it
+    /// as the executor builds it.
+    struct Approvable {
+        result: serde_json::Value,
+        record: String,
+        plan_hash: String,
+        approval_id: String,
+    }
+
+    fn approvable(plan_id: &str, approval_id: &str, warnings: &[&str]) -> Approvable {
+        use pezate_approval::record;
+        use pezate_plan_model as plan;
+        let p: plan::Procedure = serde_json::from_value(serde_json::json!({
+            "schema": plan::SCHEMA,
+            "plan_id": plan_id,
+            "host_id": "0123456789abcdef0123456789abcdef",
+            "created_at": "2026-11-21T03:00:00Z",
+            "expires_at": "2026-11-22T03:00:00Z",
+            "inventory_hash": format!("sha256:{}", "a".repeat(64)),
+            "steps": [
+                {"op": "snapshot"},
+                {"op": "unit", "action": "restart", "name": "ssh.service"},
+            ],
+        }))
+        .unwrap();
+        let bytes = plan::canonical(&p).unwrap();
+        let audit = pezate_ipc::AuditResult {
+            outcome: pezate_ipc::AuditOutcome::NoLevelBSteps,
+            reason: None,
+            marks: vec![],
+            request_sha256: None,
+            answer_sha256: None,
+        };
+        let marks = pezate_exec::marks::Marks::audited(&p, &audit, None);
+        let rec = record::stage1(
+            &p,
+            approval_id,
+            None,
+            &marks.second_stage(),
+            pezate_exec::audit_seen(&audit),
+            pezate_exec::RestoreBackend::Snapper,
+        )
+        .unwrap();
+        let record = String::from_utf8(record::to_bytes(&rec).unwrap()).unwrap();
+        let plan_hash = plan::hash_bytes(&bytes);
+        let result = serde_json::json!({
+            "format": "deb",
+            "plan": String::from_utf8(bytes).unwrap(),
+            "plan_hash": plan_hash,
+            "resolution": null,
+            "txn_hash": null,
+            "marks": marks,
+            "audit": audit,
+            "record": record,
+            "warnings": warnings,
+        });
+        Approvable {
+            result,
+            record,
+            plan_hash,
+            approval_id: approval_id.to_string(),
+        }
+    }
+
+    const ID_A: &str = "000000000000000000000000000000aa";
+    const ID_B: &str = "000000000000000000000000000000bb";
+
+    /// `pezate approve <plan_id>` with the default key of `t`, the
+    /// program `keygen` and the socket `sock`. The terminal named is a
+    /// file that does not exist: nothing here may need it.
+    fn approve_args(
+        t: &KeyTree,
+        plan_id: &str,
+        sock: &std::path::Path,
+        keygen: &str,
+    ) -> super::Args {
+        let mut a = args(&["approve", plan_id, "--socket", sock.to_str().unwrap()]).unwrap();
+        a.key_places = t.places();
+        a.ssh_keygen = Some(keygen.to_string());
+        a.terminal = Some(t.0.join("no-such-terminal"));
+        a
+    }
+
+    /// The fingerprint of the key of [`KeyTree::add_good_key`].
+    fn good_key_fingerprint(t: &KeyTree) -> String {
+        let text = std::fs::read_to_string(t.key().with_extension("pub")).unwrap();
+        pezate_approval::Signer::parse("k.pub", &text)
+            .unwrap()
+            .fingerprint()
+    }
+
+    /// A fake ssh-keygen that appends its arguments to the calls file of
+    /// `t`. Asked to sign (`-Y`), it appends the SHA-256 of its standard
+    /// input to `sums`, prints `signature` and exits with 0; asked
+    /// anything else (the passphrase check), it exits with 255.
+    fn signing_ssh_keygen(t: &KeyTree) -> String {
+        use std::io::Write;
+        let p = t.0.join("ssh-keygen-signs");
+        let text = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n\
+             case \" $* \" in\n\
+             *' -Y sign '*) sha256sum | cut -d' ' -f1 >> '{}'; echo signature; exit 0;;\n\
+             esac\nexit 255\n",
+            t.calls_file().display(),
+            t.0.join("sums").display()
+        );
+        let mut c = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&p)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        assert!(c.wait().unwrap().success());
+        p.to_str().unwrap().to_string()
+    }
+
+    /// The first part of an approval asks the executor to `show` the
+    /// plan once, runs ssh-keygen once (the passphrase check, never a
+    /// signature) and needs no terminal: the one named here cannot be
+    /// opened. What it gives holds the key and its fingerprint, the
+    /// record's exact bytes, and the screen `pezate approve` prints,
+    /// whose last line names the record.
+    #[test]
+    fn approve_prepare_shows_once_and_holds_the_record_and_its_screen() {
+        use pezate_cli::{screen, status};
+        let t = KeyTree::new("prepare");
+        t.add_good_key();
+        let keygen = t.fake_ssh_keygen(255);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let x = FakeExec::start(&t.0, "admin.sock", vec![ok_answer(&plan.result)]);
+        let a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        let before = std::time::Instant::now();
+        let p = super::approve_prepare(&a, &x.sock, 72).unwrap();
+        let seen = x.seen();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(
+            seen[0].as_bytes(),
+            pezate_ipc::encode_request(&super::AdminRequest::Show {
+                plan_id: "pp-7".into()
+            })
+            .unwrap()
+        );
+        assert_eq!(t.take_calls(), format!("-y -P  -f {}\n", t.key().display()));
+        assert_eq!(p.plan_id, "pp-7");
+        assert_eq!(p.key, t.key());
+        assert_eq!(p.key_fingerprint, Some(good_key_fingerprint(&t)));
+        assert_eq!(p.c.record_bytes, plan.record.as_bytes());
+        assert_eq!(p.c.plan_hash, plan.plan_hash);
+        assert_eq!(p.c.record.approval_id, plan.approval_id);
+        assert!(p.opened >= before && p.opened <= std::time::Instant::now());
+        // The screen is the one of `pezate approve`, at the width asked.
+        let want = screen::approve_screen_at(
+            &p.c,
+            super::current_config().as_deref(),
+            &status::collector::load(),
+            &|i| super::current_file(&p.c.proc, i),
+            72,
+        );
+        assert_eq!(p.screen, want);
+        let last = format!(
+            "plan_hash {} approval_id {}",
+            plan.plan_hash, plan.approval_id
+        );
+        assert_eq!(screen::signed_ids_line(&p.c), format!("{last}\n"));
+        assert_eq!(p.screen.lines().last(), Some(last.as_str()), "{}", p.screen);
+        // The value a review of it carries is that of the record.
+        assert_eq!(
+            super::check_value_of(&p.c).unwrap().approval_ids(),
+            Some((plan.plan_hash.as_str(), plan.approval_id.as_str()))
+        );
+    }
+
+    /// The code of the first part itself writes to no standard stream
+    /// and asks nothing: the caller shows the screen and asks.
+    #[test]
+    fn approve_prepare_has_no_output_and_no_question_of_its_own() {
+        let text = include_str!("main.rs");
+        let start = text.find("\nfn approve_prepare(").unwrap();
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("approval_key_with_fingerprint(a)"), "{body}");
+        for word in [
+            "print!",
+            "println!",
+            "write",
+            "ask(",
+            "question(",
+            "terminal",
+            "stdin",
+            "stdout",
+            "stderr",
+            "sign::",
+        ] {
+            assert!(!body.contains(word), "{word}");
+        }
+    }
+
+    /// What the first part refuses with is what `pezate approve` prints
+    /// for the same answers (before the fixed sentence the command adds):
+    /// a missing plan id, a key refused before anything is sent, a plan
+    /// that no longer waits, an answer that fails a check. Only `not_pending` asks the caller to say how the
+    /// run ended. Nothing is ever signed.
+    #[test]
+    fn approve_prepare_refuses_with_the_lines_of_approve() {
+        let none = std::path::Path::new("/nonexistent/x.sock");
+        // No plan id: before the key is looked at.
+        let t = KeyTree::new("prepare-refusals");
+        let keygen = t.fake_ssh_keygen(255);
+        let mut a = approve_args(&t, "pp-7", none, &keygen);
+        a.plan_id = None;
+        let e = super::approve_prepare(&a, none, 80).unwrap_err();
+        assert_eq!(
+            (e.line.as_str(), e.after_not_pending),
+            ("plan_id needed", false)
+        );
+        assert_eq!(super::run(&a).unwrap_err(), e.line);
+        assert_eq!(t.take_calls(), "");
+        // No key: nothing is sent (the socket is not there either).
+        let a = approve_args(&t, "pp-7", none, &keygen);
+        let e = super::approve_prepare(&a, none, 80).unwrap_err();
+        assert_eq!(
+            (e.line.clone(), e.after_not_pending),
+            (missing_key(), false)
+        );
+        assert_eq!(super::run(&a).unwrap_err(), e.line);
+        assert_eq!(t.take_calls(), "");
+        // A key without a passphrase.
+        t.add_good_key();
+        let no = t.fake_ssh_keygen(0);
+        let a = approve_args(&t, "pp-7", none, &no);
+        let e = super::approve_prepare(&a, none, 80).unwrap_err();
+        assert_eq!(
+            (e.line.clone(), e.after_not_pending),
+            (refusal(pezate_cli::default_key::NO_PASSPHRASE), false)
+        );
+        assert_eq!(super::run(&a).unwrap_err(), e.line);
+        t.take_calls();
+        // The executor's answers: each is given to the first part, then
+        // to the whole command.
+        let mut tampered = approvable("pp-7", ID_A, &[]).result;
+        tampered["plan_hash"] = format!("sha256:{}", "b".repeat(64)).into();
+        let mut other_record = approvable("pp-7", ID_A, &[]).result;
+        other_record["record"] = approvable("pp-8", ID_A, &[]).record.into();
+        let cases = [
+            (
+                "notpending",
+                refused_answer("not_pending"),
+                "executor refused: not_pending (refused by the executor)",
+                true,
+            ),
+            (
+                "busy",
+                refused_answer("busy"),
+                "executor refused: busy (refused by the executor)",
+                false,
+            ),
+            (
+                "hash",
+                ok_answer(&tampered),
+                "refusing to continue: plan_hash_differs",
+                false,
+            ),
+            (
+                "record",
+                ok_answer(&other_record),
+                "refusing to continue: record_differs",
+                false,
+            ),
+        ];
+        for (tag, answer, line, after) in cases {
+            let keygen = t.fake_ssh_keygen(255);
+            let x = FakeExec::start(&t.0, &format!("{tag}-1.sock"), vec![answer.clone()]);
+            let a = approve_args(&t, "pp-7", &x.sock, &keygen);
+            let e = super::approve_prepare(&a, &x.sock, 80).unwrap_err();
+            let seen = x.seen();
+            assert_eq!(
+                (e.line.as_str(), e.after_not_pending),
+                (line, after),
+                "{tag}"
+            );
+            // One request, the show, whatever the refusal.
+            assert_eq!(ops(&seen), ["show"], "{tag}");
+            assert_eq!(
+                t.take_calls(),
+                format!("-y -P  -f {}\n", t.key().display()),
+                "{tag}"
+            );
+            // The command: the same line, then its fixed sentence when
+            // it has one; never an approval, never a signature.
+            let x = FakeExec::start(&t.0, &format!("{tag}-2.sock"), vec![answer]);
+            let a = approve_args(&t, "pp-7", &x.sock, &keygen);
+            let said = super::run(&a).unwrap_err();
+            let seen = x.seen();
+            assert!(
+                said == line || said.starts_with(&format!("{line}\n")),
+                "{tag}: {said}"
+            );
+            assert_eq!(ops(&seen)[0], "show", "{tag}");
+            assert!(
+                ops(&seen)[1..].iter().all(|o| o == "status"),
+                "{tag}: {seen:?}"
+            );
+            // How the run ended is asked for only after `not_pending`.
+            if after {
+                assert!(seen.len() > 1, "{tag}: {seen:?}");
+            }
+            assert_eq!(
+                t.take_calls(),
+                format!("-y -P  -f {}\n", t.key().display()),
+                "{tag}"
+            );
+        }
+    }
+
+    /// The question is asked only at a terminal, and only when the
+    /// terminal the passphrase is asked on can be opened. (Here that
+    /// terminal is a file that does not exist, so nothing is ever asked,
+    /// wherever the tests run.)
+    #[test]
+    fn approve_confirm_asks_nothing_without_its_terminals() {
+        let t = KeyTree::new("confirm");
+        let a = approve_args(
+            &t,
+            "pp-7",
+            std::path::Path::new("/nonexistent/x.sock"),
+            "none",
+        );
+        let want = if super::question_terminal() {
+            refusal(pezate_cli::default_key::NO_TERMINAL)
+        } else {
+            "approval needs a terminal".to_string()
+        };
+        assert_eq!(super::approve_confirm(&a).unwrap_err(), want);
+    }
+
+    /// The third part signs and sends nothing when the value of what was
+    /// shown is not that of the record it holds: another plan hash,
+    /// another approval id, or a value of another kind. ssh-keygen is
+    /// not run at all, not even for the passphrase check.
+    #[test]
+    fn approve_sign_send_refuses_a_review_of_another_record() {
+        use pezate_review::CheckValue;
+        let t = KeyTree::new("sign-differs");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let other = approvable("pp-8", ID_B, &[]);
+        assert_ne!(plan.plan_hash, other.plan_hash);
+        let drawn = [
+            CheckValue::approval(&other.plan_hash, &plan.approval_id).unwrap(),
+            CheckValue::approval(&plan.plan_hash, &other.approval_id).unwrap(),
+            CheckValue::approval(&other.plan_hash, &other.approval_id).unwrap(),
+            CheckValue::setup([7; 32]),
+        ];
+        let x = FakeExec::start(&t.0, "admin.sock", vec![ok_answer(&plan.result)]);
+        let a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        for d in &drawn {
+            let p = super::approve_prepare(&a, &x.sock, 80).unwrap();
+            t.take_calls();
+            assert_eq!(
+                super::approve_sign_send(&a, &x.sock, p, d).unwrap_err(),
+                "refusing to continue: review_differs"
+            );
+            assert_eq!(t.take_calls(), "");
+        }
+        let seen = x.seen();
+        assert_eq!(ops(&seen), ["show"; 4]);
+        assert!(!t.0.join("sums").exists());
+        assert_eq!(
+            super::exit_status(&a, "refusing to continue: review_differs"),
+            1
+        );
+    }
+
+    /// With the value of the record it holds, the third part checks the
+    /// key's passphrase again, then has ssh-keygen sign the exact bytes
+    /// of the record the `show` answer held, once, and sends one
+    /// approval: the request `pezate approve` sends, with the plan id as
+    /// it was asked for.
+    #[test]
+    fn approve_sign_send_signs_the_shown_record_and_sends_one_approval() {
+        let t = KeyTree::new("sign-send");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let x = FakeExec::start(
+            &t.0,
+            "admin.sock",
+            vec![
+                ok_answer(&plan.result),
+                ok_answer(&serde_json::json!("awaiting_second")),
+            ],
+        );
+        let a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        let p = super::approve_prepare(&a, &x.sock, 80).unwrap();
+        let check = format!("-y -P  -f {}\n", t.key().display());
+        assert_eq!(t.take_calls(), check);
+        let drawn = super::check_value_of(&p.c).unwrap();
+        let sent = super::approve_sign_send(&a, &x.sock, p, &drawn).unwrap();
+        assert_eq!(sent.state, State::AwaitingSecond);
+        assert_eq!(sent.plan_id, "pp-7");
+        // The passphrase check first, then one signature.
+        assert_eq!(
+            t.take_calls(),
+            format!(
+                "{check}-q -Y sign -n {} -O hashalg=sha512 -f {}\n",
+                pezate_approval::NAMESPACE,
+                t.key().display()
+            )
+        );
+        // The bytes signed are the record's, as the answer held them.
+        let sum = pezate_plan_model::hash_bytes(plan.record.as_bytes());
+        assert_eq!(
+            std::fs::read_to_string(t.0.join("sums")).unwrap(),
+            format!("{}\n", sum.strip_prefix("sha256:").unwrap())
+        );
+        let seen = x.seen();
+        assert_eq!(ops(&seen), ["show", "approve"]);
+        assert_eq!(
+            seen[1].as_bytes(),
+            pezate_ipc::encode_request(&super::AdminRequest::Approve {
+                plan_id: "pp-7".into(),
+                plan_hash: plan.plan_hash.clone(),
+                txn_hash: None,
+                signature: "signature\n".into(),
+            })
+            .unwrap()
+        );
+    }
+
+    /// A key that opens with the empty passphrase when the signature is
+    /// due (replaced while the screen was read) is refused there:
+    /// nothing is signed or sent. A refused approval is the executor's
+    /// line, and the signature is not kept for another try.
+    #[test]
+    fn approve_sign_send_checks_the_passphrase_again_and_keeps_nothing() {
+        let t = KeyTree::new("sign-again");
+        t.add_good_key();
+        let yes = t.fake_ssh_keygen(255);
+        let no = t.fake_ssh_keygen(0);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let x = FakeExec::start(
+            &t.0,
+            "admin.sock",
+            vec![
+                ok_answer(&plan.result),
+                ok_answer(&plan.result),
+                refused_answer("not_pending"),
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &x.sock, &yes);
+        let p = super::approve_prepare(&a, &x.sock, 80).unwrap();
+        t.take_calls();
+        let drawn = super::check_value_of(&p.c).unwrap();
+        a.ssh_keygen = Some(no);
+        assert_eq!(
+            super::approve_sign_send(&a, &x.sock, p, &drawn).unwrap_err(),
+            refusal(pezate_cli::default_key::NO_PASSPHRASE)
+        );
+        assert_eq!(t.take_calls(), format!("-y -P  -f {}\n", t.key().display()));
+        // The executor refuses the approval.
+        a.ssh_keygen = Some(signing_ssh_keygen(&t));
+        let p = super::approve_prepare(&a, &x.sock, 80).unwrap();
+        assert_eq!(
+            super::approve_sign_send(&a, &x.sock, p, &drawn).unwrap_err(),
+            "executor refused: not_pending (refused by the executor)"
+        );
+        assert_eq!(ops(&x.seen()), ["show", "show", "approve"]);
+    }
+
+    /// The line of an approval taken, and what the last part asks the
+    /// executor: nothing when a second stage is awaited, else one
+    /// `status` for how the run ended.
+    #[test]
+    fn approve_report_says_the_state_and_asks_status_only_after_a_full_approval() {
+        let t = KeyTree::new("report");
+        let second = super::Sent {
+            state: State::AwaitingSecond,
+            plan_id: "pp-7".into(),
+        };
+        let full = super::Sent {
+            state: State::Approved,
+            plan_id: "pp-7".into(),
+        };
+        assert_eq!(
+            super::approved_line(&second),
+            "Approved (stage 1). The second stage is needed: pezate approve --dangerous pp-7"
+        );
+        assert_eq!(super::approved_line(&full), "Approved.");
+        let x = FakeExec::start(&t.0, "admin.sock", vec![refused_answer("busy")]);
+        super::approve_report(&x.sock, &second);
+        super::approve_report(&x.sock, &full);
+        assert_eq!(ops(&x.seen()), ["status"]);
+    }
+
+    /// The fingerprint that goes with the key: of the default key, the
+    /// one found in `signers.d`; of a `--key`, that of its public key,
+    /// or none when that cannot be read. The key and the ssh-keygen runs
+    /// are those of [`super::approval_key`].
+    #[test]
+    fn the_approval_key_comes_with_its_fingerprint() {
+        let t = KeyTree::new("key-fingerprint");
+        t.add_good_key();
+        let keygen = t.fake_ssh_keygen(255);
+        let none = std::path::Path::new("/nonexistent/x.sock");
+        let check = format!("-y -P  -f {}\n", t.key().display());
+        let want = good_key_fingerprint(&t);
+        assert!(want.starts_with("SHA256:") && want.len() == 50, "{want}");
+        // The default key.
+        let mut a = approve_args(&t, "pp-7", none, &keygen);
+        assert_eq!(super::approval_key(&a).unwrap(), t.key());
+        assert_eq!(t.take_calls(), check);
+        assert_eq!(
+            super::approval_key_with_fingerprint(&a).unwrap(),
+            (t.key(), Some(want.clone()))
+        );
+        assert_eq!(t.take_calls(), check);
+        // The same key, given.
+        a.key = Some(t.key());
+        assert_eq!(
+            super::approval_key_with_fingerprint(&a).unwrap(),
+            (t.key(), Some(want))
+        );
+        assert_eq!(t.take_calls(), check);
+        // A given key without a public key beside it: no fingerprint,
+        // and the key goes on as before.
+        let bare = t.0.join("bare-key");
+        std::fs::write(&bare, "not read").unwrap();
+        a.key = Some(bare.clone());
+        assert_eq!(super::approval_key(&a).unwrap(), bare);
+        assert_eq!(
+            super::approval_key_with_fingerprint(&a).unwrap(),
+            (bare.clone(), None)
+        );
+        assert_eq!(
+            t.take_calls(),
+            format!("-y -P  -f {}\n", bare.display()).repeat(2)
+        );
+        // A refusal is the same either way.
+        let t = KeyTree::new("key-fingerprint-none");
+        let a = approve_args(&t, "pp-7", none, &keygen);
+        assert_eq!(super::approval_key(&a).unwrap_err(), missing_key());
+        assert_eq!(
+            super::approval_key_with_fingerprint(&a).unwrap_err(),
+            missing_key()
+        );
+    }
+
+    /// A rejection is one `reject` request with the plan id and the
+    /// reason as given, answered with nothing; a refusal is the
+    /// executor's line. `pezate reject` sends the same request.
+    #[test]
+    fn reject_send_sends_one_reject_request() {
+        let t = KeyTree::new("reject");
+        let x = FakeExec::start(
+            &t.0,
+            "admin.sock",
+            vec![
+                ok_answer(&serde_json::json!({})),
+                ok_answer(&serde_json::json!({})),
+                refused_answer("not_pending"),
+            ],
+        );
+        super::reject_send(&x.sock, "pp-7".into(), "not now".into()).unwrap();
+        let sock = x.sock.to_str().unwrap();
+        let a = args(&["reject", "pp-7", "--reason", "not now", "--socket", sock]).unwrap();
+        super::run(&a).unwrap();
+        assert_eq!(
+            super::reject_send(&x.sock, "pp-7".into(), "not now".into()).unwrap_err(),
+            "executor refused: not_pending (refused by the executor)"
+        );
+        let seen = x.seen();
+        let want = pezate_ipc::encode_request(&super::AdminRequest::Reject {
+            plan_id: "pp-7".into(),
+            reason: "not now".into(),
+        })
+        .unwrap();
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        for r in &seen {
+            assert_eq!(r.as_bytes(), want);
+        }
+        let v: serde_json::Value = serde_json::from_str(seen[0].trim_end()).unwrap();
+        assert_eq!(v["op"], "reject");
+        assert!(seen[0].contains(r#""plan_id":"pp-7""#), "{seen:?}");
+        assert!(seen[0].contains(r#""reason":"not now""#), "{seen:?}");
+        // Without a plan id or a reason, nothing is sent.
+        let a = args(&["reject", "pp-7", "--socket", "/nonexistent/x.sock"]).unwrap();
+        assert_eq!(super::run(&a).unwrap_err(), "--reason needed");
     }
 }

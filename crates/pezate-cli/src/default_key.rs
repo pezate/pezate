@@ -244,6 +244,14 @@ pub fn choose(
 /// found in `p.signers`. The path returned is the one `ssh-keygen` is
 /// given; its bytes are not read here.
 pub fn find(p: &Places<'_>) -> Result<PathBuf, &'static str> {
+    find_with_fingerprint(p).map(|(key, _)| key)
+}
+
+/// [`find`], and the fingerprint of the key's public half
+/// (`SHA256:<base64>`, the form ssh-keygen(1) `-l` prints): the very
+/// value that was found in `p.signers`, so that what is shown to the
+/// person as the key's fingerprint is what was compared.
+pub fn find_with_fingerprint(p: &Places<'_>) -> Result<(PathBuf, String), &'static str> {
     let home = pw_dir(p.passwd, p.uid).ok_or(NO_USER)?;
     // pw_dir itself, not followed if it is a link.
     let home_fd = rustix::fs::open(
@@ -294,7 +302,7 @@ pub fn find(p: &Places<'_>) -> Result<PathBuf, &'static str> {
     if !in_signers(p.signers, p.root, &mine)? {
         return Err(NOT_IN_SIGNERS);
     }
-    Ok(home.join(approval_key::PRIVATE))
+    Ok((home.join(approval_key::PRIVATE), mine))
 }
 
 /// Whether the public key text `text` is of a kind used as the approval
@@ -336,6 +344,20 @@ pub fn given_in_signers(key: &Path, signers: &Path, root: u32) -> Result<(), &'s
         Ok(false) => Err(UNKNOWN_SIGNER),
         Ok(true) | Err(_) => Ok(()),
     }
+}
+
+/// The fingerprint (`SHA256:<base64>`, the form ssh-keygen(1) `-l`
+/// prints) of a key given with `--key`, from its public key
+/// ([`given_public`]) as [`given_in_signers`] reads it. `None` when the
+/// public key cannot be read or is not one key: there is then nothing to
+/// show, as there was nothing to decide from. For showing only: it
+/// refuses nothing, and the executor's check of the signature is the
+/// one that counts.
+pub fn given_fingerprint(key: &Path) -> Option<String> {
+    let text = given_public(key)?;
+    pezate_approval::Signer::parse("key.pub", &text)
+        .ok()
+        .map(|s| s.fingerprint())
 }
 
 /// The public key text of a key given with `--key`: the file itself when

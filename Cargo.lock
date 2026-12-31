@@ -388,6 +388,7 @@ dependencies = [
  "pezate-pkgver",
  "pezate-plan-model",
  "pezate-render",
+ "pezate-review",
  "pezate-safe-open",
  "pezate-setup-root",
  "pezate-setup-screen",

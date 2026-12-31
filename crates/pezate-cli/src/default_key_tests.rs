@@ -128,6 +128,58 @@ fn the_key_below_pw_dir_is_found_when_it_is_in_signers_d() {
     assert!(t.find().is_ok());
 }
 
+/// [`find_with_fingerprint`] gives the key [`find`] gives, with the
+/// fingerprint of its public half in the form `ssh-keygen -l` prints
+/// (`SHA256:` and 43 characters of unpadded base64): the value compared
+/// with `signers.d`, whatever the comment. A refusal is the same code.
+/// [`given_fingerprint`] reads the same value from a key given by path,
+/// and nothing when there is no single public key to read.
+#[test]
+fn the_default_key_is_found_with_its_fingerprint() {
+    let t = Tree::new("fingerprint");
+    let passwd = t.root.join("passwd");
+    let signers = t.root.join("signers.d/");
+    let places = Places {
+        passwd: &passwd,
+        signers: &signers,
+        uid: t.uid,
+        root: t.uid,
+    };
+    let private = t.home().join(pezate_config::approval_key::PRIVATE);
+    let (key, fingerprint) = find_with_fingerprint(&places).unwrap();
+    assert_eq!(key, private);
+    assert_eq!(Ok(key), find(&places));
+    let b64 = fingerprint.strip_prefix("SHA256:").unwrap();
+    assert_eq!(b64.len(), 43, "{fingerprint}");
+    assert!(
+        b64.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/'),
+        "{fingerprint}"
+    );
+    // The key itself decides, not its comment or file name.
+    let of = |seed: u8, comment: &str| {
+        pezate_approval::Signer::parse("x.pub", &public(seed, comment))
+            .unwrap()
+            .fingerprint()
+    };
+    assert_eq!(fingerprint, of(7, "another comment"));
+    assert_ne!(fingerprint, of(8, "person@host"));
+    // A key given by path, or by the path of its public key.
+    assert_eq!(given_fingerprint(&private), Some(fingerprint.clone()));
+    let pubf = t.home().join(pezate_config::approval_key::PUBLIC);
+    assert_eq!(given_fingerprint(&pubf), Some(fingerprint));
+    assert_eq!(given_fingerprint(&t.root.join("no-such-key")), None);
+    // Another key in place: refused as `find` refuses it, and the
+    // fingerprint read from the path is the other key's.
+    t.key(0o600, &public(8, "other"));
+    assert_eq!(find_with_fingerprint(&places), Err(NOT_IN_SIGNERS));
+    assert_eq!(find(&places), Err(NOT_IN_SIGNERS));
+    assert_eq!(given_fingerprint(&private), Some(of(8, "x")));
+    t.key(0o600, "not a key\n");
+    assert_eq!(find_with_fingerprint(&places), Err(BAD_PUBLIC));
+    assert_eq!(given_fingerprint(&private), None);
+}
+
 #[test]
 fn the_home_variable_is_not_read() {
     let t = Tree::new("home");
