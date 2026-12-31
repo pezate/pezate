@@ -18,7 +18,8 @@
 //! - the key reader ([`Term::next_event`], [`keys`]): read(2) on the
 //!   terminal's own descriptor, a sequence of at most 16 bytes, nothing
 //!   for what it does not know, for what is cut short and for every
-//!   reply of the terminal; only a lone `CR` is Enter; a bracketed
+//!   reply of the terminal; a longer sequence takes the rest of its
+//!   read with it; only a lone `CR` is Enter; a bracketed
 //!   paste is swallowed to its end mark, however slowly it arrives,
 //!   and is never keys. When the
 //!   terminal is given back the reader and its bytes are gone, and the

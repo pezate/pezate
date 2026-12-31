@@ -338,10 +338,13 @@ fn a_key_right_behind_dropped_input_is_not_taken() {
             Step::Type(key::ENTER.to_vec())
         }
     };
-    for (junk, pasted) in [
-        (unknown.to_vec(), false),
-        (long.clone(), false),
-        (paste("y\r"), true),
+    // A sequence that is too long takes the rest of its read with it:
+    // a key in the same input gives no event, and the reader's drop is
+    // seen with the next key, which is not taken either.
+    for (junk, pasted, takes_rest) in [
+        (unknown.to_vec(), false, false),
+        (long.clone(), false, true),
+        (paste("y\r"), true, false),
     ] {
         let draws = |s: &Rc<RefCell<Shared>>| s.borrow().plain().matches("Send?").count();
         // Enter behind it does not answer.
@@ -366,13 +369,29 @@ fn a_key_right_behind_dropped_input_is_not_taken() {
         } else {
             Step::Type(key::DOWN.to_vec())
         };
+        let enter = || Step::Type(key::ENTER.to_vec());
+        let same_input = if takes_rest {
+            // The first Enter draws the page again; the second answers.
+            vec![Step::Type(both.clone()), enter()]
+        } else {
+            vec![Step::Type(both.clone())]
+        };
         for down in [
-            vec![Step::Type(both.clone())],
+            same_input,
             vec![Step::Type(junk.clone()), after],
             vec![Step::Type(junk.clone()), Step::Ahead(key::DOWN.to_vec())],
         ] {
-            let script = [down, vec![Step::Type(key::ENTER.to_vec())]].concat();
+            let script = [down, vec![enter()]].concat();
             let (mut f, _) = form(script);
+            assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
+        }
+        if takes_rest {
+            // Down and Enter in the same input as the sequence: neither
+            // is a key, and one Enter behind them is not taken.
+            let all = [junk.as_slice(), key::DOWN, key::ENTER].concat();
+            let (mut f, _) = form(vec![Step::Type(all.clone()), enter()]);
+            assert_eq!(decide(&mut f), Err(Stopped), "{junk:?}");
+            let (mut f, _) = form(vec![Step::Type(all), enter(), enter()]);
             assert_eq!(decide(&mut f), Ok(DO_NOT_SEND), "{junk:?}");
         }
     }

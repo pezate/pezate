@@ -225,21 +225,210 @@ fn a_sequence_is_at_most_16_bytes() {
     assert_eq!(over.len(), 17);
     assert_eq!(keys_of(&[over]), []);
     assert_eq!(keys_of_bytewise(over), []);
-    // A very long one is swallowed up to its final byte; the key after
-    // it is read.
+    // A very long one is swallowed up to its final byte, and so is
+    // what follows it in the same read: no byte of that is a key.
     let mut long = b"\x1b[".to_vec();
     long.extend(std::iter::repeat_n(b'9', 5000));
     long.extend_from_slice(b";1;1;1");
     long.push(b'a');
     long.push(b'q');
-    assert_eq!(keys_of(&[&long]), [Key::Char('q')]);
+    assert_eq!(keys_of(&[&long]), []);
     let pieces: Vec<&[u8]> = long.chunks(7).collect();
-    assert_eq!(keys_of(&pieces), [Key::Char('q')]);
+    assert_eq!(keys_of(&pieces), []);
     // A long control string too.
     let mut title = b"\x1b]0;".to_vec();
     title.extend(std::iter::repeat_n(b'y', 5000));
     title.extend_from_slice(b"\x1b\\q");
-    assert_eq!(keys_of(&[&title]), [Key::Char('q')]);
+    assert_eq!(keys_of(&[&title]), []);
+}
+
+/// An over-long control sequence: `ESC [`, `fill` parameter bytes, a
+/// final byte.
+fn long_csi(fill: usize) -> Vec<u8> {
+    let mut v = b"\x1b[".to_vec();
+    v.extend(std::iter::repeat_n(b'7', fill));
+    v.push(b'm');
+    v
+}
+
+/// An over-long control string: `opener`, `fill` bytes of text, `end`.
+fn long_string(opener: &[u8], fill: usize, end: &[u8]) -> Vec<u8> {
+    let mut v = opener.to_vec();
+    v.extend(std::iter::repeat_n(b'y', fill));
+    v.extend_from_slice(end);
+    v
+}
+
+fn with(mut v: Vec<u8>, tail: &[u8]) -> Vec<u8> {
+    v.extend_from_slice(tail);
+    v
+}
+
+#[test]
+fn an_over_long_control_sequence_takes_the_rest_of_its_read() {
+    // 4000 bytes and a "y" behind them, given to one read(2) call after
+    // the other as the reader's buffer takes them.
+    assert_eq!(keys_of(&[&with(long_csi(4000), b"y")]), []);
+    // Just over the limit, in one read that does not fill the buffer.
+    let just = long_csi(SEQUENCE_MAX - 2);
+    assert_eq!(just.len(), SEQUENCE_MAX + 1);
+    assert_eq!(keys_of(&[&with(just.clone(), b"y")]), []);
+    // More than one byte behind it, a sequence and an Enter too.
+    assert_eq!(keys_of(&[&with(just.clone(), b"yy\x1b[Ay\r")]), []);
+    // A byte that cannot be in a control sequence ends it the same way,
+    // and an ESC there begins nothing.
+    assert_eq!(keys_of(&[&with(long_csi(40), b"\x00y")]), []);
+    let mut cut = b"\x1b[".to_vec();
+    cut.extend(std::iter::repeat_n(b'7', 40));
+    cut.extend_from_slice(b"\x1b[Ay");
+    assert_eq!(keys_of(&[&cut]), []);
+    // At the limit nothing is too long: the next byte is a key.
+    let at = long_csi(SEQUENCE_MAX - 3);
+    assert_eq!(at.len(), SEQUENCE_MAX);
+    assert_eq!(keys_of(&[&with(at, b"y")]), [Key::Char('y')]);
+}
+
+#[test]
+fn an_over_long_control_string_takes_the_rest_of_its_read() {
+    let ends: [&[u8]; 5] = [b"\x07", b"\x1b\\", b"\xc2\x9c", b"\x18", b"\x1a"];
+    // OSC, DCS, SOS, PM, APC, and the 8-bit form of OSC.
+    let openers: [&[u8]; 6] = [
+        b"\x1b]",
+        b"\x1bP",
+        b"\x1bX",
+        b"\x1b^",
+        b"\x1b_",
+        b"\xc2\x9d",
+    ];
+    for opener in openers {
+        for end in ends {
+            for fill in [SEQUENCE_MAX, 100, 4000] {
+                let s = long_string(opener, fill, end);
+                assert_eq!(
+                    keys_of(&[&with(s.clone(), b"y")]),
+                    [],
+                    "{opener:?} {fill} {end:?}"
+                );
+                assert_eq!(keys_of(&[&with(s, b"yy\x1b[A\r")]), []);
+            }
+        }
+    }
+    // One with its end within the limit is dropped alone: the next
+    // byte is a key.
+    let short = long_string(b"\x1b]", SEQUENCE_MAX - 3, b"\x07");
+    assert_eq!(short.len(), SEQUENCE_MAX);
+    assert_eq!(keys_of(&[&with(short, b"y")]), [Key::Char('y')]);
+    let short = long_string(b"\x1b]", SEQUENCE_MAX - 4, b"\x1b\\");
+    assert_eq!(short.len(), SEQUENCE_MAX);
+    assert_eq!(keys_of(&[&with(short, b"y")]), [Key::Char('y')]);
+    // One byte more is too long.
+    let over = long_string(b"\x1b]", SEQUENCE_MAX - 2, b"\x07");
+    assert_eq!(over.len(), SEQUENCE_MAX + 1);
+    assert_eq!(keys_of(&[&with(over, b"y")]), []);
+    let over = long_string(b"\x1b]", SEQUENCE_MAX - 3, b"\x1b\\");
+    assert_eq!(over.len(), SEQUENCE_MAX + 1);
+    assert_eq!(keys_of(&[&with(over, b"y")]), []);
+}
+
+#[test]
+fn an_over_long_sequence_split_across_reads_takes_the_rest_of_its_last_read() {
+    for seq in [long_csi(100), long_string(b"\x1b]", 100, b"\x07")] {
+        // Cut before its end: the "y" is in the read that holds the end.
+        for cut in [1, 2, 5, SEQUENCE_MAX, SEQUENCE_MAX + 1, 60, seq.len() - 1] {
+            let (head, tail) = seq.split_at(cut);
+            let tail = with(tail.to_vec(), b"y");
+            assert_eq!(keys_of(&[head, &tail]), [], "cut at {cut}");
+        }
+        // Byte by byte, the "y" in the read of the last byte.
+        let mut pieces: Vec<&[u8]> = seq[..seq.len() - 1].chunks(1).collect();
+        let last = with(seq[seq.len() - 1..].to_vec(), b"y");
+        pieces.push(&last);
+        assert_eq!(keys_of(&pieces), []);
+    }
+    // No end at all in the first read: swallowed on, and the read that
+    // brings the end is dropped whole.
+    let mut open = b"\x1b]0;".to_vec();
+    open.extend(std::iter::repeat_n(b'y', 100));
+    assert_eq!(keys_of(&[&open, b"yyy", b"y\x07y"]), []);
+    let mut open = b"\x1b[".to_vec();
+    open.extend(std::iter::repeat_n(b'7', 100));
+    assert_eq!(keys_of(&[&open, b"777", b"7my"]), []);
+}
+
+#[test]
+fn a_read_that_fills_the_buffer_goes_on_in_the_next() {
+    // The end of the sequence is the last byte of a read that fills the
+    // reader's buffer (256 bytes): the "y" the next read gives may be
+    // of the same input, and is no key.
+    let seq = long_csi(256 - 3);
+    assert_eq!(seq.len(), 256);
+    assert_eq!(keys_of(&[&with(seq.clone(), b"y")]), []);
+    assert_eq!(keys_of(&[&seq, b"y"]), []);
+    let seq = long_string(b"\x1b]", 2 * 256 - 3, b"\x07");
+    assert_eq!(seq.len(), 2 * 256);
+    assert_eq!(keys_of(&[&with(seq, b"y")]), []);
+}
+
+#[test]
+fn the_read_after_an_over_long_sequence_is_read_as_typed() {
+    // The read that held the end is over (it did not fill the buffer):
+    // the next one is keys again, at once and after a while.
+    for seq in [long_csi(100), long_string(b"\x1b]", 100, b"\x07")] {
+        assert_eq!(
+            keys_of(&[&with(seq.clone(), b"n"), b"y", b"\x1b[A"]),
+            [Key::Char('y'), Key::Up]
+        );
+        let (dev, shared) = fake(&[]);
+        let mut term = Term::enter(dev).unwrap();
+        arrive(&shared, Duration::ZERO, &with(seq, b"n"));
+        arrive(&shared, Duration::from_millis(500), b"y");
+        arrive(&shared, Duration::from_millis(1000), b"\r");
+        assert_eq!(
+            drain(&mut term),
+            [
+                Event::Key(Key::Char('y')),
+                Event::Key(Key::Enter),
+                Event::Timeout
+            ]
+        );
+        // The sequence and what it took with it count once.
+        assert_eq!(term.dropped(), 1);
+    }
+}
+
+#[test]
+fn an_over_long_sequence_is_counted_as_dropped() {
+    for seq in [long_csi(4000), long_string(b"\x1b]", 4000, b"\x1b\\")] {
+        let (dev, shared) = fake(&[]);
+        let mut term = Term::enter(dev).unwrap();
+        assert_eq!(term.dropped(), 0);
+        arrive(&shared, Duration::ZERO, &with(seq, b"y"));
+        assert_eq!(drain(&mut term), [Event::Timeout]);
+        assert_eq!(term.dropped(), 1);
+    }
+    // One that never ends is counted when the input pauses.
+    let (dev, shared) = fake(&[]);
+    let mut term = Term::enter(dev).unwrap();
+    let mut open = b"\x1b]0;".to_vec();
+    open.extend(std::iter::repeat_n(b'y', 100));
+    arrive(&shared, Duration::ZERO, &open);
+    arrive(&shared, SEQUENCE_WAIT * 4, b"y");
+    assert_eq!(
+        drain(&mut term),
+        [Event::Key(Key::Char('y')), Event::Timeout]
+    );
+    assert_eq!(term.dropped(), 1);
+}
+
+#[test]
+fn a_sequence_within_the_limit_does_not_take_what_follows() {
+    assert_eq!(keys_of(&[b"\x1b[Ay"]), [Key::Up, Key::Char('y')]);
+    assert_eq!(keys_of(&[b"\x1bOAy"]), [Key::Up, Key::Char('y')]);
+    assert_eq!(keys_of(&[b"\x1b[5~y"]), [Key::PageUp, Key::Char('y')]);
+    assert_eq!(keys_of(&[b"\x1b[", b"Ay"]), [Key::Up, Key::Char('y')]);
+    // A reply that is dropped but not too long does not either.
+    assert_eq!(keys_of(&[b"\x1b[12;40Ry"]), [Key::Char('y')]);
+    assert_eq!(keys_of(&[b"\x1b]0;t\x07y"]), [Key::Char('y')]);
 }
 
 /// The forms a terminal answers in, and other input that is not a key
@@ -316,10 +505,18 @@ fn terminal_replies_are_never_keys() {
             let (a, b) = reply.split_at(cut);
             assert_eq!(keys_of(&[a, b]), [], "{reply:?} cut at {cut}");
         }
-        // The key right after it is read as itself.
+        // The key right after it is read as itself, unless the reply
+        // is too long: that one takes the rest of its read with it.
         let mut then = reply.to_vec();
         then.push(b'q');
-        assert_eq!(keys_of(&[&then]), [Key::Char('q')], "{reply:?} then q");
+        let after: &[Key] = if reply.len() <= SEQUENCE_MAX {
+            &[Key::Char('q')]
+        } else {
+            &[]
+        };
+        assert_eq!(keys_of(&[&then]), after, "{reply:?} then q");
+        // The key of the next read is read as itself.
+        assert_eq!(keys_of(&[reply, b"q"]), [Key::Char('q')], "{reply:?} and q");
     }
     // All of them in one read.
     let all: Vec<u8> = REPLIES.concat();

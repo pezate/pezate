@@ -210,6 +210,14 @@ impl<D: Device> Term<D> {
     /// while a paste is on its way, [`Event::Timeout`] is told when
     /// `timeout` has passed, and the next call goes on swallowing. A
     /// paste that is silent for [`PASTE_WAIT`] is dropped whole.
+    ///
+    /// A sequence longer than the parser reads (`keys::SEQUENCE_MAX`)
+    /// is swallowed to its end over as many reads as it takes, and
+    /// with it every byte left in the read that held its end; when
+    /// that read filled the buffer, also what the next reads give,
+    /// until one does not fill it or nothing arrives for
+    /// [`SEQUENCE_WAIT`]. A key typed right behind such a sequence is
+    /// lost and has to be pressed again; [`Term::dropped`] counts it.
     pub fn next_event(&mut self, timeout: Option<Duration>) -> io::Result<Event> {
         let start = self.inner.as_mut().ok_or_else(Self::gone)?.dev.now();
         // A time too far away to count is no limit.
@@ -230,6 +238,11 @@ impl<D: Device> Term<D> {
                     Some(Out::Paste(p)) => return Ok(Event::Paste(p)),
                     None => {}
                 }
+            }
+            if !self.last_full {
+                // The read is over. One that filled the buffer may go
+                // on in the next read.
+                self.parser.read_ended();
             }
             let now = inner.dev.now();
             let left = deadline.map(|d| d.saturating_duration_since(now));

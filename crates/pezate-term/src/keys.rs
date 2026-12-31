@@ -14,8 +14,13 @@
 //!
 //! The rules:
 //!
-//! - a sequence is at most [`SEQUENCE_MAX`] bytes; a longer one is
-//!   swallowed up to its final byte and gives nothing;
+//! - a sequence is at most [`SEQUENCE_MAX`] bytes, a control string
+//!   (`OSC`, `DCS`, `APC`, `PM`, `SOS`) with its end included. A longer
+//!   one is swallowed up to its end (the final byte; `BEL`, `ST`, `CAN`
+//!   or `SUB` for a control string), over as many reads as it takes,
+//!   and then every byte left in the read that held its end is
+//!   swallowed too ([`Parser::read_ended`]): what comes right behind a
+//!   sequence that long was not typed, and no byte of it is a key;
 //! - a sequence the parser does not know gives nothing: no part of it
 //!   is read as a character;
 //! - every reply of a terminal gives nothing: a control sequence with a
@@ -118,6 +123,14 @@ enum State {
     /// In a control sequence longer than [`SEQUENCE_MAX`]: swallowed up
     /// to its final byte.
     CsiTooLong,
+    /// In a control string longer than [`SEQUENCE_MAX`]: swallowed up
+    /// to its end; `true` after an `ESC` inside it.
+    StrTooLong(bool),
+    /// After the end of a sequence that was too long: every byte is
+    /// swallowed until the reader says that the read is over
+    /// ([`Parser::read_ended`]) or that nothing more arrived
+    /// ([`Parser::expire`]).
+    Flood,
     /// After `SS3` (`ESC O`).
     Ss3,
     /// In a control string; `true` after an `ESC` inside it.
@@ -200,8 +213,21 @@ impl Parser {
     }
 
     /// How many sequences, characters and pastes were dropped so far.
+    /// A sequence that was too long counts once, with all that was
+    /// swallowed behind it.
     pub fn dropped(&self) -> u64 {
         self.dropped
+    }
+
+    /// The bytes of one read(2) were all fed, and the read did not fill
+    /// the reader's buffer (one that did may go on in the next read).
+    /// What was swallowed behind a sequence that was too long ends
+    /// here: the next read is read as typed. A sequence that is still
+    /// going on, too long or not, is not ended by this.
+    pub fn read_ended(&mut self) {
+        if self.state == State::Flood {
+            self.reset();
+        }
     }
 
     /// Nothing more arrived within the wait: an `ESC` alone is the Esc
@@ -213,7 +239,8 @@ impl Parser {
         let state = self.state;
         self.reset();
         match state {
-            State::Ground => None,
+            // Counted when the sequence that was too long ended.
+            State::Ground | State::Flood => None,
             State::Esc => Some(Key::Esc),
             _ => {
                 self.dropped += 1;
@@ -225,6 +252,15 @@ impl Parser {
     fn drop_it(&mut self) -> Option<Out> {
         self.dropped += 1;
         self.reset();
+        None
+    }
+
+    /// A sequence that was too long is over (or broken): it is dropped,
+    /// and so is every byte that follows in the same read.
+    fn flood(&mut self) -> Option<Out> {
+        self.dropped += 1;
+        self.reset();
+        self.state = State::Flood;
         None
     }
 
@@ -243,6 +279,8 @@ impl Parser {
             State::CsiTooLong => self.csi_too_long(b),
             State::Ss3 => self.ss3(b),
             State::Str(after_esc) => self.string(b, after_esc),
+            State::StrTooLong(after_esc) => self.string_too_long(b, after_esc),
+            State::Flood => None,
             State::Skip(n) => {
                 if n <= 1 {
                     self.drop_it()
@@ -330,8 +368,9 @@ impl Parser {
     fn csi_too_long(&mut self, b: u8) -> Option<Out> {
         match b {
             0x20..=0x3f => None,
-            0x40..=0x7e => self.drop_it(),
-            _ => self.broken(b),
+            // Its final byte, or a byte that cannot be in a control
+            // sequence (an `ESC` too: it begins nothing here).
+            _ => self.flood(),
         }
     }
 
@@ -414,9 +453,15 @@ impl Parser {
         }
     }
 
-    /// A control string is swallowed whole, whatever its length, up to
-    /// `BEL`, `ST` (`ESC \` or its 8-bit form), `CAN` or `SUB`.
+    /// A control string is swallowed whole up to `BEL`, `ST` (`ESC \`
+    /// or its 8-bit form), `CAN` or `SUB`. One whose end is not within
+    /// [`SEQUENCE_MAX`] bytes is too long.
     fn string(&mut self, b: u8, after_esc: bool) -> Option<Out> {
+        if self.len >= SEQUENCE_MAX {
+            self.state = State::StrTooLong(after_esc);
+            return self.string_too_long(b, after_esc);
+        }
+        self.len += 1;
         match b {
             0x07 | 0x18 | 0x1a | 0x9c => self.drop_it(),
             b'\\' if after_esc => self.drop_it(),
@@ -426,6 +471,19 @@ impl Parser {
             }
             _ => {
                 self.state = State::Str(false);
+                None
+            }
+        }
+    }
+
+    /// The rest of a control string that is too long, whatever its
+    /// length, up to the same ends as [`Parser::string`].
+    fn string_too_long(&mut self, b: u8, after_esc: bool) -> Option<Out> {
+        match b {
+            0x07 | 0x18 | 0x1a | 0x9c => self.flood(),
+            b'\\' if after_esc => self.flood(),
+            _ => {
+                self.state = State::StrTooLong(b == 0x1b);
                 None
             }
         }
