@@ -562,3 +562,150 @@ fn a_read_error_of_the_fetch_unit_at_a_look_counts_it_as_usual() {
     assert_eq!((out.state, out.reason), (State::Verifying, None));
     assert!(x.host.excused.is_empty());
 }
+
+/// The marks kept with `pp-1`, as (unit, marks).
+fn marks_of(x: &Executor<Fake>) -> Vec<(String, Vec<String>)> {
+    x.check_marks_of("pp-1")
+        .iter()
+        .map(|c| (c.unit.clone(), c.marks.clone()))
+        .collect()
+}
+
+/// The one mark a fetch unit left out of the count gets.
+fn fetch_marked() -> Vec<(String, Vec<String>)> {
+    vec![(
+        OWN_FETCH_UNIT.to_string(),
+        vec![check_mark::OWN_FETCH_UNREACHABLE.to_string()],
+    )]
+}
+
+/// The fetch unit runs again and no longer is failed.
+fn fetch_recovered(f: &mut Fake) {
+    f.failed -= 1;
+    f.failed_names.retain(|n| n != OWN_FETCH_UNIT);
+    f.own_fetch = Some(OwnFetchState::NotFailed);
+}
+
+#[test]
+fn a_fetch_unit_left_out_is_marked_with_the_procedure() {
+    let k = Key::new(1);
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (mut x, out) = run_with(x, fetch_unreachable);
+    // The outcome is stage 1's: the mark changes nothing.
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert_eq!(marks_of(&x), fetch_marked());
+    // Saved with the plan, as `status` reads it.
+    let v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    assert_eq!(
+        v["plans"][0]["check_marks"],
+        serde_json::json!([{"unit": OWN_FETCH_UNIT, "marks": ["own_fetch_unreachable"]}])
+    );
+    // Recovered by the second check: the mark stays, once.
+    fetch_recovered(&mut x.host);
+    advance(&mut x, SECOND_CHECK);
+    assert_eq!(x.run_next().unwrap().state, State::Done);
+    assert_eq!(marks_of(&x), fetch_marked());
+    assert_eq!(x.host.excused.len(), 1);
+}
+
+#[test]
+fn a_fetch_unit_left_out_at_the_second_check_is_marked() {
+    let k = Key::new(1);
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (mut x, out) = run_with(x, |_| {});
+    assert_eq!(out.state, State::Verifying);
+    assert!(marks_of(&x).is_empty());
+    fetch_unreachable(&mut x.host);
+    advance(&mut x, SECOND_CHECK);
+    assert_eq!(x.run_next().unwrap().state, State::Done);
+    assert_eq!(marks_of(&x), fetch_marked());
+}
+
+#[test]
+fn the_fetch_unit_is_not_marked_when_it_was_not_left_out() {
+    let k = Key::new(1);
+    // Nothing failed.
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, |_| {});
+    assert_eq!(out.state, State::Verifying);
+    assert!(marks_of(&x).is_empty());
+    // Another exit: counted, rolled back, no mark.
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, |f| {
+        fetch_unreachable(f);
+        f.own_fetch = Some(OwnFetchState::FailedOther);
+    });
+    rolled_back_failed(&out);
+    assert!(marks_of(&x).is_empty());
+    // The plan changes a guarded package: never left out, no mark.
+    let x = approved_fetch(&k, "libc6", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, fetch_unreachable);
+    rolled_back_failed(&out);
+    assert!(marks_of(&x).is_empty());
+    // Failed at the baseline already: left out of the counts, but not
+    // a failure since the plan started, so no mark.
+    let mut x = approved_fetch(&k, "curl", Some(OwnFetchState::FailedOther));
+    x.host.failed = 2;
+    x.host.failed_names = vec!["old.service".into(), OWN_FETCH_UNIT.into()];
+    let (x, out) = run_with(x, |f| f.own_fetch = Some(UNREACHABLE));
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(marks_of(&x).is_empty());
+    // Left out, but another unit failed too: rolled back as stage 1
+    // decides, and no mark (the check did not pass by leaving it out).
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (x, out) = run_with(x, |f| {
+        fetch_unreachable(f);
+        f.failed += 1;
+        f.failed_names.push("other.service".into());
+    });
+    rolled_back_failed(&out);
+    assert!(marks_of(&x).is_empty());
+}
+
+#[test]
+fn a_kept_fetch_mark_never_excuses_a_later_failure() {
+    let k = Key::new(1);
+    let x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    let (mut x, out) = run_with(x, fetch_unreachable);
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(marks_of(&x), fetch_marked());
+    // At the second check another unit fails too: rolled back exactly
+    // as without the mark.
+    x.host.failed += 1;
+    x.host.failed_names.push("other.service".into());
+    advance(&mut x, SECOND_CHECK);
+    assert_eq!(x.run_next().unwrap().reason, Some(SECOND_CHECK_FAILED));
+    // The mark stays a notice with the rolled-back plan.
+    assert_eq!(marks_of(&x), fetch_marked());
+}
+
+#[test]
+fn a_plain_pass_of_the_plans_own_check_keeps_the_fetch_mark() {
+    let k = Key::new(1);
+    let mut x = exec(SecondSigner::Same, &[&k]);
+    with_packages(&mut x, &["curl"]);
+    x.host.active = vec!["nginx.service".into()];
+    x.host.failed = 1;
+    x.host.failed_names = vec!["old.service".into()];
+    x.host.own_fetch = Some(OwnFetchState::NotFailed);
+    let inactive = Step::Check(CheckStep {
+        kind: plan::CheckKind::UnitInactive,
+        name: Some(OWN_FETCH_UNIT.into()),
+        port: None,
+        url: None,
+        expect: None,
+        profile: None,
+    });
+    let p = procedure_for("pp-1", "curl", vec![restart_nginx(), inactive]);
+    submit(&mut x, &p).unwrap();
+    approve1(&mut x, "pp-1", &k).unwrap();
+    let (mut x, out) = run_with(x, fetch_unreachable);
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert_eq!(marks_of(&x), fetch_marked());
+    // The second check: the default checks first (nothing left out
+    // now), then the plan's own check of the unit passes plainly.
+    fetch_recovered(&mut x.host);
+    advance(&mut x, SECOND_CHECK);
+    assert_eq!(x.run_next().unwrap().state, State::Done);
+    assert_eq!(marks_of(&x), fetch_marked());
+}

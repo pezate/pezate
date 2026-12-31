@@ -107,8 +107,14 @@ pub const MARK_UNIT_MASKED: &str = pezate_exec::check_mark::UNIT_MASKED;
 /// trigger that may start it.
 pub const MARK_UNIT_CAN_BE_TRIGGERED: &str = pezate_exec::check_mark::UNIT_CAN_BE_TRIGGERED;
 /// Every mark a passed `unit_inactive` check may carry, in the order
-/// they are given.
-pub const INACTIVE_MARKS: &[&str] = pezate_exec::check_mark::ALL;
+/// they are given: the first three of `pezate_exec::check_mark::ALL`
+/// (`own_fetch_unreachable` is not of a check: the executor keeps it
+/// from the default check `failed_units_increased`).
+pub const INACTIVE_MARKS: &[&str] = &[
+    MARK_UNIT_STOPPED_FAILED,
+    MARK_UNIT_MASKED,
+    MARK_UNIT_CAN_BE_TRIGGERED,
+];
 /// Most `TriggeredBy` units read; with more, the unit is marked
 /// [`MARK_UNIT_CAN_BE_TRIGGERED`] without reading them.
 pub const MAX_TRIGGERED_BY: usize = 32;
@@ -1055,7 +1061,7 @@ mod tests {
         let mut r = look("loaded", "active");
         r.triggered_by_active = true;
         assert_eq!(code(r), UNIT_STILL_ACTIVE);
-        // Every mark given is a known one.
+        // Every mark given is a known one, in the executor's order.
         for m in [
             MARK_UNIT_STOPPED_FAILED,
             MARK_UNIT_MASKED,
@@ -1063,6 +1069,7 @@ mod tests {
         ] {
             assert!(INACTIVE_MARKS.contains(&m));
         }
+        assert_eq!(INACTIVE_MARKS, &pezate_exec::check_mark::ALL[..3]);
     }
 
     /// A look as `read_inactive_once` makes it: the states read, then

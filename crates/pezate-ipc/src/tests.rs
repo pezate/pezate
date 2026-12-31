@@ -394,7 +394,8 @@ fn status_answer_is_read_strictly() {
         [
             "unit_stopped_failed",
             "unit_masked",
-            "unit_can_be_triggered"
+            "unit_can_be_triggered",
+            "own_fetch_unreachable"
         ]
     );
     // processes_read: left out when absent (above), carried when set; an

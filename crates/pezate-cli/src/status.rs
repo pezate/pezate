@@ -62,7 +62,7 @@
 //! | `boot_refusal` | object or null | why gate 1 (the boot configuration check) made the procedure `invalid` before it ran: `code` (also the `reason`), `detail`, `class`, `package` (each string or null) |
 //! | `kernel_release` | string or null | after a rollback that ended in `rollback_kernel_mismatch`: the running kernel's release |
 //! | `landing_detail` | string or null | in `needs_attention` with `reason` `rollback_unverified`: why the audit log did not confirm the rollback, one of `pezate_exec::LANDING_DETAILS` (`no_rollback_result`, `audit_log_mismatch`, `logged_after_state`, ...); `null` otherwise, and for a value not in that list |
-//! | `check_marks` | array of objects | the procedure's `unit_inactive` checks that passed with marks or without their process list read, the last look at each unit, at most 32: `unit` (a unit name), `marks` (codes of `pezate_ipc::check_mark::ALL`: `unit_stopped_failed`, `unit_masked`, `unit_can_be_triggered`; any other value is left out) and, only when the processes were not read, `processes_read` (a word of `pezate_ipc::processes_read::ALL`: `not_loaded`, systemd no longer had the stopped unit loaded; any other value is left out); an entry left with no mark and no `processes_read` is dropped. A notice only: the procedure did not fail or roll back for it. Without `--json`, one `Warning: <mark>: ...` line per mark ([`mark_sentence`]), except `unit_stopped_failed` in a procedure `rolling_back`, `rolled_back` or `awaiting_reboot` (still in the JSON), then one `Processes not read (<word>): <unit> ...` line per word (`pezate_render::heading::PROCESSES_NOT_READ`); empty when there are none |
+//! | `check_marks` | array of objects | the procedure's `unit_inactive` checks that passed with marks or without their process list read, the last look at each unit, at most 32: `unit` (a unit name), `marks` (codes of `pezate_ipc::check_mark::ALL`: `unit_stopped_failed`, `unit_masked`, `unit_can_be_triggered`, `own_fetch_unreachable` (on `pezate-fetch.service`, not of a check: the default check `failed_units_increased` did not count its failure because no source could be reached); any other value is left out) and, only when the processes were not read, `processes_read` (a word of `pezate_ipc::processes_read::ALL`: `not_loaded`, systemd no longer had the stopped unit loaded; any other value is left out); an entry left with no mark and no `processes_read` is dropped. A notice only: the procedure did not fail or roll back for it. Without `--json`, one `Warning: <mark>: ...` line per mark ([`mark_sentence`]), except `unit_stopped_failed` in a procedure `rolling_back`, `rolled_back` or `awaiting_reboot` (still in the JSON), then one `Processes not read (<word>): <unit> ...` line per word (`pezate_render::heading::PROCESSES_NOT_READ`); empty when there are none |
 //! | `created_at` | string or null | when the planner made the procedure (its `created_at`), from the executor's answer; `null` from an older executor and when it is not a UTC time |
 //! | `expires_at` | string or null | the procedure's expiry (its `expires_at`), from the executor's answer: after it a waiting procedure can no longer be approved or started; `null` from an older executor and when it is not a UTC time. Without `--json`, `status <plan_id>` prints `Expires at: <time>` after `plan_hash` (`(unreadable)` in place of a time that is not a UTC time) and `pezate list` has it in its `EXPIRES` column |
 //! | `rejected_by_uid` | number or null | in `rejected`: the uid of the person who rejected it; `null` otherwise, when not kept, and from an older executor |
@@ -672,6 +672,11 @@ pub fn mark_sentence(mark: &str, unit: &str) -> Option<String> {
         m::UNIT_MASKED => {
             format!("unit {unit} is stopped and masked; the plan did not mask it")
         }
+        m::OWN_FETCH_UNREACHABLE => format!(
+            "{unit} failed because no source could be reached, and the health \
+             check did not count it against this plan. Check the network and \
+             journalctl -u {unit}."
+        ),
         _ => return None,
     };
     Some(format!("Warning: {mark}: {s}"))
@@ -1911,6 +1916,12 @@ mod tests {
         for m in pezate_ipc::check_mark::ALL {
             assert!(mark_sentence(m, "a.service").is_some(), "{m}");
         }
+        assert_eq!(
+            mark_sentence("own_fetch_unreachable", "pezate-fetch.service").unwrap(),
+            "Warning: own_fetch_unreachable: pezate-fetch.service failed because no \
+             source could be reached, and the health check did not count it against \
+             this plan. Check the network and journalctl -u pezate-fetch.service."
+        );
     }
 
     /// Units whose check passed without their process list read: in the

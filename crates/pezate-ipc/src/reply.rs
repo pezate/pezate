@@ -152,7 +152,10 @@ pub struct PlanStatus {
     /// roll back for it. With
     /// [`check_mark::UNIT_CAN_BE_TRIGGERED`] the stopped unit may be
     /// started again by a socket, path or timer unit; a plan that also
-    /// stops that unit is needed to keep it stopped. Empty (and left out)
+    /// stops that unit is needed to keep it stopped. With
+    /// [`check_mark::OWN_FETCH_UNREACHABLE`] (not of a check) the entry is
+    /// the executor's own fetch unit, whose failure the default check
+    /// `failed_units_increased` left out. Empty (and left out)
     /// when there are none, and in an answer from an older executor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub check_marks: Vec<CheckMarks>,
@@ -274,8 +277,19 @@ pub mod check_mark {
     /// A unit in its `TriggeredBy` (a socket, path or timer) is not
     /// stopped, or could not be looked at, so it may be started again.
     pub const UNIT_CAN_BE_TRIGGERED: &str = "unit_can_be_triggered";
+    /// Not of a check: the executor's own fetch unit
+    /// (`pezate-fetch.service`) failed after the baseline only because no
+    /// source could be reached, and the default check
+    /// `failed_units_increased` did not count it. Kept on that unit's
+    /// entry. A notice only: it changes no verdict.
+    pub const OWN_FETCH_UNREACHABLE: &str = "own_fetch_unreachable";
     /// Every mark, in the order they are given.
-    pub const ALL: &[&str] = &[UNIT_STOPPED_FAILED, UNIT_MASKED, UNIT_CAN_BE_TRIGGERED];
+    pub const ALL: &[&str] = &[
+        UNIT_STOPPED_FAILED,
+        UNIT_MASKED,
+        UNIT_CAN_BE_TRIGGERED,
+        OWN_FETCH_UNREACHABLE,
+    ];
 }
 
 /// The words of [`CheckMarks::processes_read`]: why a passed

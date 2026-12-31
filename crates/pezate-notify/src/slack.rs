@@ -106,6 +106,7 @@ pub const CHECK_MARKS: &[&str] = &[
     "unit_stopped_failed",
     "unit_masked",
     "unit_can_be_triggered",
+    "own_fetch_unreachable",
 ];
 
 /// The command a `done` payload's warnings point to, after the plan id:
@@ -567,6 +568,13 @@ mod tests {
              Warnings: 1 (unit_masked). See: pezate status pp-2."
         );
         assert!(body(&n).is_ok());
+        // The fetch unit left out of the health check is a warning too.
+        n.codes = vec!["x_code".to_string(), "own_fetch_unreachable".to_string()];
+        assert_eq!(
+            text(&n),
+            "pezate info: Plan pp-2 was applied and checked. State: done. Codes: x_code. \
+             Warnings: 1 (own_fetch_unreachable). See: pezate status pp-2."
+        );
         // Only a done payload's marks are warnings.
         let mut r = note(3, Kind::RolledBack, "pp-3");
         r.codes = vec!["unit_masked".to_string()];

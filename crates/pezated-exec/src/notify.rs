@@ -1111,7 +1111,7 @@ mod tests {
     }
 
     /// The words counted are the notifier's: `pezate_notify::slack::
-    /// CHECK_MARKS` lists the same three, in this order, and the man page
+    /// CHECK_MARKS` lists the same four, in this order, and the man page
     /// gives both journal lines' suffix with [`WARNINGS_SEE`].
     #[test]
     fn the_warning_words_and_the_man_page() {
@@ -1120,7 +1120,8 @@ mod tests {
             [
                 "unit_stopped_failed",
                 "unit_masked",
-                "unit_can_be_triggered"
+                "unit_can_be_triggered",
+                "own_fetch_unreachable"
             ]
         );
         const PAGE: &str = include_str!("../../../man/pezate.1");
@@ -1367,6 +1368,21 @@ mod tests {
             notes[0].codes,
             ["x_code", "unit_stopped_failed", "unit_can_be_triggered"]
         );
+        // The fetch unit left out of the health check: its mark last.
+        let mut f = p.clone();
+        f.check_marks
+            .push(c("pezate-fetch.service", &["own_fetch_unreachable"]));
+        let notes = Note::for_change(&f, Some(State::Verifying), &["x_code"]);
+        assert_eq!(
+            notes[0].codes,
+            [
+                "x_code",
+                "unit_stopped_failed",
+                "unit_can_be_triggered",
+                "own_fetch_unreachable"
+            ]
+        );
+        let notes = Note::for_change(&p, Some(State::Verifying), &["x_code"]);
         let audit = AuditRef {
             log: "audit.jsonl".into(),
             seq: 3,

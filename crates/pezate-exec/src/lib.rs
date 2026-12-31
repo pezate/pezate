@@ -3506,7 +3506,14 @@ struct Entry {
     /// [`check_mark::ALL`] and words of [`pezate_ipc::processes_read::ALL`]
     /// are kept. Empty when there were none. `processes_read` is an
     /// optional field of each entry: a state saved before it reads the
-    /// same, so [`STATE_VERSION`] stays.
+    /// same, so [`STATE_VERSION`] stays. The default check
+    /// [`FAILED_UNITS_INCREASED`] also keeps
+    /// [`check_mark::UNIT_STOPPED_FAILED`] for the procedure's stopped
+    /// units and [`check_mark::OWN_FETCH_UNREACHABLE`] for
+    /// [`OWN_FETCH_UNIT`] when leaving them out made it pass; neither is
+    /// removed by a later pass. A mark is a plain string of the list, so
+    /// an executor that does not know one keeps the state readable and
+    /// `status` leaves it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     check_marks: Vec<pezate_ipc::CheckMarks>,
     /// When the procedure was accepted (it entered `pending`), from the
@@ -9924,6 +9931,16 @@ impl<H: Host> Executor<H> {
             }
             _ => &[],
         };
+        // The fetch unit's failure left out of the default check stays
+        // marked too: a later plain pass of the unit does not drop it.
+        let own_fetch = match (c.kind, c.name.as_deref()) {
+            (CheckKind::UnitInactive, Some(unit))
+                if self.has_mark(idx, unit, check_mark::OWN_FETCH_UNREACHABLE) =>
+            {
+                Some(check_mark::OWN_FETCH_UNREACHABLE)
+            }
+            _ => None,
+        };
         if let (CheckKind::UnitInactive, Some(unit)) = (c.kind, c.name.as_deref()) {
             self.host.kept_check_marks(unit, sticky);
         }
@@ -9937,6 +9954,7 @@ impl<H: Host> Executor<H> {
             .map(str::to_string);
         if got.is_ok() {
             got_marks.extend(sticky.iter().copied());
+            got_marks.extend(own_fetch);
         }
         let marks: Vec<String> = check_mark::ALL
             .iter()
@@ -10019,20 +10037,31 @@ impl<H: Host> Executor<H> {
             self.mark_stopped_failed(idx, unit);
         }
         if let Some(e) = excused {
+            // The fetch unit failed and was not counted: marked, so that
+            // `status` and the notification still show it. A notice only;
+            // the check's verdict is already decided.
+            if e.own_fetch.map(|o| o.decision) == Some(OWN_FETCH_UNREACHABLE_NOT_COUNTED) {
+                self.keep_mark(idx, OWN_FETCH_UNIT, check_mark::OWN_FETCH_UNREACHABLE);
+            }
             self.host.failed_units_excused(&e);
         }
         got.map_err(Gate::Failed)
     }
 
     /// Add [`check_mark::UNIT_STOPPED_FAILED`] to the marks kept for
+    /// `unit` with the procedure at `idx` ([`Executor::keep_mark`]).
+    fn mark_stopped_failed(&mut self, idx: usize, unit: &str) {
+        self.keep_mark(idx, unit, check_mark::UNIT_STOPPED_FAILED);
+    }
+
+    /// Add `mark` (a code of [`check_mark::ALL`]) to the marks kept for
     /// `unit` with the procedure at `idx`, in the order of
     /// [`check_mark::ALL`], within [`pezate_ipc::MAX_CHECK_MARKS`] units
     /// ([`keep_check_marks`]).
-    fn mark_stopped_failed(&mut self, idx: usize, unit: &str) {
+    fn keep_mark(&mut self, idx: usize, unit: &str, mark: &'static str) {
         let Some(e) = self.plans.get_mut(idx) else {
             return;
         };
-        let mark = check_mark::UNIT_STOPPED_FAILED;
         match e.check_marks.iter().position(|m| m.unit == unit) {
             Some(i) => {
                 let m = &mut e.check_marks[i].marks;

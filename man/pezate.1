@@ -3378,6 +3378,8 @@ the checked unit:
 \fBWarning: unit_masked: unit \fIunit\fB is stopped and masked; the plan did not mask it\fR
 .IP \(bu 2
 \fBWarning: unit_can_be_triggered: unit \fIunit\fB is stopped, but a socket, path or timer unit can start it again; to keep it stopped, make a plan that also stops that unit\fR
+.IP \(bu 2
+\fBWarning: own_fetch_unreachable: pezate\-fetch.service failed because no source could be reached, and the health check did not count it against this plan. Check the network and journalctl \-u pezate\-fetch.service.\fR
 .RE
 .IP
 A unit whose check passed without its process list (systemd no longer
@@ -3479,6 +3481,18 @@ also carries
 .B own_fetch_decision
 and
 .BR failed_before_counted .
+When it failed after the plan started and leaving it out is what made
+this check pass, the procedure also keeps the mark
+.B own_fetch_unreachable
+for
+.BR pezate-fetch.service ,
+shown by
+.B status
+(in every state) and carried by the notification of kind
+.BR done ,
+so that the failed fetch is not seen only in the audit log.
+The mark is a notice only: it changes no verdict, and a later check that
+reads the unit as not failed does not remove it.
 .B unit_masked
 means the unit is masked, which a procedure does not do: a change made
 outside it.
@@ -3517,7 +3531,8 @@ carries the marks too: its codes end with the mark words kept with the
 procedure (fixed words only, each once, in the order
 .BR unit_stopped_failed ,
 .BR unit_masked ,
-.BR unit_can_be_triggered ),
+.BR unit_can_be_triggered ,
+.BR own_fetch_unreachable ),
 within the limit of 16 codes; unit names are never sent.
 Notifications of other kinds do not carry them.
 In the Slack format
@@ -7537,10 +7552,15 @@ and
 .BI "status " plan_id
 also print
 .BR unit_stopped_failed ,
-.B unit_masked
+.BR unit_masked ,
+.B unit_can_be_triggered
 and
-.BR unit_can_be_triggered ,
-one line for each mark of a unit the procedure stopped
+.BR own_fetch_unreachable ,
+one line for each mark of a unit the procedure stopped (or, for
+.BR own_fetch_unreachable ,
+of
+.B pezate-fetch.service
+when the health check left its failure out)
 .RB ( unit_stopped_failed
 is left out while the procedure is rolling back, rolled back or
 awaiting its reboot); see
