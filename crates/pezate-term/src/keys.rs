@@ -184,6 +184,10 @@ impl Parser {
         self.state = State::Ground;
         self.body = 0;
         self.len = 0;
+        // Overwritten, not only forgotten: a paste may be a secret.
+        self.seq.fill(0);
+        self.paste.fill(0);
+        std::hint::black_box(&mut self.paste);
         self.paste.clear();
         self.paste_too_long = false;
     }
@@ -205,6 +209,8 @@ impl Parser {
     /// paste marks and that paste gives nothing.
     pub fn discard(&mut self) {
         if self.state == State::Paste {
+            self.paste.fill(0);
+            std::hint::black_box(&mut self.paste);
             self.paste.clear();
             self.paste_too_long = true;
         } else {

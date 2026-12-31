@@ -299,7 +299,9 @@ impl<D: Device> Term<D> {
     /// Drop everything typed or pasted so far: what the reader holds
     /// and what the terminal has received (`tcflush(TCIFLUSH)`). Call
     /// it after drawing a screen that asks for a decision, so that
-    /// nothing typed before the screen was there answers it.
+    /// nothing typed before the screen was there answers it. The bytes
+    /// the reader held are overwritten with zeros (best effort, as far
+    /// as safe code can): call it also after a secret was typed.
     ///
     /// A paste that has begun stays a paste: the rest of it, which may
     /// arrive after this call, is swallowed up to its end mark (or
@@ -309,6 +311,10 @@ impl<D: Device> Term<D> {
         self.parser.discard();
         self.pos = 0;
         self.len = 0;
+        // What was read may have been a secret (a key typed into a
+        // field that shows nothing): the reader keeps no copy of it.
+        self.buf.fill(0);
+        std::hint::black_box(&mut self.buf);
         inner.dev.discard_input()
     }
 
