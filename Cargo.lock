@@ -607,6 +607,7 @@ dependencies = [
  "openssl",
  "pezate-auditlog",
  "pezate-config",
+ "pezate-exec",
  "pezate-plan-input",
  "pezate-plan-model",
  "pezate-safe-open",

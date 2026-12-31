@@ -249,9 +249,9 @@ pub const ROLLBACK_MANUAL_REQUIRED: &str = "rollback_manual_required";
 /// switched or restored (its class B, `pezate_exec::PLAN_ACTION_REASONS`,
 /// without [`ROLLBACK_MANUAL_REQUIRED`], which has its own sentence),
 /// written out here: the notifier does not link the executor's crate.
-/// Assumed to be kept the same as that list; a reason missing here only
-/// gets the shorter [`SECOND_CHECK_FAILED`], never a claim that nothing
-/// was put back.
+/// A test (the executor's crate as a dev-dependency only) pins it to that
+/// list; a reason missing here only gets the shorter
+/// [`SECOND_CHECK_FAILED`], never a claim that nothing was put back.
 pub const NOTHING_PUT_BACK: &[&str] = {
     use pezate_plan_input::diff::codes as c;
     &[
@@ -806,5 +806,25 @@ mod tests {
     #[test]
     fn slack_controls_are_escaped() {
         assert_eq!(escape("a<b>&c"), "a&lt;b&gt;&amp;c");
+    }
+
+    /// [`NOTHING_PUT_BACK`] is written out by hand (the shipped notifier
+    /// does not link the executor's crate). Pinned here: it is the
+    /// executor's class B, `pezate_exec::PLAN_ACTION_REASONS`, without
+    /// `pezate_exec::ROLLBACK_MANUAL_REQUIRED` (its own sentence), in the
+    /// same order, and the manual code is the same string on both sides.
+    #[test]
+    fn nothing_put_back_is_class_b_without_manual() {
+        assert_eq!(
+            ROLLBACK_MANUAL_REQUIRED,
+            pezate_exec::ROLLBACK_MANUAL_REQUIRED
+        );
+        assert!(pezate_exec::PLAN_ACTION_REASONS.contains(&pezate_exec::ROLLBACK_MANUAL_REQUIRED));
+        let class_b: Vec<&str> = pezate_exec::PLAN_ACTION_REASONS
+            .iter()
+            .copied()
+            .filter(|r| *r != pezate_exec::ROLLBACK_MANUAL_REQUIRED)
+            .collect();
+        assert_eq!(NOTHING_PUT_BACK, class_b.as_slice());
     }
 }
