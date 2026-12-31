@@ -227,7 +227,7 @@ If you use an external API, everything pezate sends is processed under that prov
 | AI output that pezate saved earlier (explanations, risk assessments, investigation results) | An earlier model run, which may itself have been misled | Medium | Not given to the writer in a later run, so that a poisoned result does not carry over. Only facts pezate produced mechanically are reused | - |
 | Output of other tools (apt, dnf, needrestart) | The tools - their output can include package descriptions | Medium | Only exit status and fixed fields are used | - |
 | pezate's prompt templates and packages | pezate's development and release process | Low | Trusted. Release signatures and an SBOM that cover them are *planned* | - |
-| Messages from the management server *(planned)* | The management server, or whoever has taken it over | Medium-high | Only approvals signed with an approver's own SSH key are trusted; the management server only relays them | - |
+| Messages from the management server *(under consideration)* | The management server, or whoever has taken it over | Medium-high | Only approvals signed with an approver's own SSH key are trusted; the management server only relays them | - |
 
 ### Trusted sources (low risk)
 

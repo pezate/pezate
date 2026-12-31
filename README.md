@@ -661,7 +661,7 @@ Nothing in this section is in v0.5, and plans can change. Each version is releas
 
 ### Managing many servers
 
-A management server for approving and managing many pezate servers from one place is planned. As a trial, it is planned to manage up to 10 servers at first. If you would like to manage more, please contact us. The agent described in this README stays fully functional on its own.
+A management server for approving and managing many pezate servers from one place is under consideration; details have not been decided. The agent described in this README works on its own without it.
 
 ## How pezate works inside
 
