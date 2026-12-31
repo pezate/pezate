@@ -86,6 +86,10 @@ SystemCallErrorNumber=EPERM
 # /var/lib/pezate-exec/diff-input is read, never written.
 ProtectSystem=strict
 ReadWritePaths=-/var/lib/pezate-diffbackup -/var/lib/pezate-exec/diff -/run/pezate-diffbackup -/var/lib/dpkg/lock-frontend
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# /run/pezate-diffbackup on the line above is the one place reopened.
+ReadOnlyPaths=/run
 
 # Capabilities, each for a known need (capabilities(7)):
 #   CAP_DAC_READ_SEARCH  read the executor's input (owned by pezate-exec,

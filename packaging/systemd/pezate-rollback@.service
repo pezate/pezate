@@ -113,3 +113,7 @@ SystemCallErrorNumber=EPERM
 # tombstone directory is missing. /.snapshots stays required.
 ProtectSystem=strict
 ReadWritePaths=/.snapshots -/var/lib/pezate-exec/rollback -/var/lib/pezate-runner/rolled_back
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run

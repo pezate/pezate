@@ -7,7 +7,7 @@
 
 #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
@@ -974,6 +974,7 @@ fn rollback_unit_sandbox() {
         key(u, "ReadWritePaths"),
         ["/.snapshots -/var/lib/pezate-exec/rollback -/var/lib/pezate-runner/rolled_back"]
     );
+    assert_eq!(key(u, "ReadOnlyPaths"), ["/run"]);
     // "~" inverts only at the start of a list, so the deny is its own line.
     assert_eq!(key(u, "SystemCallFilter"), ["@system-service", "~@mount"]);
     assert!(key(u, "SystemCallFilter")
@@ -1110,7 +1111,6 @@ fn planner_unit_reads_the_collector_feeds() {
     );
     for k in [
         "TemporaryFileSystem",
-        "ReadOnlyPaths",
         "BindPaths",
         "BindReadOnlyPaths",
         "RootDirectory",
@@ -1118,6 +1118,8 @@ fn planner_unit_reads_the_collector_feeds() {
     ] {
         assert!(key(u, k).is_empty(), "{k}= must not be set");
     }
+    // Read-only is not hidden: /run only, never the feeds.
+    assert_eq!(key(u, "ReadOnlyPaths"), ["/run"]);
     assert!(!has(u, "ProtectSystem=full"));
     assert_eq!(key(u, "ReadWritePaths"), ["/var/lib/pezate"]);
     // A user namespace would show the feeds' owner as nobody, and the
@@ -1853,13 +1855,15 @@ fn executor_namespaces_are_fixed() {
         "BindReadOnlyPaths",
         "TemporaryFileSystem",
         "InaccessiblePaths",
-        "ReadOnlyPaths",
     ] {
         assert!(
             key(u, k).is_empty(),
             "{k}= in pezated-exec.service skews host facts"
         );
     }
+    // /run read-only hides nothing: the same view ProtectSystem=strict
+    // is documented to give (systemd.exec(5)), stated on its own line.
+    assert_eq!(key(u, "ReadOnlyPaths"), ["/run"]);
     // The hidden or private paths the code knows about: /home and
     // /root (ProtectHome), /tmp and /var/tmp (PrivateTmp), and a
     // read-only view of / except its own state (ProtectSystem=strict).
@@ -2470,6 +2474,64 @@ fn executor_requires_mounts_for_its_directories() {
     );
 }
 
+/// Every unit with ProtectSystem=strict also states /run read-only on a
+/// line of its own (ReadOnlyPaths=/run, with no "-": /run always
+/// exists), and reopens below /run only what is listed here, by name
+/// (systemd.exec(5): ReadWritePaths= nested inside ReadOnlyPaths=). The
+/// units are read from the directory, so a new unit is held to it too.
+#[test]
+fn strict_units_state_run_read_only() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/systemd");
+    let reopened: BTreeMap<&str, &[&str]> = [
+        ("pezated-exec.service", &["/run/pezate-exec"][..]),
+        ("pezate-notify.service", &["/run/pezate-notify-status"][..]),
+        (
+            "pezate-diffbackup-save@.service",
+            &["/run/pezate-diffbackup"][..],
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let mut strict = 0;
+    let mut seen = BTreeSet::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let u = std::fs::read_to_string(&path).unwrap();
+        let protect = key(&u, "ProtectSystem");
+        if protect.is_empty() {
+            continue;
+        }
+        // The restore unit has none; no unit has a weaker value.
+        assert_eq!(protect, ["strict"], "{name}");
+        strict += 1;
+        assert_eq!(key(&u, "ReadOnlyPaths"), ["/run"], "{name}");
+        // Nothing takes /run itself, or all of /, back.
+        let rw: Vec<String> = key(&u, "ReadWritePaths")
+            .iter()
+            .flat_map(|v| v.split_whitespace())
+            .map(|p| p.trim_start_matches(['-', '+']).to_string())
+            .collect();
+        let below_run: Vec<&str> = rw
+            .iter()
+            .map(String::as_str)
+            .filter(|p| {
+                *p == "/" || *p == "/run" || p.starts_with("/run/") || p.starts_with("/var/run")
+            })
+            .collect();
+        let want = reopened.get(name.as_str()).copied().unwrap_or(&[]);
+        assert_eq!(below_run, want, "{name}");
+        for k in ["BindPaths", "TemporaryFileSystem"] {
+            assert!(key(&u, k).is_empty(), "{k}= in {name}");
+        }
+        if reopened.contains_key(name.as_str()) {
+            seen.insert(name);
+        }
+    }
+    assert_eq!(strict, 12);
+    assert_eq!(seen.len(), reopened.len());
+}
+
 /// Every service unit keeps RestrictSUIDSGID=yes, so that no service,
 /// least of all the root ones, can create a setuid or setgid file. Under
 /// it systemd answers openat2 with ENOSYS; the code then walks the path
@@ -2499,7 +2561,11 @@ fn every_service_restricts_suid_sgid() {
 }
 
 /// The two health-check templates: one run as a throw-away user with no
-/// rights, no writable path, and either no network or loopback only.
+/// rights, no path opened for writing by the unit (no ReadWritePaths=, no
+/// directory of its own, /run read-only by its own line), and either no
+/// network or loopback only. This is not "nothing is writable": the
+/// private /tmp and /var/tmp and what ProtectSystem=strict leaves out
+/// follow the user's own rights.
 #[test]
 fn healthcheck_units() {
     use pezate_exec_host::systemd_actions::HEALTHCHECK_DEADLINE;
@@ -2534,7 +2600,7 @@ fn healthcheck_units() {
             "Group",
             "PrivateUsers",
             "ReadWritePaths",
-            "ReadOnlyPaths",
+            "BindPaths",
             "StateDirectory",
             "RuntimeDirectory",
             "LogsDirectory",
@@ -2549,6 +2615,7 @@ fn healthcheck_units() {
         ] {
             assert!(key(u, k).is_empty(), "{k}= must not be set (net {net})");
         }
+        assert_eq!(key(u, "ReadOnlyPaths"), ["/run"], "net {net}");
         assert!(!has(u, "[Install]"), "static template");
         // The unit tells the launcher which it is.
         let env = format!(

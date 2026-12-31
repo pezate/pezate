@@ -49,6 +49,10 @@ TasksMax=16
 # yet carry "-".
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate-scan
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 ProtectHome=read-only
 InaccessiblePaths=/var/lib/pezate /var/lib/pezate-exec /var/lib/pezate-audit
 InaccessiblePaths=-/var/lib/pezate-collect/feeds -/var/lib/pezate-collect/input -/var/lib/pezate-collect/fetch

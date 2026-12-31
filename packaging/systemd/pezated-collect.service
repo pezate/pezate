@@ -49,6 +49,10 @@ TimeoutStartSec=15min
 # feeds; feed files are written with mode 0640.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate-collect
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

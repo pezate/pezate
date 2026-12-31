@@ -77,6 +77,10 @@ TimeoutStartSec=17min
 # and names, are for people only and hidden here as well.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 InaccessiblePaths=-/var/lib/pezate-scan/admin
 # The planner uses no D-Bus: the system bus socket is hidden as for
 # pezate-fetch and pezate-notify, since AF_UNIX stays allowed for

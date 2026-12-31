@@ -43,6 +43,10 @@ UMask=0077
 # pezate-exec).
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate-notify /run/pezate-notify-status
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# /run/pezate-notify-status on the line above is the one place reopened.
+ReadOnlyPaths=/run
 ProtectHome=yes
 # It never reaches the system bus. "-": no error where a path does not
 # exist.

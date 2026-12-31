@@ -56,10 +56,17 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 
-# Filesystem: everything read-only, no writable path. A config test that
+# Filesystem: read-only, with no ReadWritePaths= and no directory of the
+# unit's own. Not "nothing is writable": the private /tmp and /var/tmp
+# (PrivateTmp=) and what ProtectSystem=strict leaves out (systemd.exec(5):
+# /dev, /proc, /sys) follow the user's own rights. A config test that
 # insists on writing (a pid or log file) fails here and must be written
 # to avoid it (for example nginx -t -q with an error log on stderr).
 ProtectSystem=strict
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 ProtectHome=yes
 # The check never reaches the system bus, so it can ask polkit or systemd
 # for nothing. "-": no error where a path does not exist.

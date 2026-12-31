@@ -62,6 +62,10 @@ RuntimeMaxSec=30min
 # the CA certificates in /etc/ssl/certs.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate-collect/input /var/lib/pezate-collect/fetch
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 ProtectHome=yes
 # It never reaches the system bus. "-": no error where a path does not
 # exist.

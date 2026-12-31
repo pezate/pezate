@@ -107,6 +107,10 @@ PrivateDevices=yes
 # read, never written.
 ProtectSystem=strict
 ReadWritePaths=-/var/lib/pezate-hold -/var/lib/pezate-exec/hold -/var/lib/dpkg -/var/lib/pezate-runner/hold-used
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 
 # No RequiresMountsFor= on /var/lib/pezate-runner: when that mount is
 # missing the helper stops with used_store_invalid before it changes

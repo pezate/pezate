@@ -36,6 +36,10 @@ UMask=0027
 TimeoutStartSec=15min
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate-audit
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# this unit writes nothing below /run.
+ReadOnlyPaths=/run
 # The other parts' state, sockets and secrets. The ones that may not
 # exist yet carry "-".
 InaccessiblePaths=/var/lib/pezate /var/lib/pezate-collect /var/lib/pezate-exec

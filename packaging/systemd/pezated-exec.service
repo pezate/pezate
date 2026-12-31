@@ -59,6 +59,10 @@ RestartPreventExitStatus=2 3 4 5 6 7 8 9 10 12 13
 # /etc/pezate, /etc/passwd, /etc/group and the package database are read.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/pezate-exec /var/log/pezate-exec /run/pezate-exec
+# /run is read-only by its own line, not by ProtectSystem=strict alone
+# (systemd.exec(5): nest ReadWritePaths= inside ReadOnlyPaths=);
+# /run/pezate-exec on the line above is the one place reopened.
+ReadOnlyPaths=/run
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
