@@ -39,7 +39,7 @@ To remove pezate and the repository later, run `sudo apt purge pezate`, then `su
 Each release attaches `SHA256SUMS` and its signature `SHA256SUMS.asc`. `SHA256SUMS` lists the sha256 of three files: `install_pezate.sh`, the `.deb` and its SBOM (`.spdx.json`). The signature is made with the same repository key whose fingerprint is shown above; `SHA256SUMS.asc` itself is not listed in `SHA256SUMS`. Check the key, the signature and the script before you run it:
 
 ```sh
-V=v0.5.1
+V=v0.5.2
 B=https://github.com/pezate/pezate/releases/download/$V
 curl --proto '=https' --tlsv1.2 -fsSLO "$B/install_pezate.sh"
 curl --proto '=https' --tlsv1.2 -fsSLO "$B/SHA256SUMS"
@@ -69,12 +69,12 @@ The packages the script installs are checked by apt itself: apt accepts them onl
 To install a downloaded `.deb` by hand instead, fetch the key, `SHA256SUMS` and `SHA256SUMS.asc` and check them as above, then:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSLO "$B/pezate_0.5.1-1.ubuntu24.04.1_amd64.deb"
-grep ' pezate_0.5.1-1.ubuntu24.04.1_amd64.deb$' SHA256SUMS | sha256sum --strict --check -
-sudo apt-get install ./pezate_0.5.1-1.ubuntu24.04.1_amd64.deb
+curl --proto '=https' --tlsv1.2 -fsSLO "$B/pezate_0.5.2-1.ubuntu24.04.1_amd64.deb"
+grep ' pezate_0.5.2-1.ubuntu24.04.1_amd64.deb$' SHA256SUMS | sha256sum --strict --check -
+sudo apt-get install ./pezate_0.5.2-1.ubuntu24.04.1_amd64.deb
 ```
 
-The file name has a `.` where the package version has a `~`; once installed, `apt` and `dpkg` show the version as `0.5.1-1~ubuntu24.04.1`.
+The file name has a `.` where the package version has a `~`; once installed, `apt` and `dpkg` show the version as `0.5.2-1~ubuntu24.04.1`.
 
 A `.deb` installed this way does not add the repository, so later fixes do not arrive with `apt upgrade`. You have to fetch and check each new release yourself.
 
@@ -83,14 +83,14 @@ A `.deb` installed this way does not add the repository, so later fixes do not a
 If you accept running the script without verifying or reading it first:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/pezate/pezate/releases/download/v0.5.1/install_pezate.sh | bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/pezate/pezate/releases/download/v0.5.2/install_pezate.sh | bash
 ```
 
 This trusts HTTPS and the GitHub release page, and nothing above is checked. The key check inside the script still runs, but it compares the key with a fingerprint written in the same script, so it does not protect you against a replaced script.
 
 ### Check the pinning
 
-The script also pins the pezate repository so that apt takes only pezate from it. To check, run `apt-cache policy pezate` and check that the line for the pezate repository shows priority 500. The file `/etc/apt/preferences.d/pezate` holds the rule that gives every other package from that repository priority `-1`, so apt never installs them.
+The script also pins the pezate repository so that apt takes only pezate from it. To check, run `apt-cache policy pezate`: it shows priority 500 on the line with the pezate version (for example `*** 0.5.2-1~ubuntu24.04.1 500`). The file `/etc/apt/preferences.d/pezate` holds the rule that gives every other package from that repository priority `-1`, so apt never installs them.
 
 ### Add the repository by hand
 
@@ -130,7 +130,7 @@ Instead of the install script, you can build pezate from this source tree and in
    ```sh
    gpg --show-keys keys/release-tag-key.asc   # compare the fingerprint
    gpg --import keys/release-tag-key.asc
-   git tag -v v0.5.1
+   git tag -v v0.5.2
    ```
 
    Read `install.sh` before running it.
@@ -144,7 +144,7 @@ Instead of the install script, you can build pezate from this source tree and in
    Check the tag as in step 1 here, then:
 
    ```sh
-   git checkout v0.5.1
+   git checkout v0.5.2
    ./install.sh
    ```
 
