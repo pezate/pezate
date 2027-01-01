@@ -1,0 +1,45 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_plan": {
+      "paths_present": [
+        "submitted"
+      ]
+    },
+    "after_restore_status": {
+      "state": "pending",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      },
+      "paths_present": [
+        "rs:status-rc=0",
+        "rs:status-restore=snapper",
+        "rs:status-restore-lines=1",
+        "rs:status-restore-after-level",
+        "rs:status-json-restore=snapper",
+        "rs:status-json-cves=2",
+        "rs:list-json-plans=1",
+        "rs:list-json-cves=2",
+        "rs:plan-json-cves=2",
+        "rs:plan-text-cves=2"
+      ],
+      "paths_absent": [
+        "rs:status-restore=none",
+        "rs:status-restore=diff-backup",
+        "rs:status-restore=other",
+        "rs:list-text-names-cves"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "daemon_start[restore_backend=snapper]",
+    "plan_accepted"
+  ],
+  "audit_absent": [
+    "step_started",
+    "restore_backend_changed",
+    "daemon_start[restore_backend=none]",
+    "daemon_start[restore_backend=diff-backup]"
+  ],
+  "audit_chains": true
+}

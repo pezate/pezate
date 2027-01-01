@@ -2695,6 +2695,26 @@ markers are listed above `phase_status_hints` in `lib/guest.sh`.
 |---|---|
 | `k24-ub24-status-hints` | not in the group: exit 1 and the line `pezate: cannot connect to the executor: permission denied on /run/pezate-exec/admin/admin.sock; is this user in the pezate-admin group? (log in again after adding it)`, not the plain `cannot connect to the executor`; in the group, after a new login: exit 0 and `Executor: running`. With the status file away, the collector hint names `pezate-fetch.timer` and `pezated-collect.service` (not `pezated-collect.timer`), and `systemctl cat` exits 0 for each; every unit any other hint names must exist too. The hints of the installed state are recorded only |
 
+### The restore method and the CVE count in status and list (k69 to k71)
+
+The `restore-status` phase (after `plan`, the plan pending) reads what
+the executor answers about the restore method it runs with and about the
+number of CVE ids the waiting procedure's package steps name: the
+`Restore method: <word>` line of `pezate status` (right after
+`Protection level:`), `restore_backend` in `pezate status --json`, and
+`cves_claimed` for the plan in `pezate list --json`, in `pezate status
+--json` and in `pezate status <plan_id> --json`, with the line `CVEs the
+plan says it fixes: <n>` of `pezate status <plan_id>`. The case's
+`pezate.toml` sets `snapshot.backend`; the phase never reads the word
+from that file. The synthetic update's package step names two CVE ids.
+The markers are listed at the top of `lib/restore_status_guest.sh`.
+
+| case | expected now |
+|---|---|
+| `k69-ub24-top-snapper-restore-status` | `snapper` (form A, snapper set up): one `Restore method: snapper` line after the protection level, `restore_backend` `snapper`, `cves_claimed` 2 in each JSON answer and `CVEs the plan says it fixes: 2`; the text of `pezate list` has no count; the executor's `daemon_start` says `restore_backend=snapper` |
+| `k70-ub24-top-none-restore-status` | the same with `none` |
+| `k71-ub24-ext4-diffbackup-restore-status` | the same with `diff-backup` on an ext4 `/` (Protect-0) |
+
 ### install_pezate.sh from a signed apt repository (k25)
 
 `packaging/install_pezate.sh` adds pezate's apt repository and installs the

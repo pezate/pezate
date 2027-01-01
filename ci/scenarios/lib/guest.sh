@@ -16379,6 +16379,8 @@ print("kept-json:approval-id=" + ("hex32" if isinstance(a, str) and re.fullmatch
 . "$LIB/integrity_osv_guest.sh"
 # Approval always needs a person (k16, d69).
 . "$LIB/approval_gate_guest.sh"
+# The restore method and the CVE count in status and list (k69 to k71).
+. "$LIB/restore_status_guest.sh"
 # The approval key must have a passphrase (k59).
 . "$LIB/key_passphrase_guest.sh"
 # A planner run that reaches its memory limit (k27).
@@ -16642,6 +16644,7 @@ case $phase in
     key-passphrase-done) phase_key_passphrase_done ;;
     none-approved) phase_none_approved ;;
     none-reapprove) phase_none_reapprove ;;
+    restore-status) phase_restore_status ;;
     plan-oom) phase_plan_oom ;;
     plan-big-feed) phase_plan_big_feed ;;
     sup-submit) phase_sup_submit ;;
