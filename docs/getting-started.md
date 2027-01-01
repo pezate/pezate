@@ -314,6 +314,22 @@ and runs, in place of itself, `/usr/bin/sudo -k -- /usr/libexec/pezate/pezate-se
 
 The launcher, `pezate-setup-root`, runs as root, but the parts that look at the system, show the screens and talk to the AI model run as the unprivileged system user `pezate-setup`. Apart from a new approval key, which `ssh-keygen` writes in your home directory as you (see [Your approval key and the group](#your-approval-key-and-the-group)), only the last step, `pezate-config-apply --from-setup`, writes anything or changes the system, and only after your answers on its own screen.
 
+### Full-screen pages and going back
+
+When `TERM` is set and is not `dumb`, and the terminal is at least 80 columns by 24 rows, the setup shows its questions from the AI service on as full-screen pages instead of lines; this guide shows the line form. The answers go through the same checks and limits. The last line of a page names its keys, for example:
+
+```text
+Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop
+```
+
+or, on a page where you type the answer, `Type the answer  Enter Next  Esc Back  F1 Help  Ctrl-C Stop`.
+
+Until the facts are sent to the AI service, Esc goes back one screen and keeps your answers. It does so from every page but the first (the AI service, or the name of the language after `8` (Other)), whose key line has no `Esc Back`; there Esc asks whether to stop, as Ctrl-C does: `Stop the setup? Nothing has been written. Your answers so far are not kept.` The page you go back to shows your answer again: the cursor starts on the choice you made, a field starts with what you typed, and the key's page says `A key was received. Press Enter to keep it, or type a new one.` The pages after it are then asked again. When you choose another AI service, the key, endpoint and model given for the one before are dropped. When you change the endpoint, the key is erased, and the key's page says `The endpoint changed, so the earlier API key was erased. Type the API key for the new endpoint.` The consent page starts on `Do not send` each time, and `Send` has the line `After this you cannot go back to the earlier answers.` under it.
+
+Once the facts are sent, Esc does not go back. While the setup waits for the AI service, Esc does nothing and Ctrl-C stops the setup. On the page of the proposed changes, Esc asks whether to stop, with `The facts were already sent, so you cannot go back. To change an earlier answer, stop and start the setup again.` above the question.
+
+In line form there is no way back: to change an earlier answer, stop the setup with Ctrl-C and run `pezate` again.
+
 ### Key, endpoint and model
 
 The setup checks the facts it collected, then asks which AI service you use:
@@ -330,7 +346,7 @@ Which AI service do you use?
 Number: 
 ```
 
-Type `1`, `2` or `3`; anything else is answered with `That number is not accepted: type 1, 2 or 3.` and asked again. The setup then asks for the key, then the endpoint (for 3 only) and the model name. For 1 (OpenAI):
+Type `1`, `2` or `3`; anything else is answered with `That number is not accepted: type 1, 2 or 3.` and asked again. For 1 and 2, the setup then asks for the key and the model name; for 3, it asks for the endpoint first, then the key and the model name. For 1 (OpenAI):
 
 ```text
 API key for OpenAI (shown as * while you type; press Enter alone to stop
@@ -355,20 +371,20 @@ Model name [claude-sonnet-5-5] (press Enter to use it):
 For 3 (another service):
 
 ```text
-AI API key (shown as * while you type; press Enter alone to stop and
-configure pezate by hand instead): ********************
-
 AI endpoint (the https:// base URL of an OpenAI-compatible Chat
 Completions API): 
+
+AI API key (shown as * while you type; press Enter alone to stop and
+configure pezate by hand instead): ********************
 
 Model name: 
 ```
 
 After the model name, whichever service you chose, the setup prints `To change these later, edit [ai] in /etc/pezate/pezate.toml and /etc/pezate/ai.d/api-key, then run sudo pezate-config-apply.`
 
-- The key is asked every time, after the choice, and read with terminal echo off; the key itself is never shown. One `*` is shown for each character you type or paste (Backspace removes the last one, Ctrl-U all of them, Ctrl-C stops the setup), and the stars stay on the line after you press Enter. It must be 1 to 512 printable ASCII characters without spaces. If you press Enter alone, the setup stops with `No key was given: the AI is not used and nothing was sent.` and the way to configure by hand; nothing is written, and `pezate` offers the setup again next time.
+- The key is asked every time, after the choice (for 3, after the endpoint), and read with terminal echo off; the key itself is never shown. One `*` is shown for each character you type or paste (Backspace removes the last one, Ctrl-U all of them, Ctrl-C stops the setup), and the stars stay on the line after you press Enter. It must be 1 to 512 printable ASCII characters without spaces. If you press Enter alone, the setup stops with `No key was given: the AI is not used and nothing was sent.` and the way to configure by hand; nothing is written, and `pezate` offers the setup again next time.
 - For OpenAI and Anthropic, the endpoint is set by the setup and goes through the same checks as a typed one; the configuration holds only the endpoint and the model, as when you type them. For another service there is no default endpoint; the endpoint follows the same rules as `[ai] endpoint` in [3. Configure](#3-configure), and a refused one is shown as `That endpoint is not accepted. Code: ` and a code. Only Anthropic has a default model name, taken when you press Enter alone; a name you type replaces it. The model name is 1 to 128 ASCII letters, digits and `. _ - : /`.
-- Each question takes up to three answers; after the third refused answer the setup stops with `Too many refused answers; nothing was sent.`
+- Each question takes up to three answers (on the full-screen pages, refused answers count over every time you come to the question); after the third refused answer the setup stops with `Too many refused answers; nothing was sent.`
 
 Nothing is sent to the model before the consent screen.
 

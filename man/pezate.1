@@ -5450,6 +5450,32 @@ the AI, the proposed changes, the approval key, and the review on the
 root screen) each start with such a heading, the step's name between
 .B ==
 marks; the name follows the chosen language, the marks do not.
+The AI service is asked first, then its key and the model name; for
+another service with an OpenAI\-compatible API, the endpoint is asked
+before the key.
+When
+.B TERM
+is set and is not
+.BR dumb ,
+and the terminal is at least 80 columns by 24 rows, the questions from
+the AI service on are shown as full\-screen pages.
+There, until the facts are sent to the AI service,
+.B Esc
+goes back one screen and keeps the answers, from every page but the
+first; another AI service drops the key, endpoint and model given
+before, and another endpoint erases the key.
+On the first page,
+.B Esc
+asks whether to stop, as
+.B Ctrl\-C
+does.
+Once the facts are sent,
+.B Esc
+does not go back.
+In line form there is no way back: to change an earlier answer, stop
+the setup and run
+.B pezate
+again.
 .IP
 Then, unless it runs as root, it prints three paragraphs, each after an
 empty line and wrapped at the terminal's width (at most 72 columns; a
