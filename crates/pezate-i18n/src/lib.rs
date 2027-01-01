@@ -185,6 +185,8 @@ pub const PREFIXES: &[&str] = &[
     "conf.",
     "policy.",
     "refusal.",
+    "review.",
+    "draw.",
     "screen.",
     "dash.",
 ];
@@ -667,6 +669,19 @@ pub fn placeholders(text: &str) -> Vec<&str> {
 /// text nor a translation starts with [`REFERENCE_MARK`] (after spaces),
 /// and no translation is spaces only.
 pub fn check_keyed(prefix: &str, keyed: &[(&str, &str)], verbatim: &[&str]) -> Vec<String> {
+    check_keyed_in(prefix, keyed, verbatim, &Lang::ALL)
+}
+
+/// [`check_keyed`] for a group translated into `langs` only so far:
+/// the table of each of `langs` has exactly the keys of `keyed` under
+/// `prefix`, checked by the same rules, and the table of every other
+/// language has none (it shows English).
+pub fn check_keyed_in(
+    prefix: &str,
+    keyed: &[(&str, &str)],
+    verbatim: &[&str],
+    langs: &[Lang],
+) -> Vec<String> {
     let mut errors = Vec::new();
     let mut keys = std::collections::BTreeSet::new();
     let mut texts = std::collections::BTreeSet::new();
@@ -703,6 +718,15 @@ pub fn check_keyed(prefix: &str, keyed: &[(&str, &str)], verbatim: &[&str]) -> V
         }
         let have: std::collections::BTreeSet<&str> =
             table.keys().filter(|k| k.starts_with(prefix)).collect();
+        if !langs.contains(&lang) {
+            for k in &have {
+                errors.push(format!(
+                    "{}: {k} is not translated in this language yet",
+                    lang.tag()
+                ));
+            }
+            continue;
+        }
         for k in keys.difference(&have) {
             errors.push(format!("{}: missing {k}", lang.tag()));
         }

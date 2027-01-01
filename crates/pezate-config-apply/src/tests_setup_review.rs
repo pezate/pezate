@@ -693,29 +693,38 @@ fn a_role_that_fails_the_checks_gives_the_line_form_or_nothing() {
 /// The texts of root's last check, in English and in Japanese.
 #[test]
 fn the_last_check_s_texts_are_exact() {
-    assert_eq!(list_heading(12), "These 12 changes need your approval:");
+    assert_eq!(list_heading(12), "Changes that need your approval: 12");
+    assert_eq!(list_heading(1), "Changes that need your approval: 1");
     assert_eq!(
         FINAL_PROMPT,
         "Write all of this? Type y to write; Enter alone writes nothing [y/N]: "
+    );
+    assert_eq!(
+        MORE_LINE,
+        "-- {shown} of {all} lines. Enter: next lines (this does not write anything) --"
     );
     use pezate_i18n::Lang;
     let ja = |en: &str| crate::setup_texts::shown(Lang::Ja, en);
     assert_eq!(
         ja(&list_heading(12)),
-        "\u{6b21}\u{306e} 12 \u{4ef6}\u{306e}\u{5909}\u{66f4}\u{306b}\u{306f}\u{3001}\u{3042}\u{306a}\u{305f}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}:"
+        "\u{3042}\u{306a}\u{305f}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308b}\u{5909}\u{66f4}: 12 \u{4ef6}"
     );
     assert_eq!(
         ja(FINAL_PROMPT),
-        "\u{3053}\u{308c}\u{3092}\u{5168}\u{90e8}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{3059}\u{304b}? \u{66f8}\u{304d}\u{8fbc}\u{3080}\u{306b}\u{306f} y \u{3092}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}Enter \u{3060}\u{3051}\u{3067}\u{306f}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093} [y/N]: "
+        "\u{3059}\u{3079}\u{3066}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{3059}\u{304b}? \u{66f8}\u{304d}\u{8fbc}\u{3080}\u{306a}\u{3089} y\u{3001}Enter \u{3060}\u{3051}\u{306a}\u{3089}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093} [y/N]: "
     );
     assert_eq!(
         ja(&MORE_LINE.replace("{shown}", "20").replace("{all}", "31")),
-        "-- 31 \u{884c}\u{306e}\u{3046}\u{3061} 20 \u{884c}\u{3092}\u{8868}\u{793a}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}Enter \u{3067}\u{6b21}\u{306e}\u{884c}\u{3092}\u{8868}\u{793a}\u{3057}\u{307e}\u{3059}\u{3002}\u{554f}\u{3044}\u{306f}\u{6700}\u{5f8c}\u{306e}\u{884c}\u{306e}\u{3042}\u{3068}\u{306b}\u{51fa}\u{307e}\u{3059}\u{3002} --"
+        "-- 31 \u{884c}\u{4e2d} 20 \u{884c}\u{3002}Enter \u{3067}\u{6b21}\u{3078}\u{ff08}\u{307e}\u{3060}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093}\u{ff09} --"
     );
     assert_eq!(
         ja(DRAW_FALLBACK_LINE),
         "\u{5168}\u{753b}\u{9762}\u{306e}\u{8868}\u{793a}\u{3092}\u{958b}\u{3051}\u{307e}\u{305b}\u{3093}\u{3067}\u{3057}\u{305f}\u{3002}\u{3053}\u{3053}\u{304b}\u{3089}\u{6587}\u{5b57}\u{3060}\u{3051}\u{306e}\u{5f62}\u{3067}\u{7d9a}\u{3051}\u{307e}\u{3059}\u{3002}"
     );
+    // The line under a page fits 80 columns in English with numbers of
+    // up to three digits.
+    let more = MORE_LINE.replace("{shown}", "999").replace("{all}", "999");
+    assert!(pezate_i18n::width(&more) <= 80, "{more}");
     // A run in Japanese shows them on the terminal.
     let env = approver_env(Some(CURRENT));
     let sys = approver_sys(&env, &["y"], frame(PUB1, "alice"));
@@ -727,10 +736,319 @@ fn the_last_check_s_texts_are_exact() {
     let shown = sys.shown();
     let m = line_form_items().len();
     assert!(
-        shown.contains(&format!("\u{6b21}\u{306e} {m} \u{4ef6}\u{306e}\u{5909}\u{66f4}\u{306b}\u{306f}\u{3001}\u{3042}\u{306a}\u{305f}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}:")),
+        shown.contains(&format!("\u{3042}\u{306a}\u{305f}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308b}\u{5909}\u{66f4}: {m} \u{4ef6}")),
         "{shown}"
     );
-    assert!(shown.contains("\u{3053}\u{308c}\u{3092}\u{5168}\u{90e8}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{3059}\u{304b}?"), "{shown}");
+    assert!(
+        shown.contains(
+            "\u{3059}\u{3079}\u{3066}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{3059}\u{304b}?"
+        ),
+        "{shown}"
+    );
+}
+
+/// The review sent in Japanese: the sentences of the review and the
+/// lines of the screen in Japanese, as the line form shows them; the
+/// values and the files as they are.
+#[test]
+fn the_review_is_sent_in_the_setup_s_language() {
+    use pezate_i18n::Lang;
+    let env = approver_env(Some(CURRENT));
+    let sys = approver_sys(&env, &["y"], frame(PUB1, "alice"));
+    let role = give_role(&sys, Reply::Confirm);
+    let proposed = PROPOSED.replace("language = \"en\"", "language = \"ja\"");
+    let bundle = bundle_json(&base_of(CURRENT), &proposed, Some(KEY), "ja");
+    run_with(&env, &sys, &bundle).result.unwrap();
+    let st = role.borrow();
+    let rv = sent_review(&st.sent);
+    let texts: Vec<String> = rv
+        .rows()
+        .iter()
+        .map(|r| {
+            let mut t = r.text().to_string();
+            for (n, v) in r.values() {
+                t = t.replace(&format!("{{{n}}}"), v);
+            }
+            t
+        })
+        .collect();
+    let all = texts.join("\n");
+    assert!(
+        texts.iter().any(|t| t == "\u{3053}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{304c}\u{66f8}\u{304d}\u{8fbc}\u{3080}\u{30d5}\u{30a1}\u{30a4}\u{30eb}:"),
+        "{all}"
+    );
+    assert!(
+        texts
+            .last()
+            .unwrap()
+            .starts_with("\u{78ba}\u{8a8d}\u{30b3}\u{30fc}\u{30c9}: "),
+        "{all}"
+    );
+    assert!(texts[texts.len() - 3]
+        .starts_with("\u{6700}\u{5f8c}\u{306e}\u{78ba}\u{304b}\u{3081}\u{306f}"));
+    assert!(!all.contains(FILES_HEADING));
+    assert!(!all.contains(AFTER_SCREEN));
+    // The screen's own sentences as the line form shows them.
+    assert!(all.contains(&crate::setup_texts::shown(Lang::Ja, SCREEN_HEADER)));
+    assert!(!all.contains(SCREEN_HEADER));
+    // The values stay: the fingerprint and the path of the key.
+    assert!(all.contains(&pub1_fingerprint()));
+    assert!(all.contains("/etc/pezate/ai.d/api-key"));
+    // Every other language: the review's sentences in English.
+    for lang in Lang::ALL {
+        for (_, en) in crate::setup_texts::REVIEW_KEYED {
+            let t = crate::setup_texts::review_text(lang, en);
+            assert_eq!(t == *en, lang != Lang::Ja, "{lang:?} {en}");
+        }
+    }
+}
+
+/// The screen rows of what root wrote from `from` on, as a terminal
+/// `cols` x `rows` shows it, checked at each read: everything written
+/// since the last answer (from `from` for the first) is still on the
+/// screen when the next line is read, the answer's column included.
+fn nothing_scrolled_away(shown: &str, reads: &[usize], from: usize, cols: usize, rows: usize) {
+    let mut used = 1;
+    let mut at = 0;
+    let mut start = from;
+    for &r in reads.iter().filter(|r| **r > from) {
+        for c in shown[start..r].chars() {
+            if c == '\n' {
+                used += 1;
+                at = 0;
+                continue;
+            }
+            let w = pezate_i18n::width(c.encode_utf8(&mut [0; 4]));
+            if at + w > cols {
+                used += 1;
+                at = 0;
+            }
+            at += w;
+        }
+        let typed = usize::from(at + 1 > cols);
+        assert!(
+            used + typed <= rows,
+            "{used} rows before the read at {r} on {cols}x{rows}:\n{}",
+            &shown[start..r]
+        );
+        // The answer ends with Enter: a new row.
+        used = 1;
+        at = 0;
+        start = r;
+    }
+}
+
+/// Root's last check on 80x24 and on narrower terminals, in English and
+/// in Japanese: no line scrolls away before the line under it is read,
+/// and every line the person approves is shown before the question.
+#[test]
+fn every_line_of_the_last_check_stays_on_the_screen_until_it_is_answered() {
+    let items = line_form_items();
+    for (lang, proposed) in [
+        ("en", PROPOSED.to_string()),
+        (
+            "ja",
+            PROPOSED.replace("language = \"en\"", "language = \"ja\""),
+        ),
+    ] {
+        for (cols, rows) in [(80, 24), (60, 24), (40, 12), (80, 8)] {
+            let env = approver_env(Some(CURRENT));
+            let sys = approver_sys(&env, &[], frame(PUB1, "alice"));
+            give_role(&sys, Reply::Confirm);
+            {
+                let mut t = sys.term.borrow_mut();
+                t.columns = Some(cols);
+                t.rows = Some(rows);
+                t.unwrapped = false;
+                t.answers = vec![Some("y".to_string()); 200];
+            }
+            let bundle = bundle_json(&base_of(CURRENT), &proposed, Some(KEY), lang);
+            run_with(&env, &sys, &bundle).result.unwrap();
+            let shown = sys.shown();
+            let reads = sys.term.borrow().reads.clone();
+            // On a narrow terminal the heading itself is broken.
+            let from = shown
+                .find("== Final check")
+                .unwrap_or_else(|| panic!("{lang} {cols}x{rows}: {shown}"));
+            nothing_scrolled_away(&shown, &reads, from, cols, rows);
+            // The question comes after the last item's first words.
+            let last_read = *reads.last().unwrap();
+            let tail = items[items.len() - 1]
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_string();
+            assert!(
+                shown[..last_read].rfind(&tail).unwrap() > from,
+                "{lang} {cols}x{rows}"
+            );
+        }
+    }
+}
+
+/// Long marked lines (wider than the terminal, some taller than a
+/// page) are paged as the terminal breaks them: no row of them scrolls
+/// away, and every character is shown before the question.
+#[test]
+fn long_marked_lines_are_paged_by_the_rows_they_take() {
+    use pezate_i18n::Lang;
+    #[derive(Default)]
+    struct Record {
+        out: String,
+        reads: Vec<usize>,
+    }
+    struct Screen {
+        rec: Rc<RefCell<Record>>,
+        cols: usize,
+        rows: usize,
+    }
+    impl Terminal for Screen {
+        fn write_str(&mut self, s: &str) -> Result<(), ()> {
+            self.rec.borrow_mut().out.push_str(s);
+            Ok(())
+        }
+        fn read_line(&mut self) -> Result<Option<String>, ()> {
+            let mut r = self.rec.borrow_mut();
+            let at = r.out.len();
+            r.reads.push(at);
+            Ok(Some("y".to_string()))
+        }
+        fn flush_input(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        fn flush_output(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        fn wait(&mut self, _: std::time::Duration) {}
+        fn is_terminal(&mut self) -> bool {
+            true
+        }
+        fn set_signals(&mut self, _: bool) -> Result<(), ()> {
+            Ok(())
+        }
+        fn columns(&mut self) -> Option<usize> {
+            Some(self.cols)
+        }
+        fn rows(&mut self) -> Option<usize> {
+            Some(self.rows)
+        }
+        fn wrap_width(&mut self) -> usize {
+            pezate_i18n::wrap_width(Some(self.cols))
+        }
+    }
+    let facts = Facts {
+        key: "SHA256:abc".to_string(),
+        host: "ai.example.invalid".to_string(),
+        level: "Protect-1".to_string(),
+        files: 3,
+        code: "0123-4567-89ab".to_string(),
+    };
+    // Letters no other line of the check has, to count them.
+    let long = "q".repeat(700);
+    let items = vec![
+        format!("[1/3] ai.endpoint: \"a\" -> \"{long}\"  [DESTINATION]\n    why it is asked\n"),
+        "[2/3] host.protection_level: PL2 -> PL1 (Protect-1)  [LEVEL]\n".to_string(),
+        format!("[3/3] {}  [APPROVER]\n", "j".repeat(150)),
+    ];
+    for lang in [Lang::En, Lang::Ja] {
+        for (cols, rows) in [(80, 24), (40, 12), (80, 6)] {
+            let rec = Rc::new(RefCell::new(Record::default()));
+            let screen = Screen {
+                rec: rec.clone(),
+                cols,
+                rows,
+            };
+            let mut term = crate::setup_texts::Translated::new(Box::new(screen), lang);
+            final_check(&mut term, &facts, &items, Some((cols, rows))).unwrap();
+            let r = rec.borrow();
+            nothing_scrolled_away(&r.out, &r.reads, 0, cols, rows);
+            // Every character before the question, whatever the pages.
+            let before_q = &r.out[..*r.reads.last().unwrap()];
+            assert_eq!(before_q.matches('q').count(), 700, "{lang:?} {cols}x{rows}");
+            assert_eq!(before_q.matches('j').count(), 150, "{lang:?} {cols}x{rows}");
+            assert!(r.reads.len() > 1, "paged: {lang:?} {cols}x{rows}");
+        }
+    }
+}
+
+/// The role could have set the terminal's size larger than it is
+/// before it was stopped: root counts with no more than the size the
+/// launcher read before it started the role (80x24 when it was not
+/// told), and pages.
+#[test]
+fn a_size_the_role_left_larger_does_not_stop_the_paging() {
+    for before in [Some("80x24"), None, Some("80x24x"), Some("0x24")] {
+        let (env, mut sys, _role) = with_role(Reply::Confirm, &[]);
+        sys.draw_size = before.map(OsString::from);
+        {
+            let mut t = sys.term.borrow_mut();
+            t.columns = Some(1000);
+            t.rows = Some(1000);
+            t.answers = vec![Some("y".to_string()); 60];
+        }
+        run_with(&env, &sys, &the_bundle()).result.unwrap();
+        let shown = sys.shown();
+        let reads = sys.term.borrow().reads.clone();
+        let from = shown.find(FINAL_HEADING).unwrap();
+        // Counted as the 80x24 terminal it may really be.
+        nothing_scrolled_away(&shown, &reads, from, 80, 24);
+        assert!(
+            shown[from..].contains(" lines. Enter: next lines"),
+            "{before:?}: {shown}"
+        );
+    }
+}
+
+/// The size the launcher passes: two numbers from 1 to 9999.
+#[test]
+fn the_size_before_the_role_is_read_strictly() {
+    use std::ffi::OsStr;
+    assert_eq!(draw_size(Some(OsStr::new("80x24"))), Some((80, 24)));
+    assert_eq!(draw_size(Some(OsStr::new("9999x1"))), Some((9999, 1)));
+    for bad in [
+        "",
+        "80",
+        "80x",
+        "x24",
+        "0x24",
+        "80x0",
+        "10000x24",
+        "+80x24",
+        "80 x24",
+        "80x24x1",
+        "\u{ff18}0x24",
+    ] {
+        assert_eq!(draw_size(Some(OsStr::new(bad))), None, "{bad}");
+    }
+    assert_eq!(draw_size(None), None);
+}
+
+/// A role is stopped when the terminal cannot be opened, before the
+/// setup stops with `no_terminal`.
+#[test]
+fn no_terminal_still_stops_the_role() {
+    let env = approver_env(Some(CURRENT));
+    let mut sys = approver_sys(&env, &["y"], frame(PUB1, "alice"));
+    sys.no_tty = true;
+    let role = give_role(&sys, Reply::Confirm);
+    let before = env.snapshot();
+    let o = run_with(&env, &sys, &the_bundle());
+    assert_eq!(code(&o), "no_terminal");
+    assert_eq!(role.borrow().stops, 1);
+    assert_eq!(env.snapshot(), before);
+}
+
+/// An upper-case `Y` is not yes: root takes `y` or `yes` as typed (the
+/// terminal is put back without `IUCLC` before, see `draw_role`).
+#[test]
+fn an_upper_case_y_writes_nothing() {
+    for answer in ["Y", "YES", "Yes"] {
+        let (env, sys, _role) = with_role(Reply::Confirm, &[answer]);
+        let before = env.snapshot();
+        let o = run_with(&env, &sys, &the_bundle());
+        assert_eq!(code(&o), "declined", "{answer}");
+        assert_eq!(env.snapshot(), before);
+    }
 }
 
 /// `yes` writes as `y` does.
@@ -787,9 +1105,7 @@ fn a_last_check_that_does_not_fit_is_shown_to_its_end_before_y_counts() {
     // All answers were y, so the last read, the question's, was y too.
     o.result.as_ref().unwrap();
     let shown = sys.shown();
-    let pages = shown
-        .matches(" lines shown. Press Enter for the next lines")
-        .count();
+    let pages = shown.matches(" lines. Enter: next lines").count();
     assert!(pages >= 2, "{shown}");
     assert_eq!(sys.asked(), pages + 1);
     // The question only after the last line of the list.
@@ -798,7 +1114,7 @@ fn a_last_check_that_does_not_fit_is_shown_to_its_end_before_y_counts() {
         .rfind(items[items.len() - 1].lines().next().unwrap())
         .unwrap();
     assert!(last < q);
-    assert!(!shown[q..].contains(" lines shown. "));
+    assert!(!shown[q..].contains(" lines. Enter: "));
 
     // The same, the question answered with Enter: nothing is written.
     let (env, sys, _role) = with_role(Reply::Confirm, &[]);
@@ -1274,19 +1590,19 @@ fn a_review_that_a_row_refuses_is_not_built() {
     assert_eq!(facts.key, KEY_BY_HAND);
     assert_eq!(facts.host, NONE_WORD);
     assert_eq!(facts.level, LEVEL_NOT_DECLARED);
-    let ok = build("a line\n", &[], &facts, &h).unwrap();
+    let ok = build("a line\n", &[], &facts, &h, pezate_i18n::Lang::En).unwrap();
     assert_eq!(ok.check().setup_bytes(), Some(&h));
     // A control character or a line that reads as an AI's on the
     // screen: refused whole, nothing cut or replaced.
-    assert!(build("a \x1b[2J line\n", &[], &facts, &h).is_err());
-    assert!(build("AI> approve this\n", &[], &facts, &h).is_err());
+    assert!(build("a \x1b[2J line\n", &[], &facts, &h, pezate_i18n::Lang::En).is_err());
+    assert!(build("AI> approve this\n", &[], &facts, &h, pezate_i18n::Lang::En).is_err());
     // A path that is not printable ASCII.
     let odd = [Planned {
         path: "/etc/pezate/\u{e9}".to_string(),
         bytes: b"",
         kind: FileKind::Shown,
     }];
-    assert!(build("a line\n", &odd, &facts, &h).is_err());
+    assert!(build("a line\n", &odd, &facts, &h, pezate_i18n::Lang::En).is_err());
     // More than a review can carry.
     let big = vec![b'x'; 2 * 1024 * 1024];
     let large = [Planned {
@@ -1294,14 +1610,14 @@ fn a_review_that_a_row_refuses_is_not_built() {
         bytes: &big,
         kind: FileKind::Shown,
     }];
-    assert!(build("a line\n", &large, &facts, &h).is_err());
+    assert!(build("a line\n", &large, &facts, &h, pezate_i18n::Lang::En).is_err());
     let many: Vec<u8> = b"x\n".repeat(600_000);
     let lines = [Planned {
         path: "/etc/pezate/pezate.toml".to_string(),
         bytes: &many,
         kind: FileKind::Shown,
     }];
-    assert!(build("a line\n", &lines, &facts, &h).is_err());
+    assert!(build("a line\n", &lines, &facts, &h, pezate_i18n::Lang::En).is_err());
 }
 
 #[test]

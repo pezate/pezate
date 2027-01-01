@@ -7,8 +7,9 @@
 //! `pezate-setup-root` executes this tool as root with the bundle
 //! `pezate-setup-bundle/1` on fd 0 (a pipe), the frame
 //! `pezate-setup-launcher/1` on fd 3, an environment that holds only
-//! `PATH`, `TERM`, [`LOCK_FD_ENV`] and, when sudo(8) named a person,
-//! `SUDO_UID`, and the setup lock inherited.
+//! `PATH`, `TERM`, [`LOCK_FD_ENV`], when sudo(8) named a person
+//! `SUDO_UID`, when the draw-only role is handed over
+//! [`DRAW_SIZE_ENV`], and the setup lock inherited.
 //! The operator approves the change on the terminal (`/dev/tty`); nothing
 //! the setup's unprivileged parts or the AI wrote decides what is shown
 //! or asked.
@@ -266,6 +267,25 @@ pub const KEY_MAX: usize = 512;
 /// The variable that carries the number of the inherited lock descriptor
 /// (`pezate-setup-root`'s `LOCK_FD_ENV`).
 pub const LOCK_FD_ENV: &str = "PEZATE_SETUP_LOCK_FD";
+/// The terminal's size before the draw-only role was started, as
+/// `<columns>x<rows>` (`pezate-setup-root`'s `DRAW_SIZE_ENV`): root's
+/// last check after the role counts with no more than it
+/// ([`review::final_check`]).
+pub const DRAW_SIZE_ENV: &str = "PEZATE_SETUP_DRAW_SIZE";
+
+/// The value of [`DRAW_SIZE_ENV`]: two decimal numbers from 1 to 9999
+/// joined by `x`; `None` for anything else.
+pub fn draw_size(value: Option<&std::ffi::OsStr>) -> Option<(usize, usize)> {
+    let s = value?.to_str()?;
+    let (c, r) = s.split_once('x')?;
+    let num = |t: &str| {
+        (!t.is_empty() && t.len() <= 4 && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse::<usize>().ok())
+            .flatten()
+            .filter(|n| *n > 0)
+    };
+    Some((num(c)?, num(r)?))
+}
 
 /// The line printed when the setup marker exists: the same text as
 /// `pezate-setup-root` and the `pezate` entry point.
@@ -614,8 +634,14 @@ pub trait SetupSystem: System {
     /// The value of `SUDO_UID`, if set. The setup writes it to the record
     /// ([`sudo_uid_word`]) and checks it against the person of fd 3;
     /// `--auto-policy` signs as the person it names ([`auto_policy`]).
-    /// With [`SetupSystem::lock_fd_env`], the only variables read.
+    /// With [`SetupSystem::lock_fd_env`] and
+    /// [`SetupSystem::draw_size_env`], the only variables read.
     fn sudo_uid_env(&self) -> Option<std::ffi::OsString> {
+        None
+    }
+    /// The value of [`DRAW_SIZE_ENV`], if set; read only when a role
+    /// was handed over.
+    fn draw_size_env(&self) -> Option<std::ffi::OsString> {
         None
     }
     /// Open the terminal (`/dev/tty`).
@@ -3594,10 +3620,18 @@ fn run_with_role(
             review::stop_role(r, held)?;
         }
     }
-    let mut term: Box<dyn Terminal> = Box::new(crate::setup_texts::Translated::new(
-        sys.terminal().map_err(|()| Error::new("no_terminal"))?,
-        lang,
-    ));
+    // No terminal: a role still held is stopped first (nothing is
+    // asked or written either way).
+    let inner = match sys.terminal() {
+        Ok(t) => t,
+        Err(()) => {
+            if let Some(r) = role.take() {
+                review::stop_role(r, held)?;
+            }
+            return Err(Error::new("no_terminal"));
+        }
+    };
+    let mut term: Box<dyn Terminal> = Box::new(crate::setup_texts::Translated::new(inner, lang));
     // A role was handed over and is not used for the screen below: one
     // line, a paragraph of its own, before the first question.
     let fallback = |term: &mut dyn Terminal| {
@@ -3689,7 +3723,7 @@ fn run_with_role(
         );
         let files = review::planned(&w, current_raw.as_deref());
         let screen = review::screen_text(&d, key_plan, restore.as_deref(), &extra);
-        let built = review::build(&screen, &files, &facts, reviewed.manifest().h());
+        let built = review::build(&screen, &files, &facts, reviewed.manifest().h(), lang);
         drop(files);
         match built {
             Ok(rv) => {
@@ -3704,7 +3738,8 @@ fn run_with_role(
                 // own in line form is printed by root, with its mark and
                 // why it is asked, right above the question.
                 let items = review::asked_items(&d, &extra);
-                review::final_check(term.as_mut(), &facts, &items)?;
+                let before = draw_size(sys.draw_size_env().as_deref());
+                review::final_check(term.as_mut(), &facts, &items, before)?;
                 asked = true;
             }
             Err(_) => {

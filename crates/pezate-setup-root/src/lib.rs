@@ -316,6 +316,13 @@ pub fn terminal_clear(rows: Option<u16>) -> Vec<u8> {
 /// crate documentation, "The lock across the hand-off").
 pub const LOCK_FD_ENV: &str = "PEZATE_SETUP_LOCK_FD";
 
+/// The environment variable that tells `pezate-config-apply
+/// --from-setup`, when the draw-only role's socket is handed over, the
+/// terminal's size as `<columns>x<rows>`, read before the role was
+/// started: the role held the terminal after that and could have set
+/// its size, so the writer pages its last check by no more than this.
+pub const DRAW_SIZE_ENV: &str = "PEZATE_SETUP_DRAW_SIZE";
+
 /// `PATH` given to every child and to `pezate-config-apply`.
 pub const CHILD_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 

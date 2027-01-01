@@ -33,6 +33,9 @@ pezate-review-read = { path = "../pezate-review-read" }
 # The width range the review's rows are laid out in (already linked
 # through pezate-term).
 pezate-render = { path = "../pezate-render" }
+# The page's own texts in the setup's language (the built-in tables
+# only; already linked through pezate-term).
+pezate-i18n = { path = "../pezate-i18n" }
 # PR_SET_DUMPABLE, RLIMIT_CORE, the ids, fstat of fd 0 and 1, recvmsg
 # with SCM_RIGHTS, isatty, poll(2) for the deadlines.
 rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "net", "event"] }

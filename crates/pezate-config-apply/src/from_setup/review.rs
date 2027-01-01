@@ -826,17 +826,27 @@ pub const FINAL_HEADING: &str = "== Final check (printed by pezate's root part) 
 /// Above the lines that need the person's approval, in root's last
 /// check and on the review screen. `{total}` is counted from root's own
 /// lists ([`asked_items`]).
-pub const LIST_HEADING: &str = "These {total} changes need your approval:";
+pub const LIST_HEADING: &str = "Changes that need your approval: {total}";
 /// The one question root asks after the draw-only role, under the
 /// lines of [`LIST_HEADING`]. Only `y` or `yes` writes.
 pub const FINAL_PROMPT: &str =
     "Write all of this? Type y to write; Enter alone writes nothing [y/N]: ";
 /// Written when root's last check does not fit the terminal, under each
 /// page but the last. What is typed there only shows the next lines.
-pub const MORE_LINE: &str = "-- {shown} of {all} lines shown. Press Enter for the next lines; \
-     the question comes after the last line. --";
-/// The rows a terminal of unknown height is taken to have.
+pub const MORE_LINE: &str =
+    "-- {shown} of {all} lines. Enter: next lines (this does not write anything) --";
+/// The rows root's last check counts with when it was not told the size
+/// the terminal had before the draw-only role was started
+/// ([`super::DRAW_SIZE_ENV`]): the fewest the role is started on
+/// (`pezate_setup_root::draw::MIN_ROWS`). The role held the terminal
+/// and could have set its size (`TIOCSWINSZ`) larger than it is, so
+/// that root would not page: the size read now is taken only when it is
+/// smaller.
 pub const ROWS_UNKNOWN: usize = 24;
+/// The columns counted with as [`ROWS_UNKNOWN`]
+/// (`pezate_setup_root::draw::MIN_COLUMNS`). A terminal counted narrower
+/// than it is only pages sooner.
+pub const COLUMNS_UNKNOWN: usize = 80;
 /// The fewest rows a page of root's last check counts with, whatever
 /// the terminal says.
 pub const ROWS_MIN: usize = 6;
@@ -927,23 +937,94 @@ pub fn final_text(f: &Facts, items: &[String]) -> Result<String, Error> {
     Ok(screen)
 }
 
-/// The number of screen rows `line` takes on a terminal `cols` wide
-/// (at least 1; a line wider than the terminal is broken by it).
-fn screen_rows(line: &str, cols: Option<usize>) -> usize {
-    let w = pezate_i18n::width(line);
-    match cols {
-        Some(c) if c > 0 => w.div_ceil(c).max(1),
-        _ => 1,
+/// The screen rows `line` (without a line end) takes on a terminal
+/// `cols` wide, at least 1: as a terminal breaks it, at the last column,
+/// a character two columns wide ([`pezate_i18n::width`]) going to the
+/// next row whole when only one column is left. `typed` more columns
+/// follow it (what is typed after a question).
+pub fn screen_rows(line: &str, cols: usize, typed: usize) -> usize {
+    let cols = cols.max(2);
+    let mut rows = 1;
+    let mut at = 0;
+    let mut buf = [0u8; 4];
+    let widths = line
+        .chars()
+        .map(|c| pezate_i18n::width(c.encode_utf8(&mut buf)))
+        .chain(std::iter::repeat_n(1, typed));
+    for w in widths {
+        if at + w > cols {
+            rows += 1;
+            at = 0;
+        }
+        at += w;
     }
+    rows
+}
+
+/// `line` cut where the terminal breaks it ([`screen_rows`]): one piece
+/// for each screen row, the same characters in the same order.
+fn screen_pieces(line: &str, cols: usize) -> Vec<&str> {
+    let cols = cols.max(2);
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    let mut buf = [0u8; 4];
+    for (i, c) in line.char_indices() {
+        let w = pezate_i18n::width(c.encode_utf8(&mut buf));
+        if at + w > cols {
+            out.push(&line[start..i]);
+            start = i;
+            at = 0;
+        }
+        at += w;
+    }
+    out.push(&line[start..]);
+    out
+}
+
+/// The screen rows `text` takes when written at the start of a row
+/// (each of its lines by [`screen_rows`]; `typed` columns after its
+/// last line).
+fn text_rows(text: &str, cols: usize, typed: usize) -> usize {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let last = lines.len() - 1;
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| screen_rows(l, cols, if i == last { typed } else { 0 }))
+        .sum()
+}
+
+/// The terminal's size (columns, rows) root's last check counts with:
+/// what it says now, but never more than `before` (the size before the
+/// role was started; [`COLUMNS_UNKNOWN`] x [`ROWS_UNKNOWN`] when not
+/// told), that size when it cannot tell, and at least [`ROWS_MIN`]
+/// rows.
+pub fn counted_size(term: &mut dyn Terminal, before: Option<(usize, usize)>) -> (usize, usize) {
+    let (max_cols, max_rows) = before.unwrap_or((COLUMNS_UNKNOWN, ROWS_UNKNOWN));
+    let cols = term.columns().map_or(max_cols, |c| c.min(max_cols));
+    let rows = term
+        .rows()
+        .map_or(max_rows, |r| r.min(max_rows))
+        .max(ROWS_MIN);
+    (cols, rows)
 }
 
 /// Root's own last check and its one question, on the terminal the
 /// stopped role gave back ([`final_text`] above [`FINAL_PROMPT`]).
 ///
-/// When the text and the question do not fit the terminal's rows
-/// ([`Terminal::rows`]; [`ROWS_UNKNOWN`] when it cannot tell), it is
+/// The rows are counted as the terminal shows them: each line broken at
+/// the terminal's width ([`screen_rows`], wide characters as two
+/// columns), the line under a page and the question as they are written
+/// (in the language and wrapped). The size counted is never more than
+/// `before`, the size the terminal had before the role was started
+/// ([`counted_size`]), whatever it says after the role.
+///
+/// When the text and the question do not fit those rows, it is
 /// written one page at a time, each but the last followed by
-/// [`MORE_LINE`]: typed-ahead input is dropped, and one line is read
+/// [`MORE_LINE`], each page small enough that it stays on the screen
+/// with the line under it or with the question: typed-ahead input is
+/// dropped, and one line is read
 /// and thrown away, whatever it is (a `y` there only shows the next
 /// lines). So the question comes only after the last line was written,
 /// and every line the person approves was on the screen right above or
@@ -955,7 +1036,12 @@ fn screen_rows(line: &str, cols: Option<usize>) -> usize {
 /// read. Only `y` or `yes` writes; Enter alone, any other answer, the
 /// end of input and a terminal that is not one write nothing
 /// (`declined`). It is asked once.
-pub fn final_check(term: &mut dyn Terminal, f: &Facts, items: &[String]) -> Result<(), Error> {
+pub fn final_check(
+    term: &mut dyn Terminal,
+    f: &Facts,
+    items: &[String],
+    before: Option<(usize, usize)>,
+) -> Result<(), Error> {
     let unwritable = || Error::new("terminal_unwritable");
     let no = |term: &mut dyn Terminal| {
         let _ = term.write_str(&format!("{DECLINED_LINE}\n"));
@@ -965,45 +1051,50 @@ pub fn final_check(term: &mut dyn Terminal, f: &Facts, items: &[String]) -> Resu
         return Err(no(term));
     }
     let text = final_text(f, items)?;
-    let rows = term.rows().unwrap_or(ROWS_UNKNOWN).max(ROWS_MIN);
-    let cols = term.columns();
+    let (cols, rows) = counted_size(term, before);
     let shown = term.rendered(&text);
+    // Every screen row, as the terminal breaks the lines: a line taller
+    // than a page is written over more than one.
     let lines: Vec<&str> = shown
         .strip_suffix('\n')
         .unwrap_or(&shown)
         .split('\n')
+        .flat_map(|l| screen_pieces(l, cols))
         .collect();
-    let height: usize = lines.iter().map(|l| screen_rows(l, cols)).sum();
+    // What is written under a page and under the last one, counted as
+    // the terminal shows it (in the language, wrapped), with the
+    // column of what is typed after it. The line under a page is
+    // counted with the most digits it can have.
+    let all = lines.len();
+    let more_at = |shown: usize| {
+        MORE_LINE
+            .replace("{shown}", &shown.to_string())
+            .replace("{all}", &all.to_string())
+    };
+    let more_rows = text_rows(&term.rendered(&more_at(all)), cols, 1);
+    let prompt_rows = text_rows(&term.rendered(FINAL_PROMPT), cols, 1);
     term.flush_input().map_err(|()| unwritable())?;
-    // The question takes a row of its own; a page leaves one for the
-    // line under it.
-    if height < rows {
+    if all + prompt_rows <= rows {
         term.write_str(&text).map_err(|()| unwritable())?;
     } else {
-        let page = rows - 1;
-        let all = lines.len();
+        // Each page leaves room for the line under it, or for the
+        // question when it is the last: no line scrolls away before
+        // Enter or y is read under it.
+        let page = rows.saturating_sub(more_rows.max(prompt_rows)).max(1);
         let mut at = 0;
         while at < all {
-            let mut used = 0;
+            let end = (at + page).min(all);
             let mut chunk = String::new();
-            while at < all {
-                let r = screen_rows(lines[at], cols);
-                if used > 0 && used + r > page {
-                    break;
-                }
-                used += r;
-                chunk.push_str(lines[at]);
+            for l in &lines[at..end] {
+                chunk.push_str(l);
                 chunk.push('\n');
-                at += 1;
             }
+            at = end;
             // Already in the language and wrapped: written as it is.
             term.write_str(&chunk).map_err(|()| unwritable())?;
             if at < all {
-                let more = MORE_LINE
-                    .replace("{shown}", &at.to_string())
-                    .replace("{all}", &all.to_string());
                 term.flush_input().map_err(|()| unwritable())?;
-                term.write_str(&more).map_err(|()| unwritable())?;
+                term.write_str(&more_at(at)).map_err(|()| unwritable())?;
                 term.flush_output().map_err(|()| unwritable())?;
                 if term.read_line().map_err(|()| unwritable())?.is_none() {
                     return Err(no(term));
@@ -1089,7 +1180,7 @@ pub const AFTER_SCREEN: &str = "After this screen closes, pezate's root part pri
      what you chose.";
 /// Above [`AFTER_SCREEN`]: why the last check is not on this screen.
 pub const PLAIN_ON_PURPOSE: &str = "The last check is plain text on purpose: pezate's root part \
-     draws it itself, so that no other part can change what you see.";
+     prints it itself, so that no other part can change what you see there.";
 /// The last line of the review.
 pub const CHECK_CODE: &str = "Check code: {code} (the same code is printed there)";
 
@@ -1129,34 +1220,44 @@ fn is_fixed(line: &str) -> bool {
 /// write, the facts root prints again, and the check code. The check
 /// value is [`Manifest::h`]; the question is the setup's. `Err` when a
 /// row or the whole review is refused (nothing is cut to fit).
+///
+/// The rows are in `lang`, translated by root from its own tables
+/// before they are sent: each line of the screen as the line form
+/// shows it ([`crate::setup_texts::shown`]), the sentences of the
+/// review itself by [`crate::setup_texts::REVIEW_KEYED`]. The values,
+/// the lines of the files and the facts stay as they are; a language
+/// without a translation shows English.
 pub fn build(
     screen: &str,
     files: &[Planned<'_>],
     facts: &Facts,
     h: &[u8; 32],
+    lang: pezate_i18n::Lang,
 ) -> Result<Review, Refused> {
+    let tr = |english: &'static str| crate::setup_texts::review_text(lang, english);
     let mut rows = Vec::new();
     let text = screen.strip_suffix('\n').unwrap_or(screen);
     for line in text.split('\n') {
         let fixed = is_fixed(line);
+        let shown = crate::setup_texts::shown(lang, line);
         rows.push(if fixed {
-            Row::fixed(line)?
+            Row::fixed(&shown)?
         } else {
-            Row::data(line)?
+            Row::data(&shown)?
         });
     }
-    rows.push(Row::fixed(FILES_HEADING)?);
+    rows.push(Row::fixed(tr(FILES_HEADING))?);
     for f in files {
         let bytes = f.bytes.len().to_string();
         match f.kind {
-            FileKind::Key => rows.push(Row::value(FILE_KEY, &[("path", &f.path)])?),
+            FileKind::Key => rows.push(Row::value(tr(FILE_KEY), &[("path", &f.path)])?),
             FileKind::Copy => rows.push(Row::value(
-                FILE_COPY,
+                tr(FILE_COPY),
                 &[("path", &f.path), ("bytes", &bytes)],
             )?),
             FileKind::Shown => {
                 rows.push(Row::value(
-                    FILE_SHOWN,
+                    tr(FILE_SHOWN),
                     &[("path", &f.path), ("bytes", &bytes)],
                 )?);
                 let body = f.bytes.strip_suffix(b"\n").unwrap_or(f.bytes);
@@ -1169,14 +1270,14 @@ pub fn build(
         }
     }
     rows.push(Row::data("")?);
-    rows.push(Row::fixed(FACTS_HEADING)?);
+    rows.push(Row::fixed(tr(FACTS_HEADING))?);
     for line in final_lines(facts).iter().take(3) {
         rows.push(Row::data(line)?);
     }
     rows.push(Row::data(&format!("Files to write:   {}", facts.files))?);
     rows.push(Row::data("")?);
-    rows.push(Row::fixed(PLAIN_ON_PURPOSE)?);
-    rows.push(Row::fixed(AFTER_SCREEN)?);
-    rows.push(Row::value(CHECK_CODE, &[("code", &facts.code)])?);
+    rows.push(Row::fixed(tr(PLAIN_ON_PURPOSE))?);
+    rows.push(Row::fixed(tr(AFTER_SCREEN))?);
+    rows.push(Row::value(tr(CHECK_CODE), &[("code", &facts.code)])?);
     Review::new(QuestionKind::SetupWrite, CheckValue::setup(*h), rows)
 }

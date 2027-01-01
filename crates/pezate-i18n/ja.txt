@@ -188,9 +188,9 @@ apply.mark_prompt = この印の付いた変更を承認しますか? [Y/n]:
 apply.level_prompt = この保護レベルを承認しますか? [Y/n]: 
 apply.whole_prompt = この設定を書き込み、上のシステムの変更をし、実行役を起動し直しますか? [Y/n]: 
 apply.count_line = これから {total} 行を 1 つずつたずねます。上の一覧から {a} 行と、pezate.toml の外でこのサーバーを変える {b} 行です。
-apply.final_list = 次の {total} 件の変更には、あなたの承認が要ります:
-apply.final_prompt = これを全部書き込みますか? 書き込むには y を入力してください。Enter だけでは何も書き込みません [y/N]: 
-apply.final_more = -- {all} 行のうち {shown} 行を表示しました。Enter で次の行を表示します。問いは最後の行のあとに出ます。 --
+apply.final_list = あなたの承認が要る変更: {total} 件
+apply.final_prompt = すべて書き込みますか? 書き込むなら y、Enter だけなら書き込みません [y/N]: 
+apply.final_more = -- {all} 行中 {shown} 行。Enter で次へ（まだ何も書き込みません） --
 apply.draw_fallback = 全画面の表示を開けませんでした。ここから文字だけの形で続けます。
 apply.declined = 何も書き込んでいません。
 apply.nothing_saved = pezate はこのセットアップの間に /etc/pezate の中を何も変えていないので、消すものも元に戻すものもありません。最初からやり直すには、もう一度 pezate を実行してください。
@@ -281,6 +281,22 @@ apply.hint_by_hand = 何も書き込んでいません。承認の鍵とグル�
 apply.hint_declined = 何も書き込んでいません
 apply.hint_level = 何も書き込んでいません。セットアップが Protect-1 を出すのは、root がこのサーバーを調べて / が btrfs で snapper（/usr/bin/snapper）が入っているときだけです。セットアップをもう一度実行し、出てくるレベルのどれかを選んでください
 apply.hint_refused = セットアップの提案を断りました。何も書き込んでいません。手で設定するには、/etc/pezate/pezate.toml を編集して次を実行します: sudo pezate-config-apply
+
+review.files_heading = このセットアップが書き込むファイル:
+review.file_shown = {path}（{bytes} バイト）:
+review.file_key = {path}: AI のキー（表示しません）
+review.file_copy = {path}: いまある pezate.toml の控え（{bytes} バイト。中身は表示しません）
+review.facts_heading = この画面のあとで、pezate の root の部分がもう一度出す内容:
+review.plain_on_purpose = 最後の確かめは、わざと文字だけの画面にしています。ほかの部分が表示を変えられないように、pezate の root の部分が自分で出します。
+review.after_screen = この画面を閉じると、pezate の root の部分が、4 行の要点と、あなたの承認が要る変更をすべて出して、もう一度たずねます。選んだ内容と同じかを確かめてください。
+review.check_code = 確認コード: {code}（最後の確かめにも同じコードが出ます）
+
+draw.title = 確かめて保存
+draw.read_on = {m} 行中 {n} 行。Down・PgDn・Space で終わりまで読む  Esc 書かずにやめる
+draw.choose = Left/Right か Tab で選ぶ  Enter で決める  Esc 書かずにやめる
+draw.do_not_write = 書き込まない
+draw.continue = 最後の確かめへ進む
+draw.too_small = 端末が小さすぎて、この画面を表示できません。横 80 桁・縦 24 行以上が要ります。広げるか、Esc を押して書かずにやめてください。
 
 install.installed = pezate {version} を入れました。
 install.next_run = 次に、ふだんのユーザーで端末から pezate を実行してください。pezate のセットアップをし、ほかにすることが残っていれば知らせます。

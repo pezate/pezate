@@ -1031,6 +1031,9 @@ pub struct RealHost {
     /// The launcher's end of the draw-only role's socket pair.
     draw_ctl: Option<OwnedFd>,
     draw: Option<u32>,
+    /// The terminal's size (columns, rows) read before the role was
+    /// started, passed to the writer ([`crate::DRAW_SIZE_ENV`]).
+    draw_size: Option<(u16, u16)>,
     /// See [`Host::set_key_kept`].
     key_kept: bool,
     /// See [`Host::say_reason`].
@@ -1071,6 +1074,7 @@ impl RealHost {
             ai: None,
             draw_ctl: None,
             draw: None,
+            draw_size: None,
             key_kept: false,
             reasons: Vec::new(),
             lang: pezate_i18n::Lang::En,
@@ -1495,6 +1499,9 @@ impl crate::flow::Host for RealHost {
         let size = rustix::termios::tcgetwinsize(io::stdout())
             .ok()
             .map(|w| (w.ws_col, w.ws_row));
+        // Before any role holds the terminal: the size the writer pages
+        // root's last check by, whatever the role sets later.
+        self.draw_size = size;
         crate::draw::wanted(term, size, program_ok(&self.paths.draw))
     }
 
@@ -1766,7 +1773,12 @@ impl crate::flow::Host for RealHost {
         let mut cmd = Command::new(&self.paths.config_apply);
         cmd.args(hand_off_args(kept.as_ref().map(|fd| fd.as_raw_fd())))
             .env_clear()
-            .envs(hand_off_env(&lock_fd, term, sudo_uid))
+            .envs(hand_off_env(
+                &lock_fd,
+                term,
+                sudo_uid,
+                kept.as_ref().and(self.draw_size),
+            ))
             .current_dir("/")
             .stdin(Stdio::from(r));
         let _err = cmd.exec();
@@ -1821,11 +1833,14 @@ pub fn hand_off_args(draw_fd: Option<i32>) -> Vec<String> {
 /// ([`crate::LOCK_FD_ENV`]), `TERM` when it passed its check, and
 /// `SUDO_UID` when sudo(8) named a human uid that passed
 /// [`crate::account::check_sudo`], so the writer's record names who ran
-/// the setup.
+/// the setup, and, when the draw-only role's socket is kept, the
+/// terminal's size read before the role was started
+/// ([`crate::DRAW_SIZE_ENV`]).
 pub fn hand_off_env(
     lock_fd: &str,
     term: Option<&str>,
     sudo_uid: Option<u32>,
+    draw_size: Option<(u16, u16)>,
 ) -> Vec<(&'static str, String)> {
     let mut env = vec![
         ("PATH", CHILD_PATH.to_string()),
@@ -1836,6 +1851,9 @@ pub fn hand_off_env(
     }
     if let Some(u) = sudo_uid {
         env.push(("SUDO_UID", u.to_string()));
+    }
+    if let Some((c, r)) = draw_size {
+        env.push((crate::DRAW_SIZE_ENV, format!("{c}x{r}")));
     }
     env
 }

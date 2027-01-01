@@ -604,6 +604,7 @@ fn dependencies_stay_small() {
     assert_eq!(
         deps,
         [
+            "pezate-i18n",
             "pezate-render",
             "pezate-review",
             "pezate-review-read",

@@ -1509,12 +1509,20 @@ fn the_checked_sudo_uid_is_handed_off() {
 fn the_hand_off_environment_is_fixed() {
     use crate::real::hand_off_env;
     let names = |e: &[(&'static str, String)]| e.iter().map(|(k, _)| *k).collect::<Vec<_>>();
-    let e = hand_off_env("7", Some("xterm"), Some(1000));
+    let e = hand_off_env("7", Some("xterm"), Some(1000), None);
     assert_eq!(names(&e), ["PATH", crate::LOCK_FD_ENV, "TERM", "SUDO_UID"]);
     assert!(e.contains(&("SUDO_UID", "1000".to_string())));
     assert!(e.contains(&(crate::LOCK_FD_ENV, "7".to_string())));
-    let e = hand_off_env("7", None, None);
+    let e = hand_off_env("7", None, None, None);
     assert_eq!(names(&e), ["PATH", crate::LOCK_FD_ENV]);
+    // With the role's socket: the size read before the role started.
+    let e = hand_off_env("7", None, None, Some((80, 24)));
+    assert_eq!(
+        names(&e),
+        ["PATH", crate::LOCK_FD_ENV, crate::DRAW_SIZE_ENV]
+    );
+    assert!(e.contains(&(crate::DRAW_SIZE_ENV, "80x24".to_string())));
+    assert_eq!(crate::DRAW_SIZE_ENV, "PEZATE_SETUP_DRAW_SIZE");
 }
 
 #[test]

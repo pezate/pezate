@@ -4,7 +4,8 @@
 //! `/usr/sbin/pezate-config-apply`: run by root (`sudo
 //! pezate-config-apply`) and by the package scripts. See the library
 //! documentation. Reads no environment variable, except
-//! `PEZATE_SETUP_LOCK_FD` and `SUDO_UID` with `--from-setup`, and
+//! `PEZATE_SETUP_LOCK_FD`, `SUDO_UID` and `PEZATE_SETUP_DRAW_SIZE` with
+//! `--from-setup`, and
 //! `SUDO_UID` with `--auto-policy`. Errors go to stderr as
 //! `pezate-config-apply: refused: <code>`; the exit status tells the codes
 //! apart (`pezate_config_apply::CODES`).
@@ -119,6 +120,10 @@ impl SetupSystem for Real {
 
     fn sudo_uid_env(&self) -> Option<std::ffi::OsString> {
         std::env::var_os("SUDO_UID")
+    }
+
+    fn draw_size_env(&self) -> Option<std::ffi::OsString> {
+        std::env::var_os(from_setup::DRAW_SIZE_ENV)
     }
 
     fn draw_role(&self) -> Result<Option<Box<dyn from_setup::review::DrawRole>>, ()> {

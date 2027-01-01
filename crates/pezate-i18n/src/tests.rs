@@ -316,6 +316,31 @@ fn check_keyed_finds_each_kind_of_error() {
     assert!(e.iter().any(|x| x.contains("missing other.x")), "{e:?}");
 }
 
+/// A group translated into some languages only: those tables must have
+/// its keys, the others none.
+#[test]
+fn check_keyed_in_checks_the_languages_given_and_no_others() {
+    // The draw role's group is in Japanese only.
+    let draw: &[(&str, &str)] = &[("draw.title", "Review and save")];
+    let e = check_keyed_in("draw.", draw, &[], &[Lang::Ja]);
+    assert!(
+        e.iter()
+            .any(|x| x.contains("draw.do_not_write is not a key")),
+        "{e:?}"
+    );
+    assert!(!e.iter().any(|x| x.starts_with("zh:")), "{e:?}");
+    // Asked of every language, the other tables miss it.
+    let e = check_keyed_in("draw.", draw, &[], &Lang::ALL);
+    assert!(e.iter().any(|x| x == "zh: missing draw.title"), "{e:?}");
+    // A group none has yet: a table that has one is refused.
+    let e = check_keyed_in("draw.", draw, &[], &[Lang::Zh]);
+    assert!(
+        e.iter()
+            .any(|x| x.contains("ja: draw.title is not translated")),
+        "{e:?}"
+    );
+}
+
 #[test]
 fn wrap_width_follows_a_narrow_terminal_down_to_the_minimum() {
     assert_eq!(wrap_width(None), WRAP_WIDTH);

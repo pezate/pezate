@@ -359,6 +359,10 @@ struct Sys {
     /// `Some(true)` a role was handed over and stopped (the fallback),
     /// `Some(false)` one was handed over and could not be stopped.
     pub(crate) draw_handed: std::cell::Cell<Option<bool>>,
+    /// What [`SetupSystem::draw_size_env`] gives: the size before the
+    /// role (tall, as the terminal's own rows are, unless a test says
+    /// otherwise).
+    pub(crate) draw_size: Option<OsString>,
     /// The first byte of the next nonce (each run gets another one);
     /// `None`: the system has no random bytes.
     pub(crate) nonce: std::cell::Cell<Option<u8>>,
@@ -433,6 +437,7 @@ impl Sys {
             renames_at_restart: RefCell::new(None),
             draw: RefCell::new(None),
             draw_handed: std::cell::Cell::new(None),
+            draw_size: Some(OsString::from("200x9999")),
             nonce: std::cell::Cell::new(Some(1)),
         }
     }
@@ -523,6 +528,9 @@ impl SetupSystem for Sys {
         let n = self.nonce.get().ok_or(())?;
         self.nonce.set(Some(n.wrapping_add(1)));
         Ok([n; 32])
+    }
+    fn draw_size_env(&self) -> Option<OsString> {
+        self.draw_size.clone()
     }
     fn draw_fell_back(&self) -> bool {
         self.draw_handed.get() == Some(true)

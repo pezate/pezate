@@ -505,7 +505,11 @@ pub fn run(
             let (Ok(input), Ok(output)) = (hello.tty.try_clone(), hello.tty.try_clone()) else {
                 return 2;
             };
-            review::run_page(pezate_term::Tty::from_fds(input, output), &rv)
+            review::run_page(
+                pezate_term::Tty::from_fds(input, output),
+                &rv,
+                review::lang_of(hello.language),
+            )
         }
         Err(reason) => (STOP, reason.as_bytes().to_vec()),
     };

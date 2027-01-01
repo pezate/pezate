@@ -177,6 +177,23 @@ fn every_language_has_exactly_the_apply_keys() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+/// The review's sentences are in Japanese only so far, with the
+/// placeholders of English; looked up by key, so a template may start
+/// with its value.
+#[test]
+fn the_review_s_sentences_are_translated_into_japanese() {
+    let errors: Vec<String> = pezate_i18n::check_keyed_in(
+        "review.",
+        crate::setup_texts::REVIEW_KEYED,
+        &["pezate.toml", "AI"],
+        crate::setup_texts::REVIEW_LANGS,
+    )
+    .into_iter()
+    .filter(|e| !e.contains("English template must start with text"))
+    .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
 /// The texts written from templates are the lines the code writes.
 #[test]
 fn every_line_is_translated_in_every_language() {

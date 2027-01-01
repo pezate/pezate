@@ -196,6 +196,35 @@ pub const KEYED: &[(&str, &str)] = &[
     ("apply.hint_refused", HINT_REFUSED),
 ];
 
+/// The key and English text of each sentence of the review the
+/// draw-only role shows (`fs::review::build`), translated by root
+/// before it is sent and looked up by its key, not by its form on a
+/// line: so a template may start with its value. Japanese only so far;
+/// the other languages show English (checked by the tests with
+/// `pezate_i18n::check_keyed_in`).
+pub const REVIEW_KEYED: &[(&str, &str)] = &[
+    ("review.files_heading", fs::review::FILES_HEADING),
+    ("review.file_shown", fs::review::FILE_SHOWN),
+    ("review.file_key", fs::review::FILE_KEY),
+    ("review.file_copy", fs::review::FILE_COPY),
+    ("review.facts_heading", fs::review::FACTS_HEADING),
+    ("review.plain_on_purpose", fs::review::PLAIN_ON_PURPOSE),
+    ("review.after_screen", fs::review::AFTER_SCREEN),
+    ("review.check_code", fs::review::CHECK_CODE),
+];
+
+/// The languages [`REVIEW_KEYED`] is translated into.
+pub const REVIEW_LANGS: &[Lang] = &[Lang::Ja];
+
+/// `english`, one of [`REVIEW_KEYED`], in `lang`; English when it has
+/// no translation there (or is not one of them).
+pub fn review_text(lang: Lang, english: &'static str) -> &'static str {
+    match REVIEW_KEYED.iter().find(|(_, e)| *e == english) {
+        Some((key, _)) if REVIEW_LANGS.contains(&lang) => pezate_i18n::tr(lang, key, english),
+        _ => english,
+    }
+}
+
 /// [`fs::key_not_restored_line`] as a template.
 pub const KEY_NOT_RESTORED: &str = "the AI key was not put back to the previous one: run the \
      setup again, or remove {path} by hand";
