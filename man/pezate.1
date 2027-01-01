@@ -5421,7 +5421,17 @@ pezate: a configuration already exists; to change it, edit /etc/pezate/pezate.to
 .IP
 and exits with status 6
 .RB ( setup_already_done );
-sudo is not run and nothing is written.
+sudo is not run and nothing is written to
+.IR /etc/pezate .
+Run on a terminal and not as root, it first asks for the language
+again, as the setup does, writes its name to
+.I .config/pezate/language
+in your home directory as
+.I /etc/passwd
+gives it (the file the setup writes after the language is chosen), and
+prints
+that line in the chosen language.
+Without a terminal, and as root, it only prints the line.
 .IP
 When the setup is not done and standard input or standard output is not
 a terminal, it prints, on standard error,

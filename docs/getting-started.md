@@ -265,6 +265,8 @@ Until a configuration has been applied on this host, `pezate` with no arguments 
 pezate: a configuration already exists; to change it, edit /etc/pezate/pezate.toml and run: sudo pezate-config-apply
 ```
 
+Run in a terminal and not as root, `pezate setup` first asks for the language again, as the setup does, and keeps it in `.config/pezate/language` in your home directory; then it prints this line in that language and exits with status 6. Without a terminal, and as root, it only prints the line.
+
 Run it as your own user, in a terminal. If standard input or standard output is not a terminal, it does not start and exits with status 5:
 
 ```text
