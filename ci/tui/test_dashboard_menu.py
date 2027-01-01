@@ -84,7 +84,11 @@ PAUSE_ABOUT = ("No approved plan starts until you resume. A plan that is already
 PAUSE_ASK = "Pause new plans? [y/N] "
 NOT_PAUSED = "not paused"
 PAUSED_BY = "Paused by {who} since {time}."
-RESUME_ASK = "Resume? [y/N] "
+RESUME_ASK = "Resume? Approved plans can start right away. [y/N] "
+CHECK_ASK = ("Look for updates now? pezate downloads the security data and scans "
+             "this server in the background. [y/N] ")
+NOT_STARTED = "not started"
+BACK = "Press Enter to go back to the dashboard."
 NOT_RESUMED_ANSWER = "not resumed"
 NOT_RESUMED = "Not resumed. These plans need a person first:"
 STARTED = ("Started. The download and the scan run in the background; a new "
@@ -159,6 +163,15 @@ def run(argv, user=None):
     r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, env=env,
                        timeout=120)
     return r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"), r.returncode
+
+
+def line_rows(out, ask):
+    """The lines written in line form after the question <ask> and its
+    answer, up to the line to go back."""
+    text = out.decode("utf-8", "replace").replace("\r", "")
+    text = text.split(ask, 1)[1].split("\n", 1)[1]
+    text = text.split(BACK, 1)[0]
+    return [l.rstrip() for l in text.split("\n") if l.strip()]
 
 
 def status_json():
@@ -304,7 +317,7 @@ class Base(unittest.TestCase):
         seen = p.out.count(needle)
         p.write(data)
         p.wait_output(needle, seen + 1)
-        p.wait_output(b"Press Enter to go back.", seen_back + 1)
+        p.wait_output(BACK.encode(), seen_back + 1)
         td.key(p, td.KEY_ENTER)
         p.wait_screen(td.KEYS_MAIN)
         td.settle(p, 1.0)
@@ -392,7 +405,7 @@ class Menu(Base):
         self.open_menu(p)
         self.choose(p, PAUSE)
         # Enter, then a yes typed before the question: the yes is dropped.
-        backs = p.out.count(b"Press Enter to go back.")
+        backs = p.out.count(BACK.encode())
         asks = p.out.count(PAUSE_ASK.encode())
         enter_then(p, b"y\r")
         p.wait_output(PAUSE_ASK.encode(), asks + 1)
@@ -407,7 +420,7 @@ class Menu(Base):
         mark = AuditMark()
         self.open_menu(p)
         self.choose(p, PAUSE)
-        backs = p.out.count(b"Press Enter to go back.")
+        backs = p.out.count(BACK.encode())
         asks = p.out.count(PAUSE_ASK.encode())
         td.key(p, td.KEY_ENTER)
         p.wait_output(PAUSE_ASK.encode(), asks + 1)
@@ -428,7 +441,7 @@ class Menu(Base):
         self.assertIn("  " + RESUME, [r.replace("> ", "  ") for r in rows])
         self.assertNotIn("  " + PAUSE, [r.replace("> ", "  ") for r in rows])
         self.choose(p, RESUME)
-        backs = p.out.count(b"Press Enter to go back.")
+        backs = p.out.count(BACK.encode())
         asks = p.out.count(RESUME_ASK.encode())
         enter_then(p, b"Y\r")
         p.wait_output(RESUME_ASK.encode(), asks + 1)
@@ -442,7 +455,7 @@ class Menu(Base):
         mark = AuditMark()
         self.open_menu(p)
         self.choose(p, RESUME)
-        backs = p.out.count(b"Press Enter to go back.")
+        backs = p.out.count(BACK.encode())
         asks = p.out.count(RESUME_ASK.encode())
         td.key(p, td.KEY_ENTER)
         p.wait_output(RESUME_ASK.encode(), asks + 1)
@@ -496,7 +509,7 @@ class Menu(Base):
         p = self.start()
         self.open_menu(p)
         self.choose(p, RESUME)
-        backs = p.out.count(b"Press Enter to go back.")
+        backs = p.out.count(BACK.encode())
         asks = p.out.count(RESUME_ASK.encode())
         td.key(p, td.KEY_ENTER)
         p.wait_output(RESUME_ASK.encode(), asks + 1)
@@ -505,7 +518,7 @@ class Menu(Base):
         p.wait_output(NOT_RESUMED.encode())
         for part in parts:
             p.wait_output(("  " + part).encode())
-        p.wait_output(b"Press Enter to go back.", backs + 1)
+        p.wait_output(BACK.encode(), backs + 1)
         td.key(p, td.KEY_ENTER)
         p.wait_screen(NOT_RESUMED)
         td.settle(p, 1.0)
@@ -655,7 +668,7 @@ class Menu(Base):
             self.addCleanup(lambda: os.path.exists(trace) and os.remove(trace))
             argv = [STRACE, "-f", "-qq", "-o", trace, "-s", "256",
                     "-e", "trace=%file,%process", *argv]
-        p = self.start(argv=argv, env={"HOME": pw.pw_dir})
+        p = self.start(argv=argv, env={"HOME": pw.pw_dir, "LC_ALL": "C"})
         rows = self.open_menu(p)
         plan_id = re.match(r"^Plan (\S+)", rows[0]).group(1)
         self.choose(p, PLANNER)
@@ -697,7 +710,8 @@ class Menu(Base):
             cli_started = mark.new_lines()
         cli_refused = None
         cli_err = None
-        if USER:
+        if USER and CHECK_WAIT:
+            # Refused as the check just above was started (check_rate_limited).
             mark = AuditMark()
             _, cli_err, code = run([PEZATE, "check"], user=USER)
             self.assertNotEqual(code, 0)
@@ -705,35 +719,51 @@ class Menu(Base):
         if CHECK_WAIT:
             time.sleep(max(0.0, CHECK_WAIT - (time.monotonic() - t0)))
         p = self.start()
+        # Enter, then a yes typed before the question: dropped; then no.
+        self.open_menu(p)
+        self.choose(p, CHECK)
+        n = self.relay.ops().count("check")
+        backs = p.out.count(BACK.encode())
+        asks = p.out.count(CHECK_ASK.encode())
+        enter_then(p, b"y\r")
+        p.wait_output(CHECK_ASK.encode(), asks + 1)
+        self.quiet(p)
+        self.assertEqual(self.relay.ops().count("check"), n)
+        self.answer(p, b"n\r", NOT_STARTED, backs)
+        self.assertEqual(self.relay.ops().count("check"), n)
+        # Then y: one check, and its lines in line form.
         self.open_menu(p)
         self.choose(p, CHECK)
         mark = AuditMark()
-        n = self.relay.ops().count("check")
+        backs = p.out.count(BACK.encode())
+        at0 = len(p.out)
         td.key(p, td.KEY_ENTER)
-        p.wait_screen(KEYS_BACK)
-        td.settle(p, 2.0)
+        p.wait_output(CHECK_ASK.encode(), asks + 2)
+        td.settle(p, 1.0)
+        self.answer(p, b"y\r", BACK, backs)
         self.assertEqual(self.relay.ops().count("check"), n + 1)
-        rows = inner_rows(p.screen())
-        self.assertIn(CHECK, p.screen().lines()[0])
+        rows = line_rows(p.out[at0:], CHECK_ASK)
         if CHECK_WAIT:
-            got = " ".join(rows[:2])
-            self.assertTrue(" ".join(got.split()).startswith(STARTED[:60]), rows)
+            got = " ".join(rows)
+            self.assertTrue(" ".join(got.split()).startswith(" ".join(STARTED.split())), rows)
             at = next(i for i, r in enumerate(rows) if r.endswith("by itself."))
             self.assert_rows_are_lines(rows[at + 1:], cli_out.splitlines(), "check")
             time.sleep(3)
             menu_started = mark.new_lines()
             self.assert_check_lines(menu_started, cli_started)
             # Chosen again at once: refused.
-            td.key(p, b"q")
-            p.wait_screen(KEYS_MENU)
+            self.open_menu(p)
             self.choose(p, CHECK)
             mark = AuditMark()
+            backs = p.out.count(BACK.encode())
+            at0 = len(p.out)
             td.key(p, td.KEY_ENTER)
-            p.wait_screen(RATE_LIMITED)
+            p.wait_output(CHECK_ASK.encode(), asks + 3)
             td.settle(p, 1.0)
+            self.answer(p, b"y\r", BACK, backs)
             self.assertEqual(self.relay.ops().count("check"), n + 2)
-            rows = inner_rows(p.screen())
-        self.assertEqual(rows[0], RATE_LIMITED, rows)
+            rows = line_rows(p.out[at0:], CHECK_ASK)
+        self.assertEqual(" ".join(rows[0].split()), " ".join(RATE_LIMITED.split()), rows)
         self.assertTrue(rows[1].startswith("executor refused: check_rate_limited ("), rows)
         menu_refused = mark.new_lines()
         self.leave(p)
@@ -764,6 +794,7 @@ class Texts(unittest.TestCase):
                      CHECK, ALL_PLANS, INTEGRITY, AUDIT, SETUP_LINE, KEYS_MENU, KEYS_LIST,
                      PAUSE_ABOUT, PAUSE_ASK.replace(" [y/N] ", ""), NOT_PAUSED, PAUSED_BY,
                      RESUME_ASK.replace(" [y/N] ", ""), NOT_RESUMED_ANSWER, NOT_RESUMED,
+                     CHECK_ASK.replace(" [y/N] ", ""), NOT_STARTED,
                      STARTED, RATE_LIMITED, T_ALL_PLANS, FILTER_ALL, FILTER_ONE, CHECKING,
                      PLANNER_ROOT):
             self.assertIn('"' + text + '"', src)
@@ -793,6 +824,7 @@ class Texts(unittest.TestCase):
         menu = self.source("pezate-cli", "src", "dashboard_menu.rs")
         self.assertEqual(menu.count("lent.confirm(t(lang, PAUSE_ASK))"), 1)
         self.assertEqual(menu.count("lent.confirm(t(lang, RESUME_ASK))"), 1)
+        self.assertEqual(menu.count("lent.confirm(t(lang, CHECK_ASK))"), 1)
 
     def test_the_audit_shape_ignores_times_and_keeps_codes(self):
         a = {"event": "paused", "ts": "1", "data": {"uid": 0, "paused_at": "x"}}

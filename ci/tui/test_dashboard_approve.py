@@ -105,7 +105,7 @@ X_REOPENS = os.environ.get("PEZATE_DASHBOARD_X_REOPENS", "1") != "0"
 READ_TO_END = "Read to the end to approve."
 KEYS_READ = "a Approve  x Reject  q Back"
 CHANGED = "This plan changed while you were reading it. Open it again to approve."
-BACK = "Press Enter to go back."
+BACK = "Press Enter to go back to the dashboard."
 APPROVE_ASK = "Approve this procedure? [y/N] "
 NOT_APPROVED = "not approved"
 REASON_ASK = "Why are you rejecting this plan?"
@@ -132,6 +132,17 @@ JA_KEYS = {
     "reject_ask": "dash.reject_ask",
     "not_rejected": "dash.not_rejected",
     "back": "dash.back",
+    "keys_main": "dash.keys_main",
+    "waiting": "dash.t_waiting",
+    "open_approve": "dash.open_approve",
+    "keys_open": "dash.keys_open",
+}
+# The same texts in English, as the checks below use them.
+EN = {
+    "keys_main": td.KEYS_MAIN,
+    "waiting": "Waiting for approval (",
+    "open_approve": td.OPEN_APPROVE,
+    "keys_open": KEYS_OPEN,
 }
 # A hash no plan of the run has, for the plan that changes.
 OTHER_HASH = "sha256:" + "fedcba9876543210" * 4
@@ -153,8 +164,17 @@ def user_argv(user, *rest):
             "--init-groups", *rest]
 
 
-def user_env(user):
-    return {"HOME": pwd.getpwnam(user).pw_dir} if user else None
+def user_env(user, english=True):
+    """The environment of <user>. English is chosen explicitly (LC_ALL=C
+    comes before the person's language file), so the English texts
+    checked here are the same whatever the person chose; english=False
+    leaves the choice to the language file."""
+    if not user:
+        return {"LC_ALL": "C"} if english else None
+    env = {"HOME": pwd.getpwnam(user).pw_dir}
+    if english:
+        env["LC_ALL"] = "C"
+    return env
 
 
 def has_key(user):
@@ -216,10 +236,10 @@ class Base(unittest.TestCase):
         self.relay = td.Relay(td.ADMIN)
         self.addCleanup(self.relay.close)
 
-    def start(self, user=APPROVER, limit=120.0):
+    def start(self, user=APPROVER, limit=120.0, english=True):
         argv = user_argv(user, PEZATE, "dashboard", "--socket", self.relay.path,
                          "--interval", "2")
-        p = d.Pty(argv, 80, 24, env=user_env(user), limit=limit)
+        p = d.Pty(argv, 80, 24, env=user_env(user, english), limit=limit)
         p.start()
         self.addCleanup(p.close)
         return p
@@ -235,13 +255,13 @@ class Base(unittest.TestCase):
         td.settle(p, secs)
         return p.out[mark:]
 
-    def open_plan(self, p, plan_id):
+    def open_plan(self, p, plan_id, t=EN):
         """From the panes: choose <plan_id> in the Waiting for approval
-        pane and open it (Enter)."""
-        p.wait_screen(td.KEYS_MAIN)
+        pane and open it (Enter). <t>: the texts of the language shown."""
+        p.wait_screen(t["keys_main"])
         td.settle(p, 1.0)
         for _ in range(12):
-            _, rows = td.pane(td.panes(p.screen().lines())[0], "Waiting for approval (")
+            _, rows = td.pane(td.panes(p.screen().lines())[0], t["waiting"])
             if any(("> " + plan_id) in r for r in rows):
                 break
             td.key(p, b"j")
@@ -249,7 +269,7 @@ class Base(unittest.TestCase):
         else:
             self.fail("%s is not in the Waiting for approval pane" % plan_id)
         td.key(p, td.KEY_ENTER)
-        p.wait_screen(td.OPEN_APPROVE)
+        p.wait_screen(t["open_approve"])
         # The page is drawn top down: let its last line (the keys) be
         # drawn too before it is read.
         td.settle(p, 0.5)
@@ -258,11 +278,11 @@ class Base(unittest.TestCase):
     def bottom(self, p):
         return p.screen().lines()[-1]
 
-    def read_plan(self, p, plan_id, read_to_end=READ_TO_END):
+    def read_plan(self, p, plan_id, read_to_end=READ_TO_END, t=EN):
         """In the open plan: `a`, then the first window of the plan with
         the line that says to read to the end."""
-        self.open_plan(p, plan_id)
-        self.assertIn(KEYS_OPEN, self.bottom(p))
+        self.open_plan(p, plan_id, t)
+        self.assertIn(t["keys_open"], self.bottom(p))
         needle = read_to_end.encode("utf-8")
         seen = p.out.count(needle)
         td.key(p, b"a")
@@ -279,9 +299,9 @@ class Base(unittest.TestCase):
         self.assertNotIn(APPROVE_ASK.encode(), out)
         self.assertIsNone(PASS_ASK.search(out))
 
-    def leave(self, p):
+    def leave(self, p, keys_main=td.KEYS_MAIN):
         """Back to the panes and out; the terminal is given back."""
-        while td.KEYS_MAIN not in p.screen().text():
+        while keys_main not in p.screen().text():
             td.key(p, b"q")
             td.settle(p, 0.5)
         td.key(p, b"q")
@@ -386,18 +406,18 @@ class Reading(Base):
             self.skipTest("PEZATE_DASHBOARD_JA_USER or PEZATE_DASHBOARD_JA_TABLE not set")
         table = read_table(JA_TABLE)
         ja = {name: fixed_part(table[k]) for name, k in JA_KEYS.items()}
-        p = self.start(user=JA_USER)
+        p = self.start(user=JA_USER, english=False)
         mark = len(p.out)
         if has_key(JA_USER):
             # The lines under the plan, before and at the end.
-            self.read_plan(p, APPROVE_PLAN, read_to_end=ja["read_to_end"])
+            self.read_plan(p, APPROVE_PLAN, read_to_end=ja["read_to_end"], t=ja)
             self.assertNotIn(READ_TO_END, self.bottom(p))
             td.key(p, b"G")
             p.wait_screen(ja["keys_read"])
             td.key(p, b"q")
-            p.wait_screen(td.KEYS_MAIN)
+            p.wait_screen(ja["keys_main"])
         # The rejection's questions, answered no: nothing is sent.
-        self.open_plan(p, APPROVE_PLAN)
+        self.open_plan(p, APPROVE_PLAN, ja)
         td.key(p, b"x")
         p.wait_output(ja["reason_ask"].encode("utf-8"))
         self.assertNotIn(REASON_ASK.encode(), p.out[mark:])
@@ -411,8 +431,8 @@ class Reading(Base):
         self.assertNotIn(BACK.encode(), p.out[mark:])
         td.settle(p, 0.5)
         p.write(td.KEY_ENTER)
-        p.wait_screen(td.KEYS_MAIN)
-        self.leave(p)
+        p.wait_screen(ja["keys_main"])
+        self.leave(p, ja["keys_main"])
         self.assert_nothing_sent(p.out[mark:])
 
 
