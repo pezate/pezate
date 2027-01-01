@@ -5861,9 +5861,73 @@ On the first page,
 asks whether to stop, as
 .B Ctrl\-C
 does.
-Once the facts are sent,
+While the setup waits for the AI service,
 .B Esc
-does not go back.
+does nothing.
+On the page of the proposed changes,
+.B Esc
+asks once before going back:
+.RS
+.PP
+Go back? The AI service's answer and your choices on this page are dropped. To get a new answer, the facts are sent again, and your AI service may charge for it.
+.RE
+.IP
+with the choices
+.B "Stay on this page"
+(where the cursor starts) and
+.BR "Go back" .
+Enter on
+.BR "Stay on this page" ,
+or
+.B Esc
+at the question, leaves the page as it was; Ctrl\-C at the question
+asks whether to stop.
+.B "Go back"
+goes back to the consent page to change an earlier answer: the AI
+service's answer, the changes made from it and the boxes checked are
+dropped and nothing of them is written, and the AI part is replaced
+by a new one; meanwhile the page shows
+.BR "Starting a new AI part. This can take up to 15 seconds." .
+If the new AI part cannot be started, the setup stops and writes
+nothing.
+Otherwise the consent page says that the answer was dropped, and
+.B Send
+sends the facts again to the new AI part, with the answers as they are
+then.
+When the AI service refuses the API key (HTTP 401 or 403) on the
+pages, the setup does not stop: the refused key is erased, the AI part is
+replaced by a new one in the same way, and the API key's page comes
+back with an empty field, the line
+.RS
+.PP
+The AI service refused the API key (HTTP \fIstatus\fR). It may be incomplete, mistyped or revoked, or belong to another service. The key was erased and nothing was written.
+.RE
+.IP
+under it, and the prompt
+.BR "Type the API key again (shown as * while you type). If you chose the wrong service, press Esc to go back." .
+Enter with no key typed stays on that page and says
+.BR "No key was typed. Type the API key, or press Ctrl\-C to stop the setup." .
+The other answers are kept, and the consent page says
+.B "The facts were sent once, and the AI service refused the key. Choose Send to send them again with the new key."
+Going back then to choose another AI service or another endpoint
+forgets the refusal: nothing was sent to the new one yet, so its key's
+page and the consent page have no line on the refused key; choosing
+the same one again keeps it.
+Going back and a refused key count together: the facts can be sent
+again at most three times in one setup, each time to a new AI part.
+After that, and in line form, a refused key stops the setup
+.RB ( ai_unauthorized ,
+below).
+Once the three are used, by going back, by refused keys or by both,
+the consent page says under
+.B Send
+.BR "The facts can be sent again 3 times in one setup, and this is the third. After you choose Send, you cannot go back." ,
+and the page of the proposed changes starts with
+.B "You cannot go back from here: the facts can be sent again 3 times in one setup, and all 3 are used. To change an earlier answer, press Ctrl\-C to stop (nothing is written), then run pezate setup again."
+and
+.B Esc
+there asks whether to stop.
+After the page of the proposed changes there is no way back.
 In line form there is no way back: to change an earlier answer, stop
 the setup and run
 .B pezate
@@ -6660,7 +6724,8 @@ the network and any firewall
 .BR ai_timeout ),
 the API key
 .RB ( ai_unauthorized ,
-HTTP 401 or 403),
+HTTP 401 or 403; on the full\-screen pages only once no new AI part
+can be started),
 the account's limits
 .RB ( ai_rate_limited ,
 HTTP 429), a later try
