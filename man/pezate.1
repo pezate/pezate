@@ -5249,7 +5249,8 @@ and
 do not give.
 It writes no file, does not need root and never runs
 .BR sudo .
-The first approval and the rejection of a plan, and
+The first approval and the rejection of a plan, its manual rollback
+and its keep as it is, and
 .BR pause ,
 .B resume
 and
@@ -5428,7 +5429,23 @@ and
 in the open procedure: the plan is read in full on the screen to
 approve it; the rejection asks for a reason, then
 .BR "Reject this plan? [y/N]" ),
-then
+.B "Roll back this plan"
+when it is
+.BR verifying ,
+.B done
+or
+.B needs_attention
+and no rollback of it was signed on this screen,
+.B "Keep it as it is"
+when the last read shows it
+.B needs_attention
+for a reason that
+.B keep
+takes, with no
+.B safety_lost
+mark on its diff backup and no
+.B host_id_cloned
+warning (the executor still decides), then
 .BR "Show the planner's record" ,
 which shows what
 .B "pezate audit \-\-planner"
@@ -5445,7 +5462,130 @@ and, under it,
 .BR "sudo pezate audit \-\-planner \fIplan_id\fP" .
 For a plan being rolled back the line
 .B "This plan is being rolled back. Do not start it again."
-is shown under its entries.
+is shown under its entries; for a plan a rollback was signed for on
+this screen, once it is no longer being rolled back, the line is
+.BI "A rollback was signed on this screen; state now: " state .
+.IP
+.B "Roll back this plan"
+and
+.B "Keep it as it is"
+use the default approval key (the screen has no
+.BR \-\-key )
+and ask the executor for the record once, as
+.B "pezate rollback"
+and
+.B "pezate keep"
+do; a refusal is shown as the command prints it.
+A keep first asks for the reason on a page with the title
+.BR "Keep it as it is: choose the reason" :
+.B "Go back"
+(chosen first),
+.B "I repaired the server by hand (fixed_by_hand)"
+or
+.BR "I checked the server and accept it as it is (accepted_as_is)" ;
+there is no free text.
+The screen of the command is then shown on the full screen, for a
+rollback after its fixed warnings and
+.BR "It can take up to 28 minutes." ,
+for a keep followed by
+.BR "After this, older plans can no longer be rolled back by hand." ;
+its last line is
+.BI "plan_hash " hash " approval_id " id\fR.
+Until that line was shown, the line under it is
+.BI "Read to the end to go on. Line " n " of " m\fR;
+then it is
+.B "a Roll back...  q Back"
+or
+.BR "a Keep...  q Back" ,
+and what was typed before the end was shown is dropped.
+After
+.BR a ,
+when the record was received 15 minutes ago or more, or one new
+.B status
+no longer shows the plan in a state the action takes under the same
+hash, nothing is asked and the screen says to open it again from the
+Menu.
+Otherwise the terminal is given back and the lines to confirm on are
+printed:
+.BI "Plan: " plan_id\fR,
+the line with its
+.B plan_hash
+and
+.BR approval_id ,
+.B "Signature: manual rollback (namespace pezate\-rollback/1)"
+or
+.BI "Signature: keep as it is, reason " person_reason " (namespace pezate\-keep/1)\fR,"
+.BI "Signing key: " path
+and
+.BI "Key fingerprint: " fingerprint\fR.
+The checks of the command's terminal come next, then its question,
+.B "Roll back this procedure? [y/N]"
+or
+.BR "Keep this procedure as it is? [y/N]" ;
+an answer other than yes prints
+.B "not rolled back"
+or
+.BR "not kept" .
+On a yes it prints
+.B "ssh-keygen now asks for your passphrase. Nothing appears while you type."
+and ssh-keygen signs, as with the command (pezate does not read the
+passphrase), and the request of the command is sent.
+.IP
+A keep that closes the plan prints
+.BR "Kept as it is. The procedure is done, kept by a person; nothing on the host was changed." .
+While
+.B approval.second_signer
+is
+.BR other ,
+the first signature prints
+.B "Signed (1 of 2). A second person must sign within 10 minutes: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason."
+and
+.BI "Time left: " min " minutes (until " time ")."
+The second person signs with another key.
+When the key to sign with has the fingerprint of the first signature,
+nothing is asked or signed and it prints
+.BR "The first signature was made with this key. The second person must sign with another key. Nothing was changed." ;
+the same line is printed above the executor's refusal
+.BR second_signer_must_differ .
+A keep refused with
+.B keep_awaits_second
+shows
+.B "The first person signed with the other reason. Nothing was changed. If you agree with it, go back and choose that reason."
+above the refusal.
+.IP
+After a rollback was signed, its request is sent in the background and
+the full screen comes back with
+.BI "Rolling back " plan_id\fR,
+.BI "Elapsed: " m:ss " (up to 28 minutes)"
+(no bar and no percent),
+.B "pezate first waits for the package manager, then switches the restore point."
+and
+.BR "You can close this screen. The rollback goes on; do not start it again." ,
+and the keys
+.BR "q Close" .
+.BR q ,
+Esc or Ctrl+C closes it; this does not stop the rollback, as the
+executor goes on, and the panes show its state.
+When the answer comes, the page shows
+.B OK
+and the
+.B State:
+line of
+.B "pezate rollback"
+(with
+.B "Reboot the server to finish."
+while a reboot is awaited), or
+.B "STOP  The rollback did not complete. Nothing else will start until a person checks the server."
+and the state and reason for
+.BR needs_attention ,
+or the refusal, or, when no answer came,
+.B "WARN  No answer yet. The rollback may still be running. Look at the plan's state here; do not start it again."
+and the error; it stays, with the keys
+.BR "Enter Back" ,
+until Enter.
+For as long as the screen runs, the Menu does not offer
+.B "Roll back this plan"
+again for that plan.
 .IP
 Then, under
 .BR "This server" :
@@ -5533,7 +5673,11 @@ On a page the Menu opened,
 Esc or Backspace goes back to the Menu.
 After an entry that asked in line form, the line
 .B "Press Enter to go back."
-is printed and Enter brings back the full screen.
+is printed and Enter brings back the full screen; after a rollback or a
+keep in line form the line is
+.BR "Press Enter to go back to the dashboard." ,
+except after a signed rollback, when the full screen comes back at once
+with the wait above.
 .TP
 .B setup
 Start the first-time setup.
