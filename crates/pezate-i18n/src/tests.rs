@@ -496,3 +496,316 @@ fn is_keyed_knows_the_texts_and_their_templates() {
     assert!(!is_keyed(&keyed, "Level: Protect-1"));
     assert!(!is_keyed(&keyed, ""));
 }
+
+fn locale(all: Option<&str>, messages: Option<&str>, lang: Option<&str>) -> Lang {
+    Lang::from_locale(
+        all.map(OsStr::new),
+        messages.map(OsStr::new),
+        lang.map(OsStr::new),
+    )
+}
+
+/// POSIX Base Definitions 8.2: `LC_ALL`, then `LC_MESSAGES`, then
+/// `LANG`; an empty value is the same as an unset one.
+#[test]
+fn the_locale_variables_are_read_in_the_posix_order() {
+    let (fr, de, ko) = ("fr_FR.UTF-8", "de_DE.UTF-8", "ko_KR.UTF-8");
+    assert_eq!(locale(Some(fr), Some(de), Some(ko)), Lang::Fr);
+    assert_eq!(locale(Some(""), Some(de), Some(ko)), Lang::De);
+    assert_eq!(locale(None, Some(de), Some(ko)), Lang::De);
+    assert_eq!(locale(None, Some(""), Some(ko)), Lang::Ko);
+    assert_eq!(locale(None, None, Some(ko)), Lang::Ko);
+    assert_eq!(locale(None, None, None), Lang::En);
+    assert_eq!(locale(Some(""), Some(""), Some("")), Lang::En);
+    // The first value that is set decides alone: a later one is not
+    // tried when the first gives English.
+    assert_eq!(locale(Some("C"), Some(de), Some(ko)), Lang::En);
+    assert_eq!(locale(Some("ja_JP.eucJP"), None, Some(ko)), Lang::En);
+}
+
+/// One value: UTF-8 locales only, by the first two letters.
+#[test]
+fn a_locale_value_chooses_a_table_or_english() {
+    let one = |v: &str| locale(None, None, Some(v));
+    for (value, want) in [
+        ("zh_CN.UTF-8", Lang::Zh),
+        ("zh_TW.UTF-8", Lang::Zh),
+        ("fr_FR.UTF-8", Lang::Fr),
+        ("fr_CA.utf8", Lang::Fr),
+        ("de_DE.UTF-8", Lang::De),
+        ("es_ES.UTF-8", Lang::Es),
+        ("ja_JP.UTF-8", Lang::Ja),
+        ("ja_JP.utf8", Lang::Ja),
+        ("ja.UTF-8", Lang::Ja),
+        ("ko_KR.UTF-8", Lang::Ko),
+        ("en_US.UTF-8", Lang::En),
+        ("C.UTF-8", Lang::En),
+        ("it_IT.UTF-8", Lang::En),
+        ("C", Lang::En),
+        ("POSIX", Lang::En),
+        ("ja", Lang::En),
+        ("ja_JP", Lang::En),
+        ("ja_JP.eucJP", Lang::En),
+        ("ja_JP.utf-8", Lang::En),
+        ("ja_JP.UTF8", Lang::En),
+        ("ja_JP.UTF-8@cjknarrow", Lang::En),
+        ("JA_JP.UTF-8", Lang::En),
+        (" ja_JP.UTF-8", Lang::En),
+        (".UTF-8", Lang::En),
+        ("j.utf8", Lang::En),
+    ] {
+        assert_eq!(one(value), want, "{value:?}");
+    }
+    // Never `other`: that is a choice of the setup menu only.
+    assert_ne!(one("xx_XX.UTF-8"), Lang::Other);
+}
+
+/// Long, non-ASCII and non-UTF-8 values give English; nothing panics.
+#[test]
+fn a_locale_value_out_of_bounds_is_english() {
+    use std::os::unix::ffi::OsStrExt;
+    let fits = format!("ja{}.UTF-8", "x".repeat(LOCALE_MAX - 8));
+    assert_eq!(fits.len(), LOCALE_MAX);
+    assert_eq!(locale(None, None, Some(&fits)), Lang::Ja);
+    let long = format!("ja{}.UTF-8", "x".repeat(LOCALE_MAX - 7));
+    assert_eq!(locale(None, None, Some(&long)), Lang::En);
+    assert_eq!(locale(None, None, Some("ja_\u{65e5}.UTF-8")), Lang::En);
+    for raw in [&b"ja\xff.UTF-8"[..], b"\xe3.UTF-8", b"ja\0.UTF-8\xff"] {
+        let v = OsStr::from_bytes(raw);
+        assert_eq!(Lang::from_locale(Some(v), None, None), Lang::En, "{raw:?}");
+    }
+    // A NUL inside an ASCII value is still only a choice of table.
+    let nul = OsStr::from_bytes(b"ja\0.UTF-8");
+    assert_eq!(Lang::from_locale(None, None, Some(nul)), Lang::Ja);
+}
+
+/// The rule of `message_lang` in the install script, read from the
+/// script itself: the same order of variables, the same two endings and
+/// the same six prefixes.
+#[test]
+fn from_locale_is_the_install_script_s_rule() {
+    let script = include_str!("../../../packaging/install_pezate.sh");
+    let body = script.split("message_lang() {").nth(1).unwrap();
+    let body = body.split("\n}\n").next().unwrap();
+    assert!(body.contains("loc=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"));
+    assert!(body.contains("*.UTF-8 | *.utf8) ;;"));
+    let mut prefixes = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if let Some((pattern, say)) = line.split_once("*) say ") {
+            let tag = say.trim_end_matches(" ;;");
+            if !pattern.is_empty() {
+                assert_eq!(pattern, tag, "{line}");
+                prefixes.push(tag.to_string());
+            }
+        }
+    }
+    assert_eq!(prefixes, ["zh", "fr", "de", "es", "ja", "ko"]);
+    for p in &prefixes {
+        let want = Lang::from_tag(p).unwrap();
+        assert_eq!(locale(None, None, Some(&format!("{p}_XX.UTF-8"))), want);
+        assert_eq!(locale(None, None, Some(&format!("{p}.utf8"))), want);
+        assert_eq!(locale(None, None, Some(&format!("{p}_XX"))), Lang::En);
+    }
+}
+
+/// The flat form copies every value as it is, even one that equals a
+/// fixed text; the nested form translates it.
+#[test]
+fn the_flat_form_never_translates_a_value() {
+    let table = Table {
+        entries: parse("t.a = A-tr\nt.b = B {v} tr\n").unwrap(),
+    };
+    let keyed: &[(&str, &str)] = &[("t.a", "Alpha."), ("t.b", "Beta {v} end.")];
+    let flat = |l: &str| tr_body(&table, keyed, l, false);
+    assert_eq!(flat("Alpha.").as_deref(), Some("A-tr"));
+    assert_eq!(flat("Beta x end.").as_deref(), Some("B x tr"));
+    assert_eq!(flat("Beta Alpha. end.").as_deref(), Some("B Alpha. tr"));
+    assert_eq!(
+        tr_body(&table, keyed, "Beta Alpha. end.", true).as_deref(),
+        Some("B A-tr tr")
+    );
+}
+
+/// With the built-in tables: English is returned as it is, the
+/// indentation is kept, and a value equal to a fixed text stays English.
+#[test]
+fn flat_lines_with_the_built_in_tables() {
+    let keyed: &[(&str, &str)] = &[
+        ("entry.self_name", "English"),
+        (
+            "entry.not_started",
+            "pezate: the setup did not start: {code}; to configure by hand, \
+             edit /etc/pezate/pezate.toml and run: sudo pezate-config-apply",
+        ),
+    ];
+    let line = "pezate: the setup did not start: English; to configure by hand, \
+                edit /etc/pezate/pezate.toml and run: sudo pezate-config-apply";
+    for lang in [Lang::En, Lang::Other] {
+        assert_eq!(tr_line_flat(lang, keyed, "  English"), "  English");
+        assert_eq!(tr_text_flat(lang, keyed, "English\nx\n"), "English\nx\n");
+        assert_eq!(tr_line_flat(lang, keyed, line), line);
+    }
+    let table = Table::for_lang(Lang::Ja);
+    let own = table.get("entry.self_name").unwrap();
+    let template = table.get("entry.not_started").unwrap();
+    assert_eq!(
+        tr_line_flat(Lang::Ja, keyed, "  English"),
+        format!("  {own}")
+    );
+    assert_eq!(
+        tr_text_flat(Lang::Ja, keyed, "English\nAI> English\n| English\n"),
+        format!("{own}\nAI> English\n| English\n")
+    );
+    // The value "English" is a fixed text too: flat keeps it, nested
+    // translates it.
+    assert_eq!(
+        tr_line_flat(Lang::Ja, keyed, line),
+        subst(template, &[("code", "English")])
+    );
+    assert_eq!(
+        tr_line(Lang::Ja, keyed, line),
+        subst(template, &[("code", own)])
+    );
+}
+
+/// No prefix starts with another, and each is a well-formed key head.
+#[test]
+fn the_prefixes_are_apart() {
+    for (i, a) in PREFIXES.iter().enumerate() {
+        assert!(a.ends_with('.') && a.len() > 1, "{a}");
+        assert!(valid_key(a), "{a}");
+        assert_eq!(a.matches('.').count(), 1, "{a}");
+        for (j, b) in PREFIXES.iter().enumerate() {
+            assert!(i == j || !a.starts_with(b), "{a} starts with {b}");
+        }
+    }
+}
+
+/// Every key of every table is under one of [`PREFIXES`].
+#[test]
+fn every_table_key_is_under_a_known_prefix() {
+    for lang in TRANSLATED {
+        for key in Table::for_lang(lang).keys() {
+            assert_eq!(
+                PREFIXES.iter().filter(|p| key.starts_with(*p)).count(),
+                1,
+                "{lang:?} {key}"
+            );
+        }
+    }
+}
+
+/// No table text starts with the mark of the AI's explanation lines or
+/// is spaces only, whichever group it belongs to.
+#[test]
+fn no_table_text_starts_with_the_reference_mark() {
+    assert_eq!(REFERENCE_MARK, "|");
+    for lang in TRANSLATED {
+        let table = Table::for_lang(lang);
+        for key in table.keys() {
+            let text = table.get(key).unwrap();
+            assert!(!text.trim_start().starts_with(REFERENCE_MARK), "{key}");
+            assert!(!text.trim().is_empty(), "{lang:?} {key}");
+        }
+    }
+}
+
+#[test]
+fn check_keyed_refuses_the_reference_mark_in_english() {
+    let bad: &[(&str, &str)] = &[("other.x", "| x"), ("other.y", "  | y")];
+    let e = check_keyed("other.", bad, &[]);
+    assert_eq!(
+        e.iter()
+            .filter(|x| x.contains("English starts with |"))
+            .count(),
+        2,
+        "{e:?}"
+    );
+}
+
+/// A key line must be a key of the program, named once, and its
+/// translation must start with the English text and go on with the
+/// translation in parentheses.
+#[test]
+fn check_key_lines_finds_each_kind_of_error() {
+    // "entry.self_name" is translated to each language's own name, which
+    // does not start with "English" in any table.
+    let keyed: &[(&str, &str)] = &[("entry.self_name", "English")];
+    let e = check_key_lines(keyed, &["entry.self_name", "entry.nope"]);
+    assert_eq!(
+        e.iter()
+            .filter(|x| x.contains("must start with the English text"))
+            .count(),
+        6,
+        "{e:?}"
+    );
+    assert!(
+        e.iter()
+            .any(|x| x == "entry.nope: a key line that is not a key of the program"),
+        "{e:?}"
+    );
+    // A key the tables do not have is reported once per table.
+    let keyed: &[(&str, &str)] = &[("other.x", "x")];
+    let e = check_key_lines(keyed, &["other.x"]);
+    assert_eq!(
+        e.iter().filter(|x| x.contains("missing other.x")).count(),
+        6
+    );
+    // A key line named twice is reported, once.
+    let keyed: &[(&str, &str)] = &[("entry.not_started", "pezate:")];
+    let e = check_key_lines(keyed, &["entry.not_started", "entry.not_started"]);
+    assert_eq!(
+        e.iter()
+            .filter(|x| *x == "entry.not_started: a key line given twice")
+            .count(),
+        1,
+        "{e:?}"
+    );
+    assert!(check_key_lines(keyed, &[]).is_empty());
+    // A translation that starts with the English text but does not go on
+    // with parentheses: every table's "entry.not_started" starts with
+    // "pezate:" and goes on with a sentence. (No table has a key line
+    // yet, so the form that passes is kept by the test of key_line_form.)
+    let e = check_key_lines(keyed, &["entry.not_started"]);
+    assert_eq!(
+        e.iter()
+            .filter(|x| x.contains("must go on with the translation in parentheses"))
+            .count(),
+        6,
+        "{e:?}"
+    );
+    assert_eq!(e.len(), 6, "{e:?}");
+}
+
+/// The form of a key line's translation: the English text, one space,
+/// the translation in parentheses, and nothing else.
+#[test]
+fn key_line_form_is_english_then_the_translation_in_parentheses() {
+    let en = "Protection level: {value}";
+    assert!(key_line_form(en, "Protection level: {value} (x)"));
+    assert!(key_line_form(en, "Protection level: {value} (a (b) c)"));
+    for bad in [
+        "Protection level: {value}",
+        "Protection level: {value} ",
+        "Protection level: {value} ()",
+        "Protection level: {value} ( )",
+        "Protection level: {value}(x)",
+        "Protection level: {value} (x) y",
+        "Protection level: {value} x",
+        "Protection level: {value} ({value})",
+        "Protection level: {value} (x{)",
+        "Protection level: {value} (x})",
+        "protection level: {value} (x)",
+        "x Protection level: {value} (x)",
+        " Protection level: {value} (x)",
+        "Protection level: (x)",
+        "",
+    ] {
+        assert!(!key_line_form(en, bad), "{bad:?}");
+    }
+    // Never a key line: an empty English text, or one that ends with a
+    // space.
+    assert!(!key_line_form("", " (x)"));
+    assert!(!key_line_form("a ", "a  (x)"));
+}

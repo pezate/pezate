@@ -35,6 +35,7 @@
 //! Width property of Unicode Standard Annex #11.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::sync::OnceLock;
 
 mod ucd;
@@ -95,6 +96,50 @@ impl Lang {
         Lang::ALL.into_iter().find(|l| l.tag() == tag)
     }
 
+    /// The language of the locale variables `LC_ALL`, `LC_MESSAGES` and
+    /// `LANG`, given as they are in the environment (`None` when unset).
+    /// Total: every input gives a language, and nothing but the choice of
+    /// a built-in table is taken from the values.
+    ///
+    /// The first of the three that is set and not empty decides (POSIX
+    /// Base Definitions 8.2: `LC_ALL` comes first, then the category's
+    /// own variable, then `LANG`; an empty value counts as unset). That
+    /// value gives English unless it is ASCII, at most
+    /// [`LOCALE_MAX`] bytes and ends in `.UTF-8` or `.utf8`; then its
+    /// first two letters choose `zh`, `fr`, `de`, `es`, `ja` or `ko`, and
+    /// anything else is English. `LANGUAGE` (a GNU extension) is not
+    /// read. The same rule as `message_lang` in
+    /// `packaging/install_pezate.sh`; a test keeps the two equal.
+    pub fn from_locale(
+        lc_all: Option<&OsStr>,
+        lc_messages: Option<&OsStr>,
+        lang: Option<&OsStr>,
+    ) -> Lang {
+        let Some(value) = [lc_all, lc_messages, lang]
+            .into_iter()
+            .flatten()
+            .find(|v| !v.is_empty())
+        else {
+            return Lang::En;
+        };
+        let bytes = value.as_encoded_bytes();
+        if bytes.len() > LOCALE_MAX || !bytes.is_ascii() {
+            return Lang::En;
+        }
+        if !(bytes.ends_with(b".UTF-8") || bytes.ends_with(b".utf8")) {
+            return Lang::En;
+        }
+        match bytes.get(..2) {
+            Some(b"zh") => Lang::Zh,
+            Some(b"fr") => Lang::Fr,
+            Some(b"de") => Lang::De,
+            Some(b"es") => Lang::Es,
+            Some(b"ja") => Lang::Ja,
+            Some(b"ko") => Lang::Ko,
+            _ => Lang::En,
+        }
+    }
+
     /// The index of the built-in table, for the six translated languages.
     fn table_index(self) -> Option<usize> {
         match self {
@@ -108,6 +153,45 @@ impl Lang {
         }
     }
 }
+
+/// The longest value of a locale variable [`Lang::from_locale`] looks
+/// at, in bytes; a longer one gives English.
+pub const LOCALE_MAX: usize = 64;
+
+/// The key prefixes of the tables, one per group of fixed texts. Each
+/// group is checked by its owner with [`check_keyed`], which counts a
+/// group's keys by its prefix, so no prefix may start with another; every
+/// key of every table is under exactly one of them (both kept by tests).
+/// A prefix with no key yet is a group whose texts are not translated
+/// yet.
+pub const PREFIXES: &[&str] = &[
+    "entry.",
+    "front.",
+    "root.",
+    "apply.",
+    "install.",
+    "cmd.",
+    "key.",
+    "status.",
+    "check.",
+    "list.",
+    "audit.",
+    "integrity.",
+    "help.",
+    "show.",
+    "approve.",
+    "rollback.",
+    "keep.",
+    "conf.",
+    "policy.",
+    "refusal.",
+    "screen.",
+];
+
+/// The start of every line of the AI's explanation on the approval
+/// screen. No fixed text of pezate, English or translated, starts with
+/// it, so a translated line is never taken for one of those.
+pub const REFERENCE_MARK: &str = "|";
 
 /// The built-in table texts, in the order of [`Lang::table_index`].
 const SOURCES: [&str; 6] = [
@@ -509,6 +593,35 @@ pub fn tr_text(lang: Lang, keyed: &[(&str, &str)], text: &str) -> String {
         .join("\n")
 }
 
+/// [`tr_line`], but a value is always copied as it appears in the line
+/// and never translated itself, even when it equals one of the texts of
+/// `keyed`. For lines whose values come from outside pezate (a code the
+/// executor answered, a path, a name): only the fixed text around them
+/// changes with the language.
+pub fn tr_line_flat(lang: Lang, keyed: &[(&str, &str)], line: &str) -> String {
+    let table = Table::for_lang(lang);
+    if table.is_empty() {
+        return line.to_string();
+    }
+    let body = line.trim_start_matches(' ');
+    let indent = &line[..line.len() - body.len()];
+    match tr_body(table, keyed, body, false) {
+        Some(t) => format!("{indent}{t}"),
+        None => line.to_string(),
+    }
+}
+
+/// [`tr_line_flat`] for each line of `text`, the line ends kept.
+pub fn tr_text_flat(lang: Lang, keyed: &[(&str, &str)], text: &str) -> String {
+    if Table::for_lang(lang).is_empty() {
+        return text.to_string();
+    }
+    text.split('\n')
+        .map(|l| tr_line_flat(lang, keyed, l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The text of `english` in `lang`, looked up by the English text in
 /// `keyed`; `english` itself when it is not there or has no translation.
 pub fn tr_en(lang: Lang, keyed: &[(&str, &'static str)], english: &'static str) -> &'static str {
@@ -549,7 +662,9 @@ pub fn placeholders(text: &str) -> Vec<&str> {
 /// translation the placeholder names and their counts are those of the
 /// English text, it does not start with [`AI_PREFIX`] (after spaces), it
 /// ends with a space exactly when the English text does, and it holds
-/// each of `verbatim` as often as the English text.
+/// each of `verbatim` as often as the English text. Neither an English
+/// text nor a translation starts with [`REFERENCE_MARK`] (after spaces),
+/// and no translation is spaces only.
 pub fn check_keyed(prefix: &str, keyed: &[(&str, &str)], verbatim: &[&str]) -> Vec<String> {
     let mut errors = Vec::new();
     let mut keys = std::collections::BTreeSet::new();
@@ -566,6 +681,9 @@ pub fn check_keyed(prefix: &str, keyed: &[(&str, &str)], verbatim: &[&str]) -> V
         }
         if english.trim_start().starts_with(AI_PREFIX) {
             errors.push(format!("{key}: English starts with {AI_PREFIX}"));
+        }
+        if english.trim_start().starts_with(REFERENCE_MARK) {
+            errors.push(format!("{key}: English starts with {REFERENCE_MARK}"));
         }
         if english.contains('{') && !literal_head(english) {
             errors.push(format!(
@@ -600,6 +718,12 @@ pub fn check_keyed(prefix: &str, keyed: &[(&str, &str)], verbatim: &[&str]) -> V
             }
             if text.trim_start().starts_with(AI_PREFIX) {
                 errors.push(format!("{at}: starts with {AI_PREFIX}"));
+            }
+            if text.trim_start().starts_with(REFERENCE_MARK) {
+                errors.push(format!("{at}: starts with {REFERENCE_MARK}"));
+            }
+            if text.trim().is_empty() {
+                errors.push(format!("{at}: spaces only"));
             }
             if text.ends_with(' ') != english.ends_with(' ') {
                 errors.push(format!(
@@ -835,6 +959,69 @@ pub fn split_question(prompt: &str) -> Option<(&str, &str)> {
     let head = &prompt[..head_end];
     let tail = prompt[tail_start..].trim_start_matches(' ');
     (!head.trim().is_empty() && !tail.trim().is_empty()).then_some((head, tail))
+}
+
+/// Whether `text` is the translation of a key line whose English text is
+/// `english`: the English text itself, byte for byte, placeholders
+/// included, then one space and the translation in parentheses, to the
+/// end of the line (`Protection level: {value} (<translation>)`). The
+/// translation is not empty or spaces only and holds no placeholder, so
+/// every value is written once, in the English part and in its order.
+/// An English text that is empty or ends with a space is never a key
+/// line.
+pub fn key_line_form(english: &str, text: &str) -> bool {
+    if english.is_empty() || english.ends_with(' ') {
+        return false;
+    }
+    text.strip_prefix(english)
+        .and_then(|rest| rest.strip_prefix(" ("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(|note| !note.trim().is_empty() && !note.contains(['{', '}']))
+}
+
+/// Check the key lines of one program, for its unit tests: the lines an
+/// approver decides by, which keep their English text in every language.
+/// `keyed` is the program's `(key, English)` list given to
+/// [`check_keyed`] and `key_lines` the keys among them that are key
+/// lines. Each of `key_lines` must be a key of `keyed`, named once, and
+/// in each of the six tables its translation must start with the English
+/// text itself, byte for byte, placeholders included, and go on with
+/// the translation in parentheses and nothing else ([`key_line_form`]):
+/// the English words and the values stay on the line in the same order.
+/// Every error found is returned.
+pub fn check_key_lines(keyed: &[(&str, &str)], key_lines: &[&str]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (i, key) in key_lines.iter().enumerate() {
+        if key_lines[..i].contains(key) {
+            errors.push(format!("{key}: a key line given twice"));
+        }
+        let Some((_, english)) = keyed.iter().find(|(k, _)| k == key) else {
+            errors.push(format!(
+                "{key}: a key line that is not a key of the program"
+            ));
+            continue;
+        };
+        for lang in Lang::ALL {
+            if lang.table_index().is_none() {
+                continue;
+            }
+            match Table::for_lang(lang).get(key) {
+                Some(text) if key_line_form(english, text) => {}
+                Some(text) if text.starts_with(english) && !english.is_empty() => {
+                    errors.push(format!(
+                        "{} {key}: a key line must go on with the translation in parentheses",
+                        lang.tag()
+                    ))
+                }
+                Some(_) => errors.push(format!(
+                    "{} {key}: a key line must start with the English text",
+                    lang.tag()
+                )),
+                None => errors.push(format!("{}: missing {key}", lang.tag())),
+            }
+        }
+    }
+    errors
 }
 
 #[cfg(test)]
