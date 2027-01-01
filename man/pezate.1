@@ -465,7 +465,10 @@ The list of marked steps further down has the heading
 .BR "Needs second-stage approval (pezate approve \-\-dangerous, after pezate approve):" .
 .IP
 The planner's explanation comes last, under
-.BR "== Reference: the planner's explanation (written by AI, not checked by pezate) ==" .
+.BR "== Reference: the planner's explanation (written by AI, not checked by pezate) ==" ,
+after the line
+.BR "Lines that start with AI> were written by the AI; pezate has not checked them." ,
+shown once.
 As in
 .BR setup ,
 every line of it starts with
@@ -5304,6 +5307,9 @@ each procedure waiting for approval with the line to type, indented by
 four spaces.
 The exit status is that of
 .BR status .
+The line form only reads: approving, rejecting and the other entries
+of the Menu are on the full screen only, so they need a terminal on
+standard input and standard output.
 On a terminal smaller than 80 columns by 24 rows it does the same and
 starts and ends with the line
 .BI "The terminal is " cols " columns by " rows " rows; the live view needs at least 80 by 24. Make the window or pane larger and run pezate dashboard again."
@@ -5539,6 +5545,14 @@ approval or in Apply and rollback;
 opens the Menu;
 .B ?
 shows the help.
+Among its lines are how an approval goes on (read to the end,
+.BR a ,
+then
+.B y
+in line form and ssh-keygen) and
+.BR "Do not approve on a shared terminal or in a recorded session." :
+what the screen shows and what is typed can be seen by anyone who
+shares or records the terminal.
 No key on the panes changes the state of anything.
 The entries of the Menu that do end in a question in line form, after the terminal was given back, that only
 .BR y ,
@@ -5649,6 +5663,107 @@ is shown over
 When a new read takes away the chosen entry, the choice falls on
 .BR "All plans" ,
 which sends nothing.
+.IP
+.B "Read in full"
+(or
+.B a
+in an open procedure that waits for its first approval) uses the
+default approval key (the screen has no
+.BR \-\-key )
+and the functions of
+.BR "pezate approve" :
+it checks the key, asks the executor for
+.B show
+once and checks the answer as the command does; a refusal is shown as
+the command prints it, and nothing of the plan is drawn.
+The page has the title
+.BI "Plan " plan_id
+and holds the screen of
+.BR "pezate approve" ,
+wrapped to the width of the page and not cut; every line written by
+the AI, a wrapped one included, starts with
+.BR "AI> " ;
+its last line is
+.BI "plan_hash " hash " approval_id " id\fR.
+Up, Down, PgUp, PgDn, Space, Home and End (also
+.BR k ,
+.BR j ,
+.B g
+and
+.BR G )
+move in it.
+Until its last line was shown, the line under it is
+.BI "Read to the end to approve. Line " n " of " m\fR,
+and
+.B a
+does nothing; then it is
+.BR "a Approve  x Reject  q Back" ,
+and what was typed before the end was shown is dropped.
+Enter does nothing.
+.BR q ,
+Esc, Ctrl+C, Ctrl+Z and Ctrl+\e go back and send nothing;
+.B x
+goes to the rejection above.
+A new size of the terminal makes the page again from the same answer,
+with no new request, and the end has to be shown again.
+While the page is open,
+.B status
+is read once every 5 seconds, or every
+.B \-\-interval
+seconds; the text of the page stays as it is, and the line over the
+keys says
+.B "This plan changed while you were reading it. Open it again to approve."
+when the plan no longer waits for its first approval under the same
+hash (then
+.B a
+and
+.B x
+send nothing and say so again), or
+.B "A new plan was listed while you were reading. Go back to see it."
+When the screen cannot be shown on the page, it says
+.BI "This plan is too long to show here. Read it with pezate show " plan_id " and approve it with pezate approve " plan_id .
+.IP
+After
+.BR a ,
+when the answer was received 15 minutes ago or more, nothing is asked
+and the screen says
+.BR "You opened this plan more than 15 minutes ago. Open it again to approve." ;
+when one new
+.B status
+no longer shows the plan waiting for its first approval under the same
+hash, nothing is asked and the screen says the line of a changed plan
+above.
+Otherwise the terminal is given back and the lines to confirm on are
+printed:
+.BI "Plan: " plan_id\fR,
+.BI "Packages: " summary
+(as that
+.B status
+lists it),
+the line with its
+.B plan_hash
+and
+.BR approval_id ,
+.BR "Stage: 1" ,
+.BI "Signing key: " path
+and
+.BI "Key fingerprint: " fingerprint\fR.
+The checks of the command's terminal come next (standard input and
+standard output must be a terminal, and so must the one ssh-keygen asks
+on), then its question,
+.BR "Approve this procedure? [y/N]" ;
+an answer other than yes prints
+.BR "not approved" .
+The 15 minutes are checked again after the answer.
+On a yes ssh-keygen signs the record that was shown, as with the
+command (pezate does not read the passphrase), and the request of the
+command is sent; the result is what
+.B "pezate approve"
+prints.
+An approval and a rejection sent this way are shown in Recent events as
+.B "approved on this screen"
+and
+.BR "rejected on this screen" .
 .IP
 .B "Roll back this plan"
 and

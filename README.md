@@ -157,7 +157,9 @@ CVEs the plan says it fixes (checked by the planner, not by the host):
   CVE-2026-00000
 
 == Reference: the planner's explanation (written by AI, not checked by pezate) ==
-...
+Lines that start with AI> were written by the AI; pezate has not checked them.
+AI> ...
+
 plan_hash ...
 ```
 
