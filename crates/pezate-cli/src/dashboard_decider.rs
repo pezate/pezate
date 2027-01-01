@@ -354,7 +354,7 @@ impl Signer for Tui {
         &a.parts
     }
 
-    fn still(&mut self, a: &Act) -> Result<(), Reopen> {
+    fn still(&mut self, a: &Act) -> Result<signed::Now, Reopen> {
         let s: ExecStatus =
             super::call(&self.socket, &AdminRequest::Status {}).map_err(Reopen::Failed)?;
         let p = status::find(&s, &a.plan_id).map_err(|_| Reopen::Changed)?;
@@ -365,7 +365,10 @@ impl Signer for Tui {
         if !allowed || p.plan_hash != *plan_hash {
             return Err(Reopen::Changed);
         }
-        Ok(())
+        Ok(signed::Now {
+            state: p.state,
+            reason: p.reason.clone(),
+        })
     }
 
     fn act_too_old(&self, a: &Act) -> bool {
@@ -402,14 +405,10 @@ impl Signer for Tui {
         match record {
             Record::Rollback(c) => {
                 let req = super::rollback_sign(&self.base, &key, &plan_id, &c)?;
-                let socket = self.socket.clone();
-                let (tx, rx) = std::sync::mpsc::channel();
-                // The executor goes on whether or not the answer is read:
+                // Written here in full before the wait is shown; the
+                // executor goes on whether or not the answer is read, so
                 // the screen may be closed meanwhile.
-                std::thread::spawn(move || {
-                    let got = super::call_quiet(&socket, &req).map_err(super::with_rollback_advice);
-                    let _ = tx.send(got);
-                });
+                let rx = super::call_then_await(&self.socket, &req, super::with_rollback_advice)?;
                 Ok(Sent::Rollback(rx))
             }
             Record::Keep(c) => {

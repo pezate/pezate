@@ -27,8 +27,8 @@
 //! form, after the terminal was given back, with the checks, the
 //! question and the signature of `pezate approve` and the request of
 //! `pezate reject`. The Menu (`m`, [`menu`]) offers, with the same
-//! [`menu::Commands`], `pause` and `resume` (each after a `y` in line
-//! form), `check`, and the views of `list`, `integrity`, `audit` and
+//! [`menu::Commands`], `pause`, `resume` and `check` (each after a `y`
+//! in line form), and the views of `list`, `integrity`, `audit` and
 //! `audit --planner`, each with the request and the text of its
 //! command, and, with a [`signed::Signer`], the manual rollback and the
 //! keep of the plan chosen ([`signed`]), each read to the end, asked and
@@ -1355,8 +1355,12 @@ pub struct App {
     apply_selected: usize,
     apply_chosen: Option<String>,
     lang: Lang,
-    /// The plans a rollback was signed for on this screen.
+    /// The plans a rollback was signed for on this screen whose answer
+    /// was not seen.
     rolled_here: Vec<String>,
+    /// The plans whose rollback signed on this screen ended in
+    /// `needs_attention`.
+    stopped_here: Vec<String>,
 }
 
 /// A row of a pane's content: `text` padded to `width` columns.
@@ -1409,6 +1413,7 @@ impl App {
             apply_chosen: None,
             lang: Lang::En,
             rolled_here: Vec::new(),
+            stopped_here: Vec::new(),
         }
     }
 
@@ -1444,6 +1449,7 @@ impl App {
             plan_hash: p.plan_hash.clone(),
             keepable: signed::keepable(p, warnings),
             rolled_here: self.rolled_here.iter().any(|r| r == id),
+            stopped_here: self.stopped_here.iter().any(|r| r == id),
         })
     }
 
@@ -1568,18 +1574,33 @@ impl App {
             .then(|| (id.clone(), hash.clone()))
     }
 
+    /// After a rollback of `id` from this screen, how it ended: a plan
+    /// whose answer was not seen is not offered a rollback again; one
+    /// that ended in `needs_attention` is, under
+    /// [`signed::ROLLED_HERE_STOP`]; after a refusal (nothing changed) it
+    /// is offered as before.
+    pub fn after_rollback(&mut self, id: &str, rolled: signed::Rolled) {
+        let mark = |list: &mut Vec<String>, on: bool| {
+            list.retain(|r| r != id);
+            if on {
+                list.push(id.to_string());
+            }
+        };
+        match rolled {
+            signed::Rolled::NotSent | signed::Rolled::Refused => {}
+            signed::Rolled::NoAnswer => {
+                mark(&mut self.rolled_here, true);
+                mark(&mut self.stopped_here, false);
+            }
+            signed::Rolled::Stopped => mark(&mut self.stopped_here, true),
+            signed::Rolled::Answered => mark(&mut self.stopped_here, false),
+        }
+    }
+
     /// After an approval, a rejection, a rollback or a keep from this
     /// screen: back to the panes, or the lines that say why nothing was
-    /// sent. A plan a rollback was signed for is not offered one again.
+    /// sent.
     pub fn after_decision(&mut self, id: &str, out: approve::Outcome) {
-        if out
-            == (approve::Outcome::Done {
-                event: Some(signed::EV_ROLLBACK),
-            })
-            && !self.rolled_here.iter().any(|r| r == id)
-        {
-            self.rolled_here.push(id.to_string());
-        }
         match out {
             approve::Outcome::Back => self.screen = Screen::Main,
             approve::Outcome::Notice(lines) => {
@@ -1889,7 +1910,7 @@ impl App {
             }
             Screen::Menu(m) => {
                 let lang = self.lang;
-                let (lines, at) = m.lines(lang);
+                let (lines, at) = m.lines(lang, cols - 4);
                 let h = rows - 3;
                 let top = at.saturating_sub(h.saturating_sub(1));
                 let title = menu::t(lang, menu::T_MENU);
@@ -2346,9 +2367,11 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + sig
                             let clock = signed::Clock {
                                 lang,
                                 now: &mut now,
+                                wall: st::now,
                             };
-                            let (t, out) = signed::rollback(term, d, &id, clock)?;
+                            let (t, out, rolled) = signed::rollback(term, d, &id, clock)?;
                             term = t;
+                            app.after_rollback(&id, rolled);
                             app.after_decision(&id, out);
                         }
                         read_now = true;
@@ -2358,6 +2381,7 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + sig
                             let clock = signed::Clock {
                                 lang,
                                 now: &mut now,
+                                wall: st::now,
                             };
                             let (t, out) = signed::keep(term, d, &id, clock)?;
                             term = t;
@@ -2384,8 +2408,8 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + sig
                     }
                     Action::Check => {
                         if let Some(d) = dec.as_deref_mut() {
-                            let lines = menu::check_lines(&d.check(lang), lang);
-                            app.show_text(menu::t(lang, menu::CHECK), &lines, 0);
+                            term = menu::check(term, d, lang)?;
+                            app.back_to_main();
                         }
                         read_now = true;
                     }

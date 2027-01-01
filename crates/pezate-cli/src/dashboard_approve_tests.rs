@@ -457,7 +457,9 @@ fn approve_works_only_after_the_end_and_a_yes_in_line_form() {
         .find("Plan: pp-1\nPackages: 1 package: openssl\n")
         .unwrap();
     let ask = out.find("Approve this procedure? [y/N] ").unwrap();
-    let done = out.find("Approved.\nPress Enter to go back.\n").unwrap();
+    let done = out
+        .find("Approved.\nPress Enter to go back to the dashboard.\n")
+        .unwrap();
     let reset = std::str::from_utf8(TERMINAL_RESET).unwrap();
     assert!(out[..plan].ends_with(reset), "{out}");
     assert!(plan < ask && ask < done, "{out}");
@@ -978,7 +980,15 @@ fn the_texts_are_shown_in_the_display_language() {
     let out = tty.out();
     assert!(out.contains(ja(KEYS_READ)), "{out}");
     assert!(out.contains(&format!("{}\n", ja(BACK))), "{out}");
-    assert!(out.contains("Approve this procedure? [y/N] "), "{out}");
+    assert!(
+        out.contains(&format!("{} [y/N] ", ja(APPROVE_ASK))),
+        "{out}"
+    );
+    assert_eq!(
+        ja(APPROVE_ASK),
+        "\u{3053}\u{306e}\u{8a08}\u{753b}\u{3092}\u{627f}\u{8a8d}\u{3057}\u{307e}\u{3059}\u{304b}?"
+    );
+    assert!(!out.contains(APPROVE_ASK), "{out}");
     assert!(!out.contains(BACK), "{out}");
     let head = pezate_i18n::subst(ja(READ_TO_END), &[("n", "20"), ("m", "48")]);
     assert!(out.contains(&head), "{out}");

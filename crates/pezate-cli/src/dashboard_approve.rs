@@ -89,7 +89,7 @@ pub const CHANGED: &str = "This plan changed while you were reading it. Open it 
 pub const TOO_OLD: &str =
     "You opened this plan more than 15 minutes ago. Open it again to approve.";
 /// The last line in line form, before the full screen comes back.
-pub const BACK: &str = "Press Enter to go back.";
+pub const BACK: &str = "Press Enter to go back to the dashboard.";
 /// The screen cannot be shown whole here.
 pub const TOO_LONG: &str = "This plan is too long to show here. Read it with pezate show {plan} and approve it with pezate approve {plan}.";
 /// The question of an approval: the one of `pezate approve`.
@@ -135,6 +135,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.changed", CHANGED),
     ("dash.too_old", TOO_OLD),
     ("dash.back", BACK),
+    ("dash.approve_ask", APPROVE_ASK),
     ("dash.too_long", TOO_LONG),
     ("dash.reason_ask", REASON_ASK),
     ("dash.reject_ask", REJECT_ASK),
@@ -393,7 +394,7 @@ fn is_back(k: &Key) -> bool {
 }
 
 /// `english` (a text of [`KEYED`]) in `lang`.
-fn t(lang: Lang, english: &'static str) -> &'static str {
+pub(super) fn t(lang: Lang, english: &'static str) -> &'static str {
     pezate_i18n::tr_en(lang, KEYED, english)
 }
 
@@ -651,7 +652,7 @@ fn confirm_and_sign<D: Device, A: Decider>(
     match dec.can_ask() {
         Err(e) => write_lines(&mut lent, &e)?,
         Ok(()) => {
-            let yes = lent.confirm(APPROVE_ASK);
+            let yes = lent.confirm(t(lang, APPROVE_ASK));
             match Confirm::new(review, read, yes) {
                 // The time the answer took counts too: past the limit,
                 // nothing is signed.

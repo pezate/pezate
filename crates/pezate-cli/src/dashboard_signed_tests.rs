@@ -224,6 +224,8 @@ struct Fake {
     parts: Parts,
     prepare: Result<(), String>,
     still: Result<(), Reopen>,
+    /// The plan's state and reason in the answer of `still`.
+    now: Now,
     old: bool,
     can_ask: Result<(), String>,
     /// What a signed rollback's answer is: `None` keeps the sender, so
@@ -242,6 +244,10 @@ impl Fake {
             parts,
             prepare: Ok(()),
             still: Ok(()),
+            now: Now {
+                state: State::Verifying,
+                reason: None,
+            },
             old: false,
             can_ask: Ok(()),
             answer: Some(Ok(rolled(State::AwaitingReboot, None))),
@@ -294,9 +300,9 @@ impl Signer for Fake {
     fn parts<'a>(&self, a: &'a Parts) -> &'a Parts {
         a
     }
-    fn still(&mut self, _: &Parts) -> Result<(), Reopen> {
+    fn still(&mut self, _: &Parts) -> Result<Now, Reopen> {
         self.calls.push("still".into());
-        self.still.clone()
+        self.still.clone().map(|()| self.now.clone())
     }
     fn act_too_old(&self, _: &Parts) -> bool {
         self.old
@@ -325,23 +331,35 @@ impl Signer for Fake {
     }
 }
 
+/// The system time of these tests: ten minutes before the records'
+/// `not_after`.
+fn test_wall() -> Option<i64> {
+    pezate_ipc::utc::parse("2027-01-01T10:00:00Z")
+}
+
 fn go_rollback(tty: &Tty, fake: &mut Fake, lang: Lang) -> Outcome {
+    go_rollback_rolled(tty, fake, lang).0
+}
+
+/// [`go_rollback`], and how it ended for the Menu.
+fn go_rollback_rolled(tty: &Tty, fake: &mut Fake, lang: Lang) -> (Outcome, Rolled) {
     let term = Term::enter(tty.clone()).unwrap();
     let clock = tty.clone();
     let mut now = move || clock.at();
-    let (term, out) = rollback(
+    let (term, out, rolled) = rollback(
         term,
         fake,
         "pp-1",
         Clock {
             lang,
             now: &mut now,
+            wall: test_wall,
         },
     )
     .unwrap();
     assert!(tty.0.borrow().raw, "{out:?}");
     term.leave().unwrap();
-    out
+    (out, rolled)
 }
 
 fn go_keep(tty: &Tty, fake: &mut Fake, lang: Lang) -> Outcome {
@@ -355,6 +373,7 @@ fn go_keep(tty: &Tty, fake: &mut Fake, lang: Lang) -> Outcome {
         Clock {
             lang,
             now: &mut now,
+            wall: test_wall,
         },
     )
     .unwrap();
@@ -621,7 +640,8 @@ fn the_three_ends_of_a_rollback() {
         Some("rollback_not_booted"),
     )))
     .unwrap();
-    let term = wait(term, "pp-1", &rx, Lang::En, &mut now).unwrap();
+    let (term, rolled) = wait(term, "pp-1", &rx, Lang::En, &mut now).unwrap();
+    assert_eq!(rolled, Rolled::Stopped);
     // Only the key after Enter is left.
     assert_eq!(tty.0.borrow().script.len(), 2);
     term.leave().unwrap();
@@ -635,7 +655,8 @@ fn the_three_ends_of_a_rollback() {
     let mut now = move || clock.at();
     let (tx, rx) = channel::<Result<RolledBackByHand, String>>();
     drop(tx);
-    let term = wait(term, "pp-1", &rx, Lang::En, &mut now).unwrap();
+    let (term, rolled) = wait(term, "pp-1", &rx, Lang::En, &mut now).unwrap();
+    assert_eq!(rolled, Rolled::NoAnswer);
     term.leave().unwrap();
     assert!(
         tty.out().contains("| WARN  No answer yet."),
@@ -783,7 +804,7 @@ fn a_keep_is_signed_after_the_end_and_a_yes() {
     let out = tty.out();
     assert!(out.contains("a Keep...  q Back"), "{out}");
     let ask = out.find("Keep this procedure as it is? [y/N] ").unwrap();
-    let signed = out.find("Signed (1 of 2). A second person must sign within 10 minutes: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason.\n").unwrap();
+    let signed = out.find("Signed (1 of 2). A second person must sign before the time below: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason.\n").unwrap();
     let back = out
         .find("Press Enter to go back to the dashboard.\n")
         .unwrap();
@@ -792,12 +813,12 @@ fn a_keep_is_signed_after_the_end_and_a_yes() {
     let t = pezate_ipc::utc::parse("2027-01-01T10:10:00Z").unwrap();
     assert_eq!(
         keep_result(&kept(true), "2027-01-01T10:10:00Z", Some(t - 541), Lang::En)[1],
-        "Time left: 9 minutes (until 2027-01-01T10:10:00Z)."
+        "Time left: 9 min (until 2027-01-01T10:10:00Z)."
     );
     assert_eq!(
         keep_result(&kept(true), "2027-01-01T10:10:00Z", Some(t - 541), Lang::Ja),
         [
-            "\u{7f72}\u{540d}\u{3057}\u{307e}\u{3057}\u{305f}\u{ff08}2 \u{4eba}\u{306e}\u{3046}\u{3061} 1 \u{4eba}\u{76ee}\u{ff09}\u{3002}10 \u{5206}\u{4ee5}\u{5185}\u{306b} 2 \u{4eba}\u{76ee}\u{306e}\u{7f72}\u{540d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}\u{3002}2 \u{4eba}\u{76ee}\u{306f}\u{81ea}\u{5206}\u{306e}\u{30a2}\u{30ab}\u{30a6}\u{30f3}\u{30c8}\u{3067} pezate \u{3092}\u{958b}\u{304d}\u{3001}\u{3053}\u{306e}\u{8a08}\u{753b}\u{306e}\u{300c}\u{4eca}\u{306e}\u{307e}\u{307e}\u{9589}\u{3058}\u{308b}\u{300d}\u{3067}\u{540c}\u{3058}\u{7406}\u{7531}\u{3092}\u{9078}\u{3073}\u{307e}\u{3059}\u{3002}",
+            "\u{7f72}\u{540d}\u{3057}\u{307e}\u{3057}\u{305f}\u{ff08}2 \u{4eba}\u{306e}\u{3046}\u{3061} 1 \u{4eba}\u{76ee}\u{ff09}\u{3002}\u{4e0b}\u{306e}\u{6642}\u{523b}\u{307e}\u{3067}\u{306b} 2 \u{4eba}\u{76ee}\u{306e}\u{7f72}\u{540d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}\u{3002}2 \u{4eba}\u{76ee}\u{306f}\u{81ea}\u{5206}\u{306e}\u{30a2}\u{30ab}\u{30a6}\u{30f3}\u{30c8}\u{3067} pezate \u{3092}\u{958b}\u{304d}\u{3001}\u{3053}\u{306e}\u{8a08}\u{753b}\u{306e}\u{300c}\u{4eca}\u{306e}\u{307e}\u{307e}\u{9589}\u{3058}\u{308b}\u{300d}\u{3067}\u{540c}\u{3058}\u{7406}\u{7531}\u{3092}\u{9078}\u{3073}\u{307e}\u{3059}\u{3002}",
             "\u{6b8b}\u{308a} 9 \u{5206}\u{ff08}2027-01-01T10:10:00Z \u{307e}\u{3067}\u{ff09}\u{3002}"
         ]
     );
@@ -823,7 +844,7 @@ fn the_refusals_of_a_second_signer() {
             typed(b"\n"),
         ])
     };
-    let same = "The first signature was made with this key. The second person must sign with another key. Nothing was changed.";
+    let same = "This key already made the first signature. A second person must sign with their own key. Nothing was changed.";
     let tty = Tty::new(steps());
     let mut fake = Fake::new(&tty, keep_parts());
     fake.parts.first_signer = Some(FP.into());
@@ -864,8 +885,10 @@ fn the_refusals_of_a_second_signer() {
         panic!()
     };
     assert_eq!(l[0], "1 \u{4eba}\u{76ee}\u{306f}\u{3001}\u{3082}\u{3046}\u{4e00}\u{65b9}\u{306e}\u{7406}\u{7531}\u{3067}\u{7f72}\u{540d}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}\u{4f55}\u{3082}\u{5909}\u{308f}\u{3063}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{305d}\u{306e}\u{7406}\u{7531}\u{3067}\u{3088}\u{3051}\u{308c}\u{3070}\u{3001}\u{623b}\u{3063}\u{3066}\u{9078}\u{3073}\u{76f4}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}");
-    let ja = t(Lang::Ja, KEEP_SAME_KEY);
-    assert_ne!(ja, KEEP_SAME_KEY);
+    assert_eq!(
+        t(Lang::Ja, KEEP_SAME_KEY),
+        "1 \u{4eba}\u{76ee}\u{306e}\u{7f72}\u{540d}\u{306f}\u{3001}\u{3053}\u{306e}\u{9375}\u{3067}\u{6e08}\u{3093}\u{3067}\u{3044}\u{307e}\u{3059}\u{3002}2 \u{4eba}\u{76ee}\u{306e}\u{65b9}\u{304c}\u{3001}\u{81ea}\u{5206}\u{306e}\u{9375}\u{3067}\u{7f72}\u{540d}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{4f55}\u{3082}\u{5909}\u{308f}\u{3063}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}"
+    );
 }
 
 fn plan(state: State, reason: Option<&str>) -> PlanStatus {
@@ -933,4 +956,205 @@ fn the_pages_fit_80_by_24() {
         assert!(all.contains("STOP"));
         assert!(all.contains("WARN"));
     }
+}
+
+/// How a signed rollback ended, for the Menu: a refusal (nothing
+/// changed) is `Refused` and the event `rollback refused`; an end in
+/// `needs_attention` is `Stopped`; another answer `Answered`; the wait
+/// closed before any answer `NoAnswer`. Each try is its own record and
+/// signature.
+#[test]
+fn how_a_rollback_ended_is_told_to_the_menu() {
+    let run = |answer: Option<Result<RolledBackByHand, String>>, closed: bool| {
+        let mut steps = vec![key(b"G"), key(b"a"), typed(b"y\n")];
+        steps.push(key(if closed { b"q" } else { b"\r" }));
+        let tty = Tty::new(script(steps));
+        let mut fake = Fake::new(&tty, rollback_parts());
+        fake.answer = answer;
+        let got = go_rollback_rolled(&tty, &mut fake, Lang::En);
+        assert_eq!(fake.count("rollback_prepare"), 1);
+        assert_eq!(fake.count("sign_send"), 1);
+        got
+    };
+    let refused = format!(
+        "executor refused: {} (the package manager is still at work)",
+        pezate_exec::ROLLBACK_WAITING_PACKAGE_MANAGER_TIMEOUT
+    );
+    assert_eq!(
+        run(Some(Err(refused)), false),
+        (
+            Outcome::Done {
+                event: Some(EV_ROLLBACK_REFUSED)
+            },
+            Rolled::Refused
+        )
+    );
+    assert_eq!(EV_ROLLBACK_REFUSED, "rollback refused");
+    assert_eq!(
+        run(
+            Some(Ok(rolled(
+                State::NeedsAttention,
+                Some("rollback_not_booted")
+            ))),
+            false
+        ),
+        (signed_rollback(), Rolled::Stopped)
+    );
+    assert_eq!(
+        run(Some(Ok(rolled(State::RolledBack, None))), false),
+        (signed_rollback(), Rolled::Answered)
+    );
+    assert_eq!(run(None, true), (signed_rollback(), Rolled::NoAnswer));
+    // An error that is not the executor's answer: no answer seen.
+    assert_eq!(
+        run(Some(Err("read failed".into())), false),
+        (signed_rollback(), Rolled::NoAnswer)
+    );
+    assert_eq!(rolled_of(&Err("write failed".into())), Rolled::NoAnswer);
+    // Nothing signed: nothing for the Menu.
+    let tty = Tty::new(script(vec![key(b"G"), key(b"a"), typed(b"n\n")]));
+    let mut fake = Fake::new(&tty, rollback_parts());
+    assert_eq!(
+        go_rollback_rolled(&tty, &mut fake, Lang::En),
+        (not_sent(), Rolled::NotSent)
+    );
+}
+
+/// A rollback of a plan the last `status` found in `needs_attention`:
+/// its state and reason, as the executor gave them (escaped), come
+/// before the question; none for another state.
+#[test]
+fn the_state_of_a_plan_in_needs_attention_comes_before_the_question() {
+    let go = |now: Now| {
+        let tty = Tty::new(script(vec![key(b"G"), key(b"a"), typed(b"n\n")]));
+        let mut fake = Fake::new(&tty, rollback_parts());
+        fake.now = now;
+        go_rollback(&tty, &mut fake, Lang::En);
+        tty.out()
+    };
+    let out = go(Now {
+        state: State::NeedsAttention,
+        reason: Some("rollback_not_booted".into()),
+    });
+    let line = out
+        .find("State now: needs_attention (rollback_not_booted).\n")
+        .unwrap_or_else(|| panic!("{out}"));
+    let fp = out.find(&format!("Key fingerprint: {FP}\n")).unwrap();
+    let ask = out.find("Roll back this procedure? [y/N] ").unwrap();
+    assert!(fp < line && line < ask, "{out}");
+    let out = go(Now {
+        state: State::NeedsAttention,
+        reason: Some("bad\x1b[2Jcode".into()),
+    });
+    let line = out
+        .lines()
+        .find(|l| l.starts_with("State now: needs_attention ("))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(!line.contains('\x1b'), "{line}");
+    let out = go(Now {
+        state: State::NeedsAttention,
+        reason: None,
+    });
+    assert!(out.contains("State now: needs_attention (-).\n"), "{out}");
+    let out = go(Now {
+        state: State::Verifying,
+        reason: None,
+    });
+    assert!(!out.contains("State now:"), "{out}");
+    assert_eq!(
+        state_now_line(
+            Kind::Keep,
+            &Now {
+                state: State::NeedsAttention,
+                reason: None
+            },
+            Lang::En
+        ),
+        None
+    );
+    assert_eq!(
+        state_now_line(
+            Kind::Rollback,
+            &Now {
+                state: State::NeedsAttention,
+                reason: Some("rollback_not_booted".into())
+            },
+            Lang::Ja
+        )
+        .unwrap(),
+        "\u{3044}\u{307e}\u{306e}\u{72b6}\u{614b}: needs_attention\u{ff08}rollback_not_booted\u{ff09}\u{3002}"
+    );
+}
+
+/// A record whose `not_after` passed (it is good for 10 minutes, less
+/// than the screen waits) is refused before the question: nothing is
+/// asked or signed.
+#[test]
+fn an_expired_record_is_refused_before_the_question() {
+    for (kind, parts) in [
+        (Kind::Rollback, rollback_parts()),
+        (Kind::Keep, keep_parts()),
+    ] {
+        let mut steps = vec![];
+        if kind == Kind::Keep {
+            steps.extend([key(b"\x1b[B"), key(b"\r")]);
+        }
+        steps.extend([key(b"G"), key(b"a"), typed(b"y\n"), typed(b"\n")]);
+        let tty = Tty::new(script(steps));
+        let mut fake = Fake::new(&tty, parts);
+        fake.parts.not_after = "2027-01-01T09:59:59Z".into();
+        let out = match kind {
+            Kind::Rollback => go_rollback(&tty, &mut fake, Lang::En),
+            Kind::Keep => go_keep(&tty, &mut fake, Lang::En),
+        };
+        assert_eq!(out, not_sent());
+        assert_eq!(fake.count("sign_send"), 0);
+        let all = tty.out();
+        assert!(!all.contains("[y/N]"), "{all}");
+        assert!(
+            all.contains("The time to sign this ended at 2027-01-01T09:59:59Z. Nothing was signed. Open it again from the Menu.\n"),
+            "{all}"
+        );
+    }
+    let end = pezate_ipc::utc::parse("2027-01-01T10:10:00Z").unwrap();
+    assert!(!expired("2027-01-01T10:10:00Z", Some(end - 1)));
+    assert!(expired("2027-01-01T10:10:00Z", Some(end)));
+    assert!(expired("not a time", Some(end - 1)));
+    assert!(!expired("2027-01-01T10:10:00Z", None));
+    assert_eq!(
+        pezate_i18n::subst(t(Lang::Ja, EXPIRED), &[("time", "T")]),
+        "\u{7f72}\u{540d}\u{3067}\u{304d}\u{308b}\u{6642}\u{523b}\u{ff08}T\u{ff09}\u{3092}\u{904e}\u{304e}\u{307e}\u{3057}\u{305f}\u{3002}\u{7f72}\u{540d}\u{306f}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}Menu \u{304b}\u{3089}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{958b}\u{3044}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}"
+    );
+}
+
+/// In Japanese: the questions, the words of a no, and the last line of
+/// the line form; the reasons of a keep with their codes.
+#[test]
+fn the_questions_are_in_the_display_language() {
+    let tty = Tty::new(script(vec![key(b"G"), key(b"a"), typed(b"n\n")]));
+    let mut fake = Fake::new(&tty, rollback_parts());
+    go_rollback(&tty, &mut fake, Lang::Ja);
+    let out = tty.out();
+    assert!(out.contains("\u{3053}\u{306e}\u{8a08}\u{753b}\u{3092}\u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{3057}\u{307e}\u{3059}\u{304b}? [y/N] "), "{out}");
+    assert!(out.contains("[y/N] \u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\n"), "{out}");
+    assert!(out.contains("\u{30c0}\u{30c3}\u{30b7}\u{30e5}\u{30dc}\u{30fc}\u{30c9}\u{306b}\u{623b}\u{308b}\u{306b}\u{306f} Enter \u{3092}\u{62bc}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\n"), "{out}");
+    assert!(!out.contains("Roll back this procedure?"), "{out}");
+    assert_eq!(t(Lang::Ja, KEEP_ASK), "\u{3053}\u{306e}\u{8a08}\u{753b}\u{3092}\u{4eca}\u{306e}\u{307e}\u{307e}\u{9589}\u{3058}\u{307e}\u{3059}\u{304b}?");
+    assert_eq!(
+        t(Lang::Ja, NOT_KEPT),
+        "\u{9589}\u{3058}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}"
+    );
+    assert_eq!(t(Lang::Ja, FIXED_BY_HAND), "\u{30b5}\u{30fc}\u{30d0}\u{30fc}\u{3092}\u{624b}\u{3067}\u{76f4}\u{3057}\u{305f}\u{ff08}fixed_by_hand\u{ff09}");
+    assert_eq!(t(Lang::Ja, ACCEPTED_AS_IS), "\u{30b5}\u{30fc}\u{30d0}\u{30fc}\u{3092}\u{78ba}\u{304b}\u{3081}\u{3001}\u{4eca}\u{306e}\u{307e}\u{307e}\u{3067}\u{3088}\u{3044}\u{3068}\u{5224}\u{65ad}\u{3057}\u{305f}\u{ff08}accepted_as_is\u{ff09}");
+    assert_eq!(t(Lang::Ja, READ_TO_END), "\u{7d42}\u{308f}\u{308a}\u{307e}\u{3067}\u{8aad}\u{3080}\u{3068}\u{5148}\u{3078}\u{9032}\u{3081}\u{307e}\u{3059}\u{3002}{m} \u{884c}\u{4e2d} {n} \u{884c}\u{76ee}");
+    assert_eq!(t(Lang::Ja, ROLLED_HERE_STOP), "\u{3053}\u{3053}\u{3067}\u{7f72}\u{540d}\u{3057}\u{305f}\u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{306f}\u{7d42}\u{308f}\u{3063}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{65b0}\u{3057}\u{304f}\u{7f72}\u{540d}\u{3059}\u{308b}\u{524d}\u{306b}\u{3001}\u{3053}\u{306e}\u{8a08}\u{753b}\u{3092}\u{958b}\u{3044}\u{3066}\u{6b62}\u{307e}\u{3063}\u{305f}\u{7406}\u{7531}\u{3092}\u{898b}\u{3066}\u{3001}\u{30b5}\u{30fc}\u{30d0}\u{30fc}\u{3092}\u{624b}\u{3067}\u{78ba}\u{304b}\u{3081}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}");
+    assert_eq!(t(Lang::Ja, ROLLED_HERE), "\u{3053}\u{306e}\u{8a08}\u{753b}\u{306e}\u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{306b}\u{306f}\u{3001}\u{3053}\u{3053}\u{3067}\u{7f72}\u{540d}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}\u{3044}\u{307e}\u{306e}\u{72b6}\u{614b}: {state}\u{3002}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{7f72}\u{540d}\u{3059}\u{308b}\u{306b}\u{306f}\u{3001}\u{30c0}\u{30c3}\u{30b7}\u{30e5}\u{30dc}\u{30fc}\u{30c9}\u{3092}\u{958b}\u{304d}\u{76f4}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}");
+    assert_eq!(
+        ROLLED_HERE,
+        "You signed a rollback of this plan here. Its state now: {state}. To sign again, close and reopen the dashboard."
+    );
+    assert_eq!(
+        ROLLED_HERE_STOP,
+        "The rollback signed here did not complete. Before you sign a new one, open this plan to see why it stopped, and check the server by hand."
+    );
 }

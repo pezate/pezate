@@ -36,9 +36,14 @@
 //!    record's hash and id, what is signed, the key and its
 //!    fingerprint), the checks of the command before its question
 //!    ([`Signer::act_can_ask`]), then the question of the command (`Roll back
-//!    this procedure? [y/N]`, `Keep this procedure as it is? [y/N]`),
-//!    read after dropping what was typed before; only `y`, `Y` or `yes`
-//!    is a yes. For the second signature of a keep, a key with the
+//!    this procedure? [y/N]`, `Keep this procedure as it is? [y/N]`, in
+//!    the display language), read after dropping what was typed before;
+//!    only `y`, `Y` or `yes` is a yes. A rollback of a plan the `status`
+//!    of step 4 found in `needs_attention` first has [`STATE_NOW`], its
+//!    state and reason as the executor gave them. A record whose
+//!    `not_after` passed (it is good for less time than
+//!    [`super::approve::OPEN_FOR`]) is not asked about ([`EXPIRED`]),
+//!    before the question or after the answer. For the second signature of a keep, a key with the
 //!    fingerprint of the first signer is refused here
 //!    ([`KEEP_SAME_KEY`]); the executor refuses it too
 //!    (`second_signer_must_differ`).
@@ -49,15 +54,21 @@
 //!
 //! # After a rollback was signed
 //!
-//! The request is sent in the background, and the full screen shows the
+//! The request is written in full before the wait is shown (only its
+//! answer is awaited in the background), and the full screen shows the
 //! wait: the time since it was sent ([`ELAPSED`]; no bar, no percent),
 //! and that the screen may be closed ([`ROLLBACK_CLOSE`]). Closing it
 //! does not stop the rollback: the executor does not watch the client.
 //! The end stays on the screen until Enter: `OK` and the result, `STOP`
 //! ([`ROLLBACK_STOP`]) with the code for `needs_attention`, `WARN`
-//! ([`ROLLBACK_NO_ANSWER`]) when no answer came. The screen never sends a
-//! second rollback of the same plan: the Menu no longer offers it for a
-//! plan rolled back from this screen, and says its state from `status`
+//! ([`ROLLBACK_NO_ANSWER`]) when no answer came. The screen never sends
+//! the same signature twice. How it ended ([`Rolled`]) decides what the
+//! Menu offers: after an answer of the executor (a refusal, which
+//! changed nothing, or an end in `needs_attention`, then under
+//! [`ROLLED_HERE_STOP`]) the rollback is offered again, and it needs a
+//! new record and a new signature; the executor decides from the state
+//! whether it takes it. When no answer was seen, it is not offered again
+//! on this screen, and the Menu says the plan's state from `status`
 //! instead ([`ROLLED_HERE`]).
 //!
 //! The review the reader pages is one of
@@ -101,8 +112,6 @@ pub const TOO_OLD: &str =
 /// The line before ssh-keygen starts.
 pub const PASSPHRASE: &str =
     "ssh-keygen now asks for your passphrase. Nothing appears while you type.";
-/// The last line in line form, before the full screen comes back.
-pub const BACK: &str = "Press Enter to go back to the dashboard.";
 /// The first line of the wait.
 pub const WAIT_TITLE: &str = "Rolling back {plan}";
 /// The time since the rollback was sent.
@@ -125,7 +134,17 @@ pub const ROLLBACK_STOP: &str = "STOP  The rollback did not complete. Nothing el
 pub const ROLLBACK_NO_ANSWER: &str = "WARN  No answer yet. The rollback may still be running. Look at the plan's state here; do not start it again.";
 /// The Menu's line for a plan rolled back from this screen, once it is
 /// no longer being rolled back.
-pub const ROLLED_HERE: &str = "A rollback was signed on this screen; state now: {state}.";
+pub const ROLLED_HERE: &str = "You signed a rollback of this plan here. Its state now: {state}. To sign again, close and reopen the dashboard.";
+/// The Menu's line over `Roll back this plan` for a plan whose rollback
+/// signed on this screen ended in `needs_attention`.
+pub const ROLLED_HERE_STOP: &str = "The rollback signed here did not complete. Before you sign a new one, open this plan to see why it stopped, and check the server by hand.";
+/// The line before the question of a rollback of a plan in
+/// `needs_attention`: its state and reason, as the last `status` gave
+/// them.
+pub const STATE_NOW: &str = "State now: {state} ({reason}).";
+/// The record's `not_after` passed before the question.
+pub const EXPIRED: &str =
+    "The time to sign this ended at {time}. Nothing was signed. Open it again from the Menu.";
 /// The title of the choice of the reason of a keep.
 pub const KEEP_CHOOSE: &str = "Keep it as it is: choose the reason";
 /// Go back without choosing a reason.
@@ -137,16 +156,19 @@ pub const ACCEPTED_AS_IS: &str = "I checked the server and accept it as it is (a
 /// The keys of the choice of the reason.
 pub const KEYS_CHOOSE: &str = "Up/Down Choose  Enter Go on  q Back";
 /// The first of two signatures of a keep was taken.
-pub const KEEP_SIGNED_FIRST: &str = "Signed (1 of 2). A second person must sign within 10 minutes: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason.";
+pub const KEEP_SIGNED_FIRST: &str = "Signed (1 of 2). A second person must sign before the time below: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason.";
 /// The time left for the second signature.
-pub const KEEP_TIME_LEFT: &str = "Time left: {min} minutes (until {time}).";
+pub const KEEP_TIME_LEFT: &str = "Time left: {min} min (until {time}).";
 /// `keep_awaits_second`: the first person chose the other reason.
 pub const KEEP_OTHER_REASON: &str = "The first person signed with the other reason. Nothing was changed. If you agree with it, go back and choose that reason.";
 /// The second signature of a keep with the key of the first.
-pub const KEEP_SAME_KEY: &str = "The first signature was made with this key. The second person must sign with another key. Nothing was changed.";
+pub const KEEP_SAME_KEY: &str = "This key already made the first signature. A second person must sign with their own key. Nothing was changed.";
 
 /// The event of a rollback signed on this screen.
 pub const EV_ROLLBACK: &str = "rollback signed on this screen";
+/// The event of a rollback signed on this screen that the executor
+/// refused.
+pub const EV_ROLLBACK_REFUSED: &str = "rollback refused";
 /// The event of a keep signed on this screen.
 pub const EV_KEPT: &str = "keep signed on this screen";
 
@@ -170,7 +192,6 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.sign_changed", CHANGED),
     ("dash.sign_too_old", TOO_OLD),
     ("dash.passphrase", PASSPHRASE),
-    ("dash.back_dashboard", BACK),
     ("dash.rb_wait_title", WAIT_TITLE),
     ("dash.rb_elapsed", ELAPSED),
     ("dash.rb_first", ROLLBACK_FIRST),
@@ -190,6 +211,13 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.keep_time_left", KEEP_TIME_LEFT),
     ("dash.keep_other_reason", KEEP_OTHER_REASON),
     ("dash.keep_same_key", KEEP_SAME_KEY),
+    ("dash.rolled_here_stop", ROLLED_HERE_STOP),
+    ("dash.rb_state_now", STATE_NOW),
+    ("dash.sign_expired", EXPIRED),
+    ("dash.rb_ask", ROLLBACK_ASK),
+    ("dash.keep_ask", KEEP_ASK),
+    ("dash.not_rolled_back", NOT_ROLLED_BACK),
+    ("dash.not_kept", NOT_KEPT),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -265,11 +293,39 @@ pub struct Parts {
     pub not_after: String,
 }
 
+/// A plan's state and reason, as one `status` answer gave them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Now {
+    /// Its state.
+    pub state: State,
+    /// Its reason, if any.
+    pub reason: Option<String>,
+}
+
+/// How a rollback from this screen ended, for the Menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rolled {
+    /// Nothing was signed or sent.
+    NotSent,
+    /// The executor answered, and the plan is not in `needs_attention`.
+    Answered,
+    /// The executor answered: the plan is in `needs_attention`. The Menu
+    /// offers the rollback again (a new signature), under
+    /// [`ROLLED_HERE_STOP`].
+    Stopped,
+    /// The executor refused it: nothing changed. The Menu offers the
+    /// rollback again (a new signature).
+    Refused,
+    /// No answer was seen (the wait was closed, or the answer did not
+    /// come): the Menu does not offer it again ([`ROLLED_HERE`]).
+    NoAnswer,
+}
+
 /// What [`Signer::act_sign_send`] did.
 #[derive(Debug)]
 pub enum Sent {
-    /// A rollback was signed and is being sent: its answer, or the error
-    /// line, when it comes.
+    /// A rollback was signed and its request written in full: its
+    /// answer, or the error line, when it comes.
     Rollback(Receiver<Result<RolledBackByHand, String>>),
     /// A keep was signed and sent: the executor's answer.
     Keep(KeptByHand),
@@ -294,8 +350,9 @@ pub trait Signer {
     fn parts<'a>(&self, a: &'a Self::Act) -> &'a Parts;
 
     /// Right before the question: from one `status`, whether the plan of
-    /// `a` is still in a state the action takes, under the same hash.
-    fn still(&mut self, a: &Self::Act) -> Result<(), Reopen>;
+    /// `a` is still in a state the action takes, under the same hash; if
+    /// so, its state and reason in that answer.
+    fn still(&mut self, a: &Self::Act) -> Result<Now, Reopen>;
 
     /// Whether [`super::approve::OPEN_FOR`] passed since the record of
     /// `a` was received, by either clock of the deciding part.
@@ -305,8 +362,9 @@ pub trait Signer {
     fn act_can_ask(&mut self, kind: Kind) -> Result<(), String>;
 
     /// Sign the record of `a` and send the request of the command, when
-    /// `drawn` is the check value of that record. A rollback's answer is
-    /// awaited in the background.
+    /// `drawn` is the check value of that record. A rollback's request is
+    /// written in full before this returns; only its answer is awaited
+    /// in the background.
     fn act_sign_send(&mut self, a: Self::Act, drawn: &CheckValue) -> Result<Sent, String>;
 }
 
@@ -322,7 +380,7 @@ impl Signer for super::approve::ReadOnly {
     fn parts<'a>(&self, a: &'a Self::Act) -> &'a Parts {
         match *a {}
     }
-    fn still(&mut self, a: &Self::Act) -> Result<(), Reopen> {
+    fn still(&mut self, a: &Self::Act) -> Result<Now, Reopen> {
         match *a {}
     }
     fn act_too_old(&self, a: &Self::Act) -> bool {
@@ -378,6 +436,34 @@ pub struct Clock<'a> {
     pub lang: Lang,
     /// The clock the wait is measured by.
     pub now: &'a mut dyn FnMut() -> Instant,
+    /// The system time in seconds since the epoch (`None` when it cannot
+    /// be read), against the record's `not_after`.
+    pub wall: fn() -> Option<i64>,
+}
+
+/// Whether the record's `not_after` passed at the system time `now`: a
+/// `not_after` that does not parse has passed; an unknown time is left
+/// to the executor, which checks it too.
+pub fn expired(not_after: &str, now: Option<i64>) -> bool {
+    match (pezate_ipc::utc::parse(not_after), now) {
+        (None, _) => true,
+        (Some(end), Some(now)) => now >= end,
+        (Some(_), None) => false,
+    }
+}
+
+/// The line before the question of a rollback of a plan in
+/// `needs_attention` ([`STATE_NOW`]); none for another state or a keep.
+pub fn state_now_line(kind: Kind, now: &Now, lang: Lang) -> Option<String> {
+    (kind == Kind::Rollback && now.state == State::NeedsAttention).then(|| {
+        pezate_i18n::subst(
+            t(lang, STATE_NOW),
+            &[
+                ("state", &ident(&crate::status::state_name(now.state))),
+                ("reason", &ident(now.reason.as_deref().unwrap_or("-"))),
+            ],
+        )
+    })
 }
 
 fn is_back(k: &Key) -> bool {
@@ -443,12 +529,10 @@ fn write_lines<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The end of the line form: [`BACK`], one line read and dropped, the
-/// full screen again.
-fn finish<D: Device>(mut lent: Lent<D>, lang: Lang) -> io::Result<Term<D>> {
-    lent.write_line(&Text::own(t(lang, BACK)))?;
-    let _ = lent.wait_enter();
-    lent.take_back()
+/// The end of the line form, as an approval's
+/// ([`super::approve::BACK`]).
+fn finish<D: Device>(lent: Lent<D>, lang: Lang) -> io::Result<Term<D>> {
+    super::approve::finish(lent, lang)
 }
 
 /// Whether the error line `e` is the executor's refusal with `code`.
@@ -587,16 +671,17 @@ fn read_to_end<D: Device>(
     }
 }
 
-/// Roll back `plan_id` on `term` (see the module).
+/// Roll back `plan_id` on `term` (see the module); how it ended, for the
+/// Menu.
 pub fn rollback<D: Device, S: Signer>(
     term: Term<D>,
     dec: &mut S,
     plan_id: &str,
     clock: Clock<'_>,
-) -> io::Result<(Term<D>, Outcome)> {
+) -> io::Result<(Term<D>, Outcome, Rolled)> {
     let a = match dec.rollback_prepare(plan_id) {
         Ok(a) => a,
-        Err(e) => return Ok((term, Outcome::Notice(lines_of(&e)))),
+        Err(e) => return Ok((term, Outcome::Notice(lines_of(&e)), Rolled::NotSent)),
     };
     signed(term, dec, a, plan_id, clock)
 }
@@ -622,7 +707,7 @@ pub fn keep<D: Device, S: Signer>(
             return Ok((term, Outcome::Notice(lines)));
         }
     };
-    signed(term, dec, a, plan_id, clock)
+    signed(term, dec, a, plan_id, clock).map(|(term, out, _)| (term, out))
 }
 
 fn reopen(r: Reopen, lang: Lang) -> Outcome {
@@ -643,61 +728,87 @@ fn signed<D: Device, S: Signer>(
     a: S::Act,
     plan_id: &str,
     clock: Clock<'_>,
-) -> io::Result<(Term<D>, Outcome)> {
-    let Clock { lang, now } = clock;
+) -> io::Result<(Term<D>, Outcome, Rolled)> {
+    let Clock { lang, now, wall } = clock;
+    let not_sent = |term: Term<D>, out: Outcome| -> io::Result<(Term<D>, Outcome, Rolled)> {
+        Ok((term, out, Rolled::NotSent))
+    };
     let opened = now();
     let parts = dec.parts(&a).clone();
     let too_long = |e: &str| Outcome::Notice(lines_of(e));
     let Some(screen) = screen_of(&parts, lang) else {
-        return Ok((term, too_long("refusing to continue: review_refused")));
+        return not_sent(term, too_long("refusing to continue: review_refused"));
     };
     let Some(review) = review_of(&screen, parts.check.clone()) else {
-        return Ok((term, too_long("refusing to continue: review_refused")));
+        return not_sent(term, too_long("refusing to continue: review_refused"));
     };
     let keys = match parts.kind {
         Kind::Rollback => t(lang, KEYS_ROLLBACK),
         Kind::Keep => t(lang, KEYS_KEEP),
     };
     let read = match read_to_end(&mut term, &review, &plan_title(plan_id), keys, lang)? {
-        Read::Back => return Ok((term, Outcome::Back)),
+        Read::Back => return not_sent(term, Outcome::Back),
         Read::Go(read) => read,
     };
     let old = |now: &mut dyn FnMut() -> Instant, dec: &S, a: &S::Act| {
         now().saturating_duration_since(opened) >= super::approve::OPEN_FOR || dec.act_too_old(a)
     };
     if old(now, dec, &a) {
-        return Ok((term, reopen(Reopen::TooOld, lang)));
+        return not_sent(term, reopen(Reopen::TooOld, lang));
     }
-    if let Err(r) = dec.still(&a) {
-        return Ok((term, reopen(r, lang)));
-    }
+    let state = match dec.still(&a) {
+        Ok(n) => n,
+        Err(r) => return not_sent(term, reopen(r, lang)),
+    };
+    let expired_line =
+        || pezate_i18n::subst(t(lang, EXPIRED), &[("time", &ident(&parts.not_after))]);
+    let done = |lent: Lent<D>, lang: Lang| -> io::Result<(Term<D>, Outcome, Rolled)> {
+        Ok((
+            finish(lent, lang)?,
+            Outcome::Done { event: None },
+            Rolled::NotSent,
+        ))
+    };
     // From here the terminal is in line form: no key reader exists.
     let mut lent = term.hand_back()?;
     write_lines(&mut lent, &parts.confirm)?;
+    if let Some(l) = state_now_line(parts.kind, &state, lang) {
+        write_lines(&mut lent, &l)?;
+    }
     if let Err(e) = dec.act_can_ask(parts.kind) {
         write_lines(&mut lent, &e)?;
-        return Ok((finish(lent, lang)?, Outcome::Done { event: None }));
+        return done(lent, lang);
     }
     if parts.kind == Kind::Keep && parts.first_signer.as_deref() == Some(&parts.fingerprint) {
         write_lines(&mut lent, t(lang, KEEP_SAME_KEY))?;
-        return Ok((finish(lent, lang)?, Outcome::Done { event: None }));
+        return done(lent, lang);
+    }
+    // The record is good for less time than the screen waits
+    // ([`super::approve::OPEN_FOR`]): past its `not_after`, no question.
+    if expired(&parts.not_after, wall()) {
+        write_lines(&mut lent, &expired_line())?;
+        return done(lent, lang);
     }
     let (ask, no) = match parts.kind {
         Kind::Rollback => (ROLLBACK_ASK, NOT_ROLLED_BACK),
         Kind::Keep => (KEEP_ASK, NOT_KEPT),
     };
-    let yes = lent.confirm(ask);
+    let yes = lent.confirm(t(lang, ask));
     let confirmed = match Confirm::new(&review, read, yes) {
         Ok(c) if c.question() == QuestionKind::ApproveStage1 => c,
         _ => {
-            write_lines(&mut lent, no)?;
-            return Ok((finish(lent, lang)?, Outcome::Done { event: None }));
+            write_lines(&mut lent, t(lang, no))?;
+            return done(lent, lang);
         }
     };
     // The time the answer took counts too.
     if old(now, dec, &a) {
         write_lines(&mut lent, t(lang, TOO_OLD))?;
-        return Ok((finish(lent, lang)?, Outcome::Done { event: None }));
+        return done(lent, lang);
+    }
+    if expired(&parts.not_after, wall()) {
+        write_lines(&mut lent, &expired_line())?;
+        return done(lent, lang);
     }
     write_lines(&mut lent, t(lang, PASSPHRASE))?;
     match dec.act_sign_send(a, confirmed.check()) {
@@ -706,27 +817,28 @@ fn signed<D: Device, S: Signer>(
                 write_lines(&mut lent, t(lang, KEEP_SAME_KEY))?;
             }
             write_lines(&mut lent, &e)?;
-            Ok((finish(lent, lang)?, Outcome::Done { event: None }))
+            done(lent, lang)
         }
         Ok(Sent::Keep(k)) => {
-            let text = keep_result(&k, &parts.not_after, crate::status::now(), lang);
+            let text = keep_result(&k, &parts.not_after, wall(), lang);
             write_lines(&mut lent, &text.join("\n"))?;
             Ok((
                 finish(lent, lang)?,
                 Outcome::Done {
                     event: Some(EV_KEPT),
                 },
+                Rolled::NotSent,
             ))
         }
         Ok(Sent::Rollback(rx)) => {
             let term = lent.take_back()?;
-            let term = wait(term, plan_id, &rx, lang, now)?;
-            Ok((
-                term,
-                Outcome::Done {
-                    event: Some(EV_ROLLBACK),
-                },
-            ))
+            let (term, rolled) = wait(term, plan_id, &rx, lang, now)?;
+            let event = if rolled == Rolled::Refused {
+                EV_ROLLBACK_REFUSED
+            } else {
+                EV_ROLLBACK
+            };
+            Ok((term, Outcome::Done { event: Some(event) }, rolled))
         }
     }
 }
@@ -783,22 +895,37 @@ pub fn rollback_end(got: &Result<RolledBackByHand, String>, lang: Lang) -> Vec<S
     out
 }
 
+/// How the answer `got` of a rollback ended it, for the Menu.
+pub fn rolled_of(got: &Result<RolledBackByHand, String>) -> Rolled {
+    match got {
+        Ok(r) if r.state == State::NeedsAttention => Rolled::Stopped,
+        Ok(_) => Rolled::Answered,
+        Err(e) if e.starts_with("executor refused: ") => Rolled::Refused,
+        Err(_) => Rolled::NoAnswer,
+    }
+}
+
 /// The wait after a rollback was signed (see the module): until its
-/// answer, then its end until Enter; `q` closes it at any time.
+/// answer, then its end until Enter; `q` closes it at any time. How it
+/// ended: [`Rolled::NoAnswer`] when it was closed before the answer.
 fn wait<D: Device>(
     mut term: Term<D>,
     plan_id: &str,
     rx: &Receiver<Result<RolledBackByHand, String>>,
     lang: Lang,
     now: &mut dyn FnMut() -> Instant,
-) -> io::Result<Term<D>> {
+) -> io::Result<(Term<D>, Rolled)> {
     let sent = now();
     let mut end: Option<Vec<String>> = None;
+    let mut rolled = Rolled::NoAnswer;
     let title = plan_title(plan_id);
     loop {
         if end.is_none() {
             end = match rx.try_recv() {
-                Ok(got) => Some(rollback_end(&got, lang)),
+                Ok(got) => {
+                    rolled = rolled_of(&got);
+                    Some(rollback_end(&got, lang))
+                }
                 Err(TryRecvError::Empty) => None,
                 Err(TryRecvError::Disconnected) => {
                     Some(rollback_end(&Err("no answer".into()), lang))
@@ -806,7 +933,7 @@ fn wait<D: Device>(
             };
         }
         let Some(size) = term.size() else {
-            return Ok(term);
+            return Ok((term, rolled));
         };
         let (cols, rows) = (usize::from(size.cols), usize::from(size.rows));
         let at = now();
@@ -830,10 +957,10 @@ fn wait<D: Device>(
             None => Some(Duration::from_secs(elapsed.as_secs() + 1).saturating_sub(elapsed)),
         };
         match term.next_event(timeout)? {
-            Event::Closed => return Ok(term),
-            Event::Key(Key::Ctrl('c' | 'z' | '\\')) => return Ok(term),
-            Event::Key(Key::Enter) if end.is_some() => return Ok(term),
-            Event::Key(Key::Char('q') | Key::Esc) if end.is_none() => return Ok(term),
+            Event::Closed => return Ok((term, rolled)),
+            Event::Key(Key::Ctrl('c' | 'z' | '\\')) => return Ok((term, rolled)),
+            Event::Key(Key::Enter) if end.is_some() => return Ok((term, rolled)),
+            Event::Key(Key::Char('q') | Key::Esc) if end.is_none() => return Ok((term, rolled)),
             _ => {}
         }
     }

@@ -16,14 +16,18 @@
 //!   in line form, after the terminal was given back, through
 //!   [`pezate_term::Lent::confirm`] (what was typed before the question
 //!   is dropped; only `y`, `Y` or `yes` is a yes, Enter alone is no).
-//!   On a yes, what `pezate pause` sends, once; the line it prints.
+//!   On a yes, what `pezate pause` sends, once; the line it prints
+//!   (`Paused.` in the display language, [`PAUSED`]).
 //! - `Resume` (only while paused): who paused and since when, or the
 //!   code the executor paused itself with, then `Resume? [y/N]` in the
-//!   same way; on a yes, what `pezate resume` sends (no signature). A
+//!   same way (the question says that approved plans can start); on a
+//!   yes, what `pezate resume` sends (no signature), and [`RESUMED`]. A
 //!   refusal with `host_blocked` lists the plans that hold the host
 //!   ([`blocked_plans`]), and each listed plan can be opened.
-//! - `Look for updates now`: what `pezate check` sends, at once (it
-//!   only brings forward what the timers do); the result on a page.
+//! - `Look for updates now`: [`CHECK_ASK`] in the same way; on a yes,
+//!   what `pezate check` sends (it only brings forward what the timers
+//!   do), once, and its result; any other answer sends nothing
+//!   ([`NOT_STARTED`]).
 //! - `All plans`: the text of `pezate list` for the same `list` answer
 //!   the panes were drawn from ([`all_plans`]); no request.
 //! - `Programs found by the scan`, `Check the audit log`, `Show the
@@ -40,9 +44,12 @@
 //! and one the last `status` says may be kept has `Keep it as it is`
 //! (both signed, [`super::signed`]); a plan being rolled back has no
 //! entry, only [`ROLLING_BACK`], and one rolled back from this screen is
-//! not offered a rollback again; every plan has `Show the planner's
+//! not offered a rollback again unless its answer was seen (then
+//! [`super::signed::ROLLED_HERE_STOP`] over it after an end in
+//! `needs_attention`); every plan has `Show the planner's
 //! record`. The Menu ends with [`SETUP_LINE`]: the screen
-//! never raises its rights.
+//! never raises its rights. When a new read takes away the chosen
+//! entry, the choice falls on `All plans`, which sends nothing.
 //!
 //! Every value shown (plan ids, states, codes, user names, the texts of
 //! the commands) has been escaped by the command line's functions, and
@@ -106,11 +113,19 @@ pub const PAUSED_BY: &str = "Paused by {who} since {time}.";
 /// The executor paused itself.
 pub const PAUSED_ITSELF: &str = "pezate paused itself ({code}). Find out why before you resume.";
 /// The question of a resume.
-pub const RESUME_ASK: &str = "Resume?";
+pub const RESUME_ASK: &str = "Resume? Approved plans can start right away.";
 /// The answer to the resume was not yes.
 pub const NOT_RESUMED_ANSWER: &str = "not resumed";
 /// A resume refused with `host_blocked`, before the plans it names.
 pub const NOT_RESUMED: &str = "Not resumed. These plans need a person first:";
+/// The question of a check.
+pub const CHECK_ASK: &str = "Look for updates now? pezate downloads the security data and scans this server in the background.";
+/// The answer to the check was not yes.
+pub const NOT_STARTED: &str = "not started";
+/// The line of `pezate pause` once the executor paused.
+pub const PAUSED: &str = "Paused.";
+/// The line of `pezate resume` once the executor resumed.
+pub const RESUMED: &str = "Resumed.";
 /// The start of the fetcher and the scanner was asked for.
 pub const STARTED: &str = "Started. The download and the scan run in the background; a new plan, if any, appears here by itself.";
 /// `check_rate_limited`.
@@ -163,6 +178,10 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.filter_one", FILTER_ONE),
     ("dash.checking", CHECKING),
     ("dash.planner_root", PLANNER_ROOT),
+    ("dash.check_ask", CHECK_ASK),
+    ("dash.not_started_answer", NOT_STARTED),
+    ("dash.paused_done", PAUSED),
+    ("dash.resumed_done", RESUMED),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -284,9 +303,13 @@ pub struct Chosen {
     /// Whether that read says it may be kept as it is
     /// ([`super::signed::keepable`]).
     pub keepable: bool,
-    /// Whether a rollback of it was signed on this screen: it is not
-    /// offered again.
+    /// Whether a rollback of it was signed on this screen and its answer
+    /// was not seen: it is not offered again.
     pub rolled_here: bool,
+    /// Whether a rollback of it signed on this screen ended in
+    /// `needs_attention`: [`super::signed::ROLLED_HERE_STOP`] is said over
+    /// the entry.
+    pub stopped_here: bool,
 }
 
 /// The Menu: its plan, its entries and the one chosen.
@@ -344,13 +367,16 @@ impl Menu {
     }
 
     /// New entries after a read: the same entry stays chosen when it
-    /// is still offered.
+    /// is still offered; otherwise `All plans` (always offered, and it
+    /// sends nothing), never another command.
     pub fn refresh(&mut self, plan: Option<Chosen>, items: Vec<Item>) {
         let was = self.chosen();
         self.plan = plan;
         self.items = items;
+        let find = |x: Item| self.items.iter().position(|i| *i == x);
         self.at = was
-            .and_then(|w| self.items.iter().position(|i| *i == w))
+            .and_then(find)
+            .or_else(|| find(Item::AllPlans))
             .unwrap_or(0)
             .min(self.items.len().saturating_sub(1));
     }
@@ -365,16 +391,41 @@ impl Menu {
         };
     }
 
-    /// The Menu's lines in `lang`, and the line of the chosen entry.
-    pub fn lines(&self, lang: Lang) -> (Vec<Text>, usize) {
+    /// The Menu's lines in `lang`, folded at `width` columns, and the
+    /// line of the chosen entry.
+    pub fn lines(&self, lang: Lang, width: usize) -> (Vec<Text>, usize) {
         let mut out = Vec::new();
         let mut chosen = 0;
+        let said = |out: &mut Vec<Text>, line: &str| {
+            for l in Text::own(line).wrap(width.saturating_sub(2).max(1)) {
+                out.push(Text::own(&format!("  {}", l.as_str())));
+            }
+        };
         let mut entry = |out: &mut Vec<Text>, i: usize, item: Item| {
             let mark = if i == self.at { "> " } else { "  " };
             if i == self.at {
                 chosen = out.len();
             }
-            out.push(Text::own(&format!("{mark}{}", t(lang, item.text()))));
+            let stop = self.plan.as_ref().is_some_and(|p| {
+                item == Item::Rollback && p.stopped_here && p.state == State::NeedsAttention
+            });
+            if stop {
+                said(out, super::signed::t(lang, super::signed::ROLLED_HERE_STOP));
+                if i == self.at {
+                    chosen = out.len();
+                }
+            }
+            for (n, l) in Text::own(&format!("{mark}{}", t(lang, item.text())))
+                .wrap(width.max(3))
+                .into_iter()
+                .enumerate()
+            {
+                out.push(if n == 0 {
+                    l
+                } else {
+                    Text::own(&format!("  {}", l.as_str()))
+                });
+            }
         };
         if let Some(p) = &self.plan {
             out.push(Text::own(&pezate_i18n::subst(
@@ -390,10 +441,10 @@ impl Menu {
                 }
             }
             if p.state == State::RollingBack {
-                out.push(Text::own(&format!("  {}", t(lang, ROLLING_BACK))));
+                said(&mut out, t(lang, ROLLING_BACK));
             } else if p.rolled_here {
                 if let Some(l) = super::signed::rolled_here_line(p.state, lang) {
-                    out.push(Text::own(&format!("  {l}")));
+                    said(&mut out, &l);
                 }
             }
         }
@@ -404,7 +455,7 @@ impl Menu {
             }
         }
         out.push(Text::own(""));
-        out.push(Text::own(t(lang, SETUP_LINE)));
+        out.extend(Text::own(t(lang, SETUP_LINE)).wrap(width.max(1)));
         (out, chosen)
     }
 }
@@ -444,10 +495,41 @@ pub fn pause<D: Device, C: Commands>(
         write_folded(&mut lent, t(lang, NOT_PAUSED))?;
     } else {
         match cmd.pause() {
-            Ok(line) | Err(line) => write_folded(&mut lent, &line)?,
+            Ok(line) => write_folded(&mut lent, done_line(&line, PAUSED, lang))?,
+            Err(line) => write_folded(&mut lent, &line)?,
         }
     }
     Ok((super::approve::finish(lent, lang)?, Ended::Back))
+}
+
+/// The line of a command that did what was asked: `known` (its line on
+/// the command line) in `lang`, or `line` as it came when it is another.
+fn done_line<'a>(line: &'a str, known: &'static str, lang: Lang) -> &'a str {
+    if line == known {
+        t(lang, known)
+    } else {
+        line
+    }
+}
+
+/// Check (see the module): the terminal given back, then [`CHECK_ASK`];
+/// on a yes, one [`Commands::check`] and its lines ([`check_lines`]);
+/// any other answer, [`NOT_STARTED`] and nothing sent. The texts in
+/// `lang`.
+pub fn check<D: Device, C: Commands>(
+    term: Term<D>,
+    cmd: &mut C,
+    lang: Lang,
+) -> io::Result<Term<D>> {
+    let mut lent = term.hand_back()?;
+    if !lent.confirm(t(lang, CHECK_ASK)) {
+        write_folded(&mut lent, t(lang, NOT_STARTED))?;
+    } else {
+        for l in check_lines(&cmd.check(lang), lang) {
+            write_folded(&mut lent, &l)?;
+        }
+    }
+    super::approve::finish(lent, lang)
 }
 
 /// The lines before the question of a resume, from the last `status`
@@ -498,7 +580,7 @@ pub fn resume<D: Device, C: Commands>(
         write_folded(&mut lent, t(lang, NOT_RESUMED_ANSWER))?;
     } else {
         match cmd.resume() {
-            Ok(line) => write_folded(&mut lent, &line)?,
+            Ok(line) => write_folded(&mut lent, done_line(&line, RESUMED, lang))?,
             Err(e) => match blocked_plans(&e) {
                 Some(parts) => {
                     write_folded(&mut lent, t(lang, NOT_RESUMED))?;

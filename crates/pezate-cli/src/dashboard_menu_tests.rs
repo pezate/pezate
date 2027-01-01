@@ -122,7 +122,7 @@ impl crate::dashboard::signed::Signer for Cmds {
     fn parts<'a>(&self, _: &'a ()) -> &'a crate::dashboard::signed::Parts {
         panic!("no record")
     }
-    fn still(&mut self, _: &()) -> Result<(), Reopen> {
+    fn still(&mut self, _: &()) -> Result<crate::dashboard::signed::Now, Reopen> {
         panic!("no record")
     }
     fn act_too_old(&self, _: &()) -> bool {
@@ -260,7 +260,7 @@ fn the_whole_menu_fits_80x24_in_english_and_japanese() {
         (
             Lang::Ja,
             &japanese,
-            "\u{4e0a}\u{4e0b} \u{9078}\u{3076}  Enter \u{958b}\u{304f}  q \u{623b}\u{308b}  ? \u{30d8}\u{30eb}\u{30d7}",
+            "Up/Down \u{9078}\u{3076}  Enter \u{958b}\u{304f}  q \u{623b}\u{308b}  ? \u{30d8}\u{30eb}\u{30d7}",
             "\u{30e1}\u{30cb}\u{30e5}\u{30fc}",
         ),
     ] {
@@ -366,6 +366,67 @@ fn the_entries_follow_the_plan_and_the_pause() {
     let (mut app, _) = app_after(vec![Ok(two_plans())], Local::default());
     app.open_menu();
     assert_eq!(items(&app).1, [Item::AllPlans]);
+}
+
+/// When a new read takes away the chosen entry, the choice falls on
+/// All plans (which sends nothing), never on another command; an entry
+/// still offered stays chosen.
+#[test]
+fn a_gone_entry_leaves_the_choice_on_all_plans() {
+    let chosen = |state: State| menu::Chosen {
+        plan_id: ID_A.to_string(),
+        state,
+        plan_hash: "h".into(),
+        keepable: false,
+        rolled_here: false,
+        stopped_here: false,
+    };
+    let p = chosen(State::Pending);
+    let mut m = menu::Menu::new(Some(p.clone()), menu::items(Some(&p), Some(false), true));
+    // Reject chosen; the plan is approved elsewhere: Reject goes.
+    m.step(true);
+    assert_eq!(m.chosen(), Some(Item::Reject));
+    let v = chosen(State::Verifying);
+    m.refresh(Some(v.clone()), menu::items(Some(&v), Some(false), true));
+    assert_eq!(m.chosen(), Some(Item::AllPlans));
+    // Pause chosen; paused elsewhere: Resume is offered in its place,
+    // and is not chosen.
+    let mut m = menu::Menu::new(None, menu::items(None, Some(false), true));
+    assert_eq!(m.chosen(), Some(Item::Pause));
+    m.refresh(None, menu::items(None, Some(true), true));
+    assert_eq!(m.chosen(), Some(Item::AllPlans));
+    // Roll back chosen; the plan is gone from the list.
+    let mut m = menu::Menu::new(Some(v.clone()), menu::items(Some(&v), Some(false), true));
+    assert_eq!(m.chosen(), Some(Item::Rollback));
+    m.refresh(None, menu::items(None, Some(false), true));
+    assert_eq!(m.chosen(), Some(Item::AllPlans));
+    // Still offered: it stays chosen, wherever it now is.
+    let mut m = menu::Menu::new(Some(v.clone()), menu::items(Some(&v), Some(false), true));
+    m.step(true);
+    m.step(true);
+    assert_eq!(m.chosen(), Some(Item::Pause));
+    m.refresh(None, menu::items(None, Some(false), true));
+    assert_eq!(m.chosen(), Some(Item::Pause));
+    // Through the screen: the Menu open on Pause, then a read that says
+    // paused.
+    let mut app = menu_app(two_plans(), Lang::En);
+    app.key(Key::BackTab);
+    app.open_menu();
+    let Screen::Menu(m) = &app.screen else {
+        panic!("no menu")
+    };
+    assert_eq!(m.chosen(), Some(Item::Pause));
+    let mut s = two_plans();
+    s.paused = true;
+    let mut fake = Fake::one(s);
+    app.model.update(read(&mut fake), &fake);
+    app.after_read();
+    let Screen::Menu(m) = &app.screen else {
+        panic!("no menu")
+    };
+    assert_eq!(m.chosen(), Some(Item::AllPlans));
+    assert_eq!(app.key(Key::Enter), Action::None);
+    assert!(matches!(app.screen, Screen::View(_)));
 }
 
 /// No key of the panes pauses, resumes, checks or runs anything: those
@@ -514,7 +575,9 @@ fn resume_asks_a_yes_and_no_signature() {
     let by = all
         .find("Paused by alice since 2027-01-15T07:30:00Z.\n")
         .unwrap();
-    let ask = all.find("Resume? [y/N] ").unwrap();
+    let ask = all
+        .find("Resume? Approved plans can start right away. [y/N] ")
+        .unwrap();
     assert!(by < ask, "{all}");
     assert!(all[ask..].contains("Resumed.\n"), "{all}");
     // The executor paused itself: its code, as it gave it.
@@ -586,42 +649,57 @@ fn a_blocked_resume_lists_the_plans_to_open() {
     );
 }
 
-/// Check from the Flow pane (its second entry).
-fn check_with(cmds: &mut Cmds) -> Tty {
-    let tty = Tty::new(BIG, script(&[BACK_TAB, b"m", DOWN, ENTER, b"q", b"q"]));
-    go_with(&tty, &mut Fake::one(two_plans()), cmds, Lang::En);
+/// Check from the Flow pane (its second entry), answering `answer`.
+fn check_with(cmds: &mut Cmds, answer: &[u8], lang: Lang) -> Tty {
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
+    steps.extend(typed(answer));
+    steps.extend(typed(b"\n"));
+    steps.extend(key(b"q"));
+    let tty = Tty::new(BIG, steps);
+    let mut fake = Fake::one(two_plans());
+    go_with(&tty, &mut fake, cmds, lang);
+    assert!(not_reads(&fake).is_empty(), "{:?}", fake.requests);
     tty
 }
 
-/// Criterion 75: check is run at once, once, and says it started; a
-/// refusal for the 10 minutes says so with the executor's code; another
-/// refusal is shown as the command shows it.
+/// Criterion 75: check asks a yes first, as pause and resume do; only a
+/// yes runs it, once, and it says it started; a refusal for the 10
+/// minutes says so with the executor's code; another refusal is shown
+/// as the command shows it. Any other answer sends nothing.
 #[test]
-fn check_is_sent_at_once_and_says_started() {
+fn check_is_sent_once_and_only_after_a_yes() {
+    let ask = "Look for updates now? pezate downloads the security data and scans this server in the background. [y/N] ";
+    for answer in [&b"\n"[..], b"n\n", b"no\n", b"yy\n"] {
+        let mut cmds = Cmds::new();
+        let tty = check_with(&mut cmds, answer, Lang::En);
+        assert!(cmds.calls.is_empty(), "{answer:?}: {:?}", cmds.calls);
+        let all = out(&tty);
+        let at = all.find(ask).unwrap_or_else(|| panic!("{all}"));
+        assert!(all[at..].contains("[y/N] not started\n"), "{all}");
+        assert!(!all.contains("Started."), "{all}");
+    }
     let mut cmds = Cmds::new();
-    let tty = check_with(&mut cmds);
+    let tty = check_with(&mut cmds, b"y\n", Lang::En);
     assert_eq!(cmds.calls, ["check"]);
-    let page = pages(&tty, "Look for updates now")[0].join("\n");
+    let all = out(&tty);
+    let at = all.find(ask).unwrap();
+    assert!(all[at..].contains(&folded(menu::STARTED)), "{all}");
     assert!(
-        page.contains("| Started. The download and the scan run in the background;"),
-        "{page}"
-    );
-    assert!(
-        page.contains("Asked systemd to start pezate-fetch.service."),
-        "{page}"
+        all[at..].contains("Asked systemd to start pezate-fetch.service.\n"),
+        "{all}"
     );
     let mut cmds = Cmds::new();
     cmds.check =
         Err("executor refused: check_rate_limited (at most one check in 10 minutes)".into());
-    let tty = check_with(&mut cmds);
-    let page = pages(&tty, "Look for updates now")[0].join("\n");
+    let tty = check_with(&mut cmds, b"y\n", Lang::En);
+    let all = out(&tty);
     assert!(
-        page.contains("| Not started: this runs at most once in 10 minutes. Try again later."),
-        "{page}"
+        all.contains("[y/N] Not started: this runs at most once in 10 minutes. Try again later.\n"),
+        "{all}"
     );
     assert!(
-        page.contains("executor refused: check_rate_limited"),
-        "{page}"
+        all.contains("executor refused: check_rate_limited"),
+        "{all}"
     );
     let lines = menu::check_lines(
         &Err("executor refused: check_timer_disabled (pezate-fetch.timer is disabled)".into()),
@@ -630,6 +708,66 @@ fn check_is_sent_at_once_and_says_started() {
     assert_eq!(
         lines,
         ["executor refused: check_timer_disabled (pezate-fetch.timer is disabled)"]
+    );
+    // Japanese: the question and the words of a no.
+    let mut cmds = Cmds::new();
+    let tty = check_with(&mut cmds, b"n\n", Lang::Ja);
+    assert!(cmds.calls.is_empty());
+    let all = out(&tty);
+    assert!(all.contains("\u{4eca}\u{3059}\u{3050}\u{66f4}\u{65b0}\u{3092}\u{63a2}\u{3057}\u{307e}\u{3059}\u{304b}? pezate \u{304c}\u{30bb}\u{30ad}\u{30e5}\u{30ea}\u{30c6}\u{30a3}\u{60c5}\u{5831}\u{3092}\u{30c0}\u{30a6}\u{30f3}\u{30ed}\u{30fc}\u{30c9}\u{3057}\u{3001}\u{3053}\u{306e}\u{30b5}\u{30fc}\u{30d0}\u{30fc}\u{3092}\u{88cf}\u{3067}\u{8d70}\u{67fb}\u{3057}\u{307e}\u{3059}\u{3002} [y/N] "), "{all}");
+    assert!(
+        all.contains("[y/N] \u{59cb}\u{3081}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\n"),
+        "{all}"
+    );
+}
+
+/// A yes typed before the question of check is not its answer.
+#[test]
+fn a_yes_typed_ahead_does_not_check() {
+    let mut steps = script(&[BACK_TAB, b"m", DOWN]);
+    steps.extend(key(b"\ry\n"));
+    steps.extend(typed(b"\n"));
+    steps.extend(key(b"q"));
+    let tty = Tty::new(BIG, steps);
+    let mut cmds = Cmds::new();
+    go_with(&tty, &mut Fake::one(two_plans()), &mut cmds, Lang::En);
+    assert!(cmds.calls.is_empty(), "{:?}", cmds.calls);
+}
+
+/// The lines of pause and resume that did what was asked are in the
+/// display language; the command line's words stay as they are.
+#[test]
+fn paused_and_resumed_are_in_the_display_language() {
+    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    steps.extend(typed(b"y\n"));
+    steps.extend(typed(b"\n"));
+    steps.extend(key(b"q"));
+    let tty = Tty::new(BIG, steps);
+    let mut cmds = Cmds::new();
+    go_with(&tty, &mut Fake::one(two_plans()), &mut cmds, Lang::Ja);
+    assert_eq!(cmds.calls, ["pause"]);
+    let all = out(&tty);
+    assert!(all.contains("[y/N] \u{65b0}\u{3057}\u{3044}\u{8a08}\u{753b}\u{3092}\u{6b62}\u{3081}\u{307e}\u{3057}\u{305f}\u{3002}\n"), "{all}");
+    assert!(!all.contains("Paused."), "{all}");
+    assert_eq!(
+        menu::t(Lang::Ja, menu::RESUMED),
+        "\u{518d}\u{958b}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}"
+    );
+    assert_eq!(menu::t(Lang::En, menu::PAUSED), "Paused.");
+    assert_eq!(menu::t(Lang::En, menu::RESUMED), "Resumed.");
+    // Another line of the command is shown as it came.
+    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    steps.extend(typed(b"y\n"));
+    steps.extend(typed(b"\n"));
+    steps.extend(key(b"q"));
+    let tty = Tty::new(BIG, steps);
+    let mut cmds = Cmds::new();
+    cmds.pause = Ok("Already paused.".into());
+    go_with(&tty, &mut Fake::one(two_plans()), &mut cmds, Lang::Ja);
+    assert!(
+        out(&tty).contains("[y/N] Already paused.\n"),
+        "{}",
+        out(&tty)
     );
 }
 
@@ -867,7 +1005,7 @@ fn the_menu_texts_are_in_the_tables() {
     for (english, japanese) in [
         (
             menu::PAUSE_ABOUT,
-            "\u{518d}\u{958b}\u{3059}\u{308b}\u{307e}\u{3067}\u{3001}\u{627f}\u{8a8d}\u{6e08}\u{307f}\u{306e}\u{8a08}\u{753b}\u{306f}\u{59cb}\u{307e}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}\u{3059}\u{3067}\u{306b}\u{52d5}\u{3044}\u{3066}\u{3044}\u{308b}\u{8a08}\u{753b}\u{306f}\u{6b62}\u{307e}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}\u{5065}\u{5eb7}\u{78ba}\u{8a8d}\u{306b}\u{5931}\u{6557}\u{3059}\u{308c}\u{3070}\u{3001}\u{3044}\u{3064}\u{3082}\u{3069}\u{304a}\u{308a}\u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{3057}\u{307e}\u{3059}\u{3002}",
+            "\u{518d}\u{958b}\u{3059}\u{308b}\u{307e}\u{3067}\u{3001}\u{627f}\u{8a8d}\u{6e08}\u{307f}\u{306e}\u{8a08}\u{753b}\u{306f}\u{59cb}\u{307e}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}\u{3059}\u{3067}\u{306b}\u{52d5}\u{3044}\u{3066}\u{3044}\u{308b}\u{8a08}\u{753b}\u{306f}\u{6b62}\u{307e}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}\u{30d8}\u{30eb}\u{30b9}\u{30c1}\u{30a7}\u{30c3}\u{30af}\u{306b}\u{5931}\u{6557}\u{3059}\u{308c}\u{3070}\u{3001}\u{3044}\u{3064}\u{3082}\u{3069}\u{304a}\u{308a}\u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{3057}\u{307e}\u{3059}\u{3002}",
         ),
         (menu::PAUSE_ASK, "\u{65b0}\u{3057}\u{3044}\u{8a08}\u{753b}\u{3092}\u{6b62}\u{3081}\u{307e}\u{3059}\u{304b}?"),
         (
@@ -971,28 +1109,84 @@ fn rollback_and_keep_are_offered_by_what_status_says() {
         panic!("no menu")
     };
     assert!(!m.items.contains(&Item::Keep));
-    // Rolled back from this screen: no second rollback, the state said.
+    // Rolled back from this screen, no answer seen: no second rollback,
+    // the state said (folded in the Menu).
+    let menu_after = |rolled: crate::dashboard::signed::Rolled| {
+        let mut p = real_plan(ID_C, State::NeedsAttention, "1 package: curl");
+        p.reason = Some(b.to_string());
+        let mut app = menu_app(status(vec![p], &[]), Lang::En);
+        app.after_rollback(ID_C, rolled);
+        app.after_decision(
+            ID_C,
+            crate::dashboard::approve::Outcome::Done {
+                event: Some(crate::dashboard::signed::EV_ROLLBACK),
+            },
+        );
+        app.key(Key::Tab);
+        app.open_menu();
+        let Screen::Menu(m) = &app.screen else {
+            panic!("no menu")
+        };
+        let items = m.items.clone();
+        let (rows, cursor) = app.render(BIG, Some(T0));
+        (items, pane_rows(&rows, "Menu"), cursor)
+    };
+    use crate::dashboard::signed::Rolled;
+    let (items, body, _) = menu_after(Rolled::NoAnswer);
+    assert!(!items.contains(&Item::Rollback));
+    let said = body.join(" ");
+    assert!(
+        said.contains("You signed a rollback of this plan here. Its state now: needs_attention."),
+        "{body:#?}"
+    );
+    assert!(
+        said.contains("To sign again, close and reopen the dashboard."),
+        "{body:#?}"
+    );
+    for r in &body {
+        assert!(pezate_i18n::width(r) <= 76, "{r}");
+    }
+    // It ended in needs_attention: offered again, under the line that
+    // says to look first; the cursor is on the entry, not on that line.
+    let (items, body, cursor) = menu_after(Rolled::Stopped);
+    assert_eq!(items[0], Item::Rollback);
+    let at = body
+        .iter()
+        .position(|r| r == "> Roll back this plan")
+        .unwrap_or_else(|| panic!("{body:#?}"));
+    assert!(
+        body[1].starts_with("  The rollback signed here did not complete."),
+        "{body:#?}"
+    );
+    assert!(at >= 2, "{body:#?}");
+    assert_eq!(
+        body[1..at]
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        crate::dashboard::signed::ROLLED_HERE_STOP
+    );
+    assert_eq!(cursor, Some((u16::try_from(1 + at).unwrap(), 2)));
+    // Refused (nothing changed): offered again, no line over it.
+    let (items, body, _) = menu_after(Rolled::Refused);
+    assert_eq!(items[0], Item::Rollback);
+    assert_eq!(body[1], "> Roll back this plan");
+    assert!(!body.join(" ").contains("did not complete"), "{body:#?}");
+    // A later try with no answer seen takes the line away with the
+    // entry.
     let mut p = real_plan(ID_C, State::NeedsAttention, "1 package: curl");
     p.reason = Some(b.to_string());
     let mut app = menu_app(status(vec![p], &[]), Lang::En);
-    app.after_decision(
-        ID_C,
-        crate::dashboard::approve::Outcome::Done {
-            event: Some(crate::dashboard::signed::EV_ROLLBACK),
-        },
-    );
+    app.after_rollback(ID_C, Rolled::Stopped);
+    app.after_rollback(ID_C, Rolled::NoAnswer);
     app.key(Key::Tab);
     app.open_menu();
-    let Screen::Menu(m) = &app.screen else {
-        panic!("no menu")
-    };
-    assert!(!m.items.contains(&Item::Rollback));
     let (rows, _) = app.render(BIG, Some(T0));
     let body = pane_rows(&rows, "Menu");
+    assert!(!body.join(" ").contains("did not complete"), "{body:#?}");
     assert!(
-        body.contains(
-            &"  A rollback was signed on this screen; state now: needs_attention.".to_string()
-        ),
+        !body.contains(&"> Roll back this plan".to_string()),
         "{body:#?}"
     );
     // The Menu's entries in Japanese.

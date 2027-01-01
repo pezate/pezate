@@ -396,17 +396,6 @@ where
     call_peer_with(socket, req, wait_notice(req))
 }
 
-/// [`call`] without the line [`wait_notice`] writes to standard error
-/// while a slow answer is awaited: for the full screen of `pezate
-/// dashboard`, which says the wait itself. The same request bytes and
-/// the same timeouts.
-fn call_quiet<T>(socket: &std::path::Path, req: &AdminRequest) -> Result<T, String>
-where
-    T: for<'de> serde::Deserialize<'de>,
-{
-    call_peer_with(socket, req, None).map(|(v, _)| v)
-}
-
 /// [`call_peer`] with `notice` in place of [`wait_notice`].
 fn call_peer_with<T>(
     socket: &std::path::Path,
@@ -426,17 +415,65 @@ where
     let wrote = s.write_all(&line);
     let _ = s.shutdown(std::net::Shutdown::Write);
     let read = read_reply(&s, read_timeout(req), notice, &mut std::io::stderr());
+    reply_of(wrote.is_ok(), read).map(|v| (v, peer))
+}
+
+/// The answer of one request from what was read, `wrote` telling
+/// whether all its bytes were written (see [`call_peer_with`]).
+fn reply_of<T>(wrote: bool, read: Result<Vec<u8>, String>) -> Result<T, String>
+where
+    T: for<'de> serde::Deserialize<'de>,
+{
     let buf = match (wrote, read) {
-        (Ok(()), r) => r?,
-        (Err(_), Ok(b)) if !b.is_empty() => b,
-        (Err(_), _) => return Err("write failed".into()),
+        (true, r) => r?,
+        (false, Ok(b)) if !b.is_empty() => b,
+        (false, _) => return Err("write failed".into()),
     };
     let r: Response<T> = pezate_ipc::parse_response(&buf).map_err(|e| e.code().to_string())?;
     match (r.result, r.error) {
-        (Some(v), _) => Ok((v, peer)),
+        (Some(v), _) => Ok(v),
         (None, Some(e)) => Err(pezate_cli::refusal::refusal_line(&e)),
         (None, None) => Err("empty response".into()),
     }
+}
+
+/// [`call`] for the rollback of `pezate dashboard`: without the line
+/// [`wait_notice`] writes to standard error (the full screen says the
+/// wait itself), and with its answer awaited in the background, given
+/// through `advice` to the receiver. The same request bytes and the same
+/// timeouts. The connection is made and every byte
+/// of the request is written on this thread, so that once this returns
+/// `Ok` the request is with the executor whatever becomes of this
+/// process; only the reading of the answer is left to a thread. A
+/// connection that cannot be made is the error (through `advice`), and
+/// nothing was sent. A write that failed has its
+/// answer (or `write failed`) read here, before this returns.
+fn call_then_await<T>(
+    socket: &std::path::Path,
+    req: &AdminRequest,
+    advice: fn(String) -> String,
+) -> Result<std::sync::mpsc::Receiver<Result<T, String>>, String>
+where
+    T: for<'de> serde::Deserialize<'de> + Send + 'static,
+{
+    let line = pezate_ipc::encode_request(req).map_err(|e| e.code().to_string())?;
+    let mut s = UnixStream::connect(socket).map_err(|e| advice(connect_error(socket, &e)))?;
+    let wrote = s.write_all(&line).is_ok();
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let timeout = read_timeout(req);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let read = move || {
+        reply_of(wrote, read_reply(&s, timeout, None, &mut std::io::sink())).map_err(advice)
+    };
+    if wrote {
+        // The executor goes on whether or not the answer is read.
+        std::thread::spawn(move || {
+            let _ = tx.send(read());
+        });
+    } else {
+        let _ = tx.send(read());
+    }
+    Ok(rx)
 }
 
 /// Read a file step's current content with this user's permissions, for the
@@ -2204,6 +2241,49 @@ mod tests {
                 assert_ne!(super::exit_status(&a, e), 4, "{cmd:?} {e}");
             }
         }
+    }
+
+    /// The dashboard's rollback: every byte of the request is written
+    /// before `call_then_await` returns (the executor has it whatever
+    /// becomes of this process); only the answer comes later, through
+    /// the receiver, with the advice applied. No connection: an error
+    /// at once, nothing sent.
+    #[test]
+    fn the_dashboard_rollback_is_written_before_the_wait() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("pezate-cli-await-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("admin.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let req = pezate_ipc::AdminRequest::Pause {};
+        let rx =
+            super::call_then_await::<pezate_ipc::Empty>(&sock, &req, |e| format!("{e}\nadvice"))
+                .unwrap();
+        // Not one byte was read yet: the whole request, and the end of
+        // the writing side, are already there.
+        let (mut s, _) = l.accept().unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        assert_eq!(got, pezate_ipc::encode_request(&req).unwrap());
+        assert!(rx.try_recv().is_err());
+        let line = br#"{"v":1,"ok":false,"error":{"code":"executor_busy","detail":"try again"}}"#;
+        s.write_all(line).unwrap();
+        s.write_all(b"\n").unwrap();
+        drop(s);
+        let answer = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        assert_eq!(
+            answer.unwrap_err(),
+            "executor refused: executor_busy (try again)\nadvice"
+        );
+        drop(l);
+        let _ = std::fs::remove_dir_all(&dir);
+        let none = std::path::Path::new("/nonexistent/x.sock");
+        let e = super::call_then_await::<pezate_ipc::Empty>(none, &req, |e| format!("{e}\nadvice"))
+            .unwrap_err();
+        assert!(e.ends_with("\nadvice"), "{e}");
     }
 
     /// Live, over a real socket that answers like a full executor: the
@@ -4203,7 +4283,15 @@ mod tests {
         // Being rolled back, or under another hash: opened again.
         assert_eq!(d.still(&act), Err(Reopen::Changed));
         assert_eq!(d.still(&act), Err(Reopen::Changed));
-        assert_eq!(d.still(&act), Ok(()));
+        // The state and reason of that answer, for the line before the
+        // question.
+        assert_eq!(
+            d.still(&act),
+            Ok(pezate_cli::dashboard::signed::Now {
+                state: State::Done,
+                reason: Some(String::new()),
+            })
+        );
         // What was drawn must be this record.
         let other = pezate_review::CheckValue::approval(&hash, ID_B).unwrap();
         let act2 = d.rollback_prepare("pp-7");
@@ -4298,7 +4386,13 @@ mod tests {
         );
         assert_eq!(d.still(&act), Err(Reopen::Changed));
         assert_eq!(d.still(&act), Err(Reopen::Changed));
-        assert_eq!(d.still(&act), Ok(()));
+        assert_eq!(
+            d.still(&act),
+            Ok(pezate_cli::dashboard::signed::Now {
+                state: State::NeedsAttention,
+                reason: Some(b.to_string()),
+            })
+        );
         let got = match d.act_sign_send(act, &p.check).unwrap() {
             Sent::Keep(got) => Some(got),
             Sent::Rollback(_) => None,
