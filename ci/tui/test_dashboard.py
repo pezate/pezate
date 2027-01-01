@@ -91,6 +91,12 @@ OPEN_APPROVE = "To read it in full and approve it, leave this screen and type:"
 OPEN_SECOND = ("It waits for its second stage. The command below shows only the "
                "marked steps, one at a time; any answer other than yes rejects the "
                "whole plan. To go on, leave this screen and type:")
+# With approvals offered on the screen (dashboard.rs OPEN_KEYS and
+# OPEN_MENU): an open plan points to the keys or the Menu, no line to
+# type.
+OPEN_KEYS = "Press a to read it in full and approve it, or x to reject it."
+OPEN_MENU = ("It waits for its second approval. Press q, then m, and choose Second "
+             "approval. To reject it, choose Reject there.")
 L_TYPE = "To approve one, type the line under it:"
 NO_COMMAND = "pezate: no command"
 NOT_CURRENT = "(not current)"
@@ -534,9 +540,9 @@ class Dashboard(unittest.TestCase):
         if ids:
             before_open = self.relay.ops().count("status")
             key(p, KEY_ENTER)
-            p.wait_screen(OPEN_APPROVE)
+            p.wait_screen(OPEN_KEYS)
             opened = self.relay.ops().count("status")
-            self.assertIn("pezate approve " + ids[0], p.screen().text())
+            self.assertNotIn("pezate approve " + ids[0], p.screen().text())
             key(p, b"q")
             p.wait_screen(KEYS_MAIN)
         key(p, b"r")
@@ -667,7 +673,7 @@ class Dashboard(unittest.TestCase):
             # Now and then open the waiting procedure and go back.
             if ids and n % 6 == 0:
                 key(p, KEY_ENTER)
-                p.wait_screen(OPEN_APPROVE)
+                p.wait_screen(OPEN_KEYS)
                 key(p, b"q")
                 p.wait_screen(KEYS_MAIN)
             n += 1
@@ -972,8 +978,9 @@ class Dashboard(unittest.TestCase):
         _, rows = pane(panes(p.screen().lines())[0], "Waiting for approval (1)")
         self.assertNotIn(ID_B, "\n".join(rows))
         key(p, KEY_ENTER)
-        p.wait_screen(OPEN_APPROVE)
-        self.assertIn("pezate approve " + ID_C, p.screen().text())
+        p.wait_screen(OPEN_KEYS)
+        self.assertIn("Procedure " + ID_C, p.screen().text())
+        self.assertNotIn("pezate approve " + ID_C, p.screen().text())
         key(p, b"q")
         p.wait_screen(KEYS_MAIN)
         key(p, b"q")
@@ -1010,12 +1017,13 @@ class Dashboard(unittest.TestCase):
         p = self.start()
         p.wait_screen(ID_A)
         key(p, KEY_ENTER)
-        p.wait_screen(OPEN_APPROVE)
+        p.wait_screen(OPEN_KEYS)
         settle(p, 0.5)
         lines = [l.strip("| ").rstrip("|").rstrip() for l in p.screen().lines()]
         self.assertEqual(lines[1], "Packages: " + LONG_SUMMARY, lines)
-        at = lines.index(OPEN_APPROVE)
-        self.assertEqual(lines[at + 1].strip(), "pezate approve " + ID_A, lines)
+        self.assertIn(OPEN_KEYS, lines)
+        self.assertNotIn(OPEN_APPROVE, lines)
+        self.assertFalse([l for l in lines if l.strip().startswith("pezate approve")], lines)
         key(p, b"q")
         p.wait_screen(KEYS_MAIN)
         key(p, b"j")
@@ -1027,12 +1035,13 @@ class Dashboard(unittest.TestCase):
         lines = [l.strip("| ").rstrip("|").rstrip() for l in p.screen().lines()]
         self.assertEqual(lines[1], "Packages: " + SHORT_SUMMARY, lines)
         self.assertNotIn("in full", text)
-        joined = " ".join(l.strip() for l in lines if l.strip())
-        self.assertIn(OPEN_SECOND, joined, text)
+        # Without spaces: a line broken to fit may lose the space where
+        # it broke.
+        joined = "".join("".join(l.strip() for l in lines if l.strip()).split()).replace("~", "")
+        self.assertIn("".join(OPEN_MENU.split()), joined, text)
+        self.assertNotIn("".join(OPEN_SECOND.split()), joined, text)
         typed = [i for i, l in enumerate(lines) if l.strip().startswith("pezate approve")]
-        self.assertTrue(typed, text)
-        self.assertGreater(joined.index(" ".join(lines[typed[0]].split())),
-                           joined.index(OPEN_SECOND), text)
+        self.assertFalse(typed, text)
         key(p, b"q")
         p.wait_screen(KEYS_MAIN)
         key(p, b"q")

@@ -134,14 +134,14 @@ JA_KEYS = {
     "back": "dash.back",
     "keys_main": "dash.keys_main",
     "waiting": "dash.t_waiting",
-    "open_approve": "dash.open_approve",
+    "open_keys": "dash.open_keys",
     "keys_open": "dash.keys_open",
 }
 # The same texts in English, as the checks below use them.
 EN = {
     "keys_main": td.KEYS_MAIN,
     "waiting": "Waiting for approval (",
-    "open_approve": td.OPEN_APPROVE,
+    "open_keys": td.OPEN_KEYS,
     "keys_open": KEYS_OPEN,
 }
 # A hash no plan of the run has, for the plan that changes.
@@ -269,11 +269,13 @@ class Base(unittest.TestCase):
         else:
             self.fail("%s is not in the Waiting for approval pane" % plan_id)
         td.key(p, td.KEY_ENTER)
-        p.wait_screen(t["open_approve"])
+        # The screen offers approvals: the open plan points to a and x,
+        # not to a line to type.
+        p.wait_screen(t["open_keys"])
         # The page is drawn top down: let its last line (the keys) be
         # drawn too before it is read.
         td.settle(p, 0.5)
-        self.assertIn("pezate approve " + plan_id, p.screen().text())
+        self.assertNotIn("pezate approve " + plan_id, p.screen().text())
 
     def bottom(self, p):
         return p.screen().lines()[-1]

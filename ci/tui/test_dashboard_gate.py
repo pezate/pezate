@@ -17,9 +17,9 @@ pseudo-terminal (tui_drive.py), inside a disposable test VM only:
   screen or any program it starts, nothing below the approving user's
   home and below /etc/pezate changes, and the programs started are
   pezate, setpriv, ssh-keygen, busctl and systemctl only. Once the plan
-  waits for its second stage the screen shows the line of `pezate
-  approve --dangerous` and `a` sends nothing: the second approval is not
-  given from the screen.
+  waits for its second stage the open plan points to Second approval in
+  the Menu (no line to type), and `a` and `x` send nothing there: the
+  second approval is given from the Menu only.
 
 What the runner does before the run, inside the VM, as root (steps 1
 to 4 of test_dashboard_approve.py, with plans of their own):
@@ -280,8 +280,8 @@ class Gate(ta.Base):
         ops_after_approve = list(self.relay.ops())
         second = after == "awaiting_second"
         if second:
-            # Waiting for its second stage: the screen shows the line to
-            # type, and neither `a` nor `x` sends anything.
+            # Waiting for its second stage: the open plan points to the
+            # Menu, and neither `a` nor `x` sends anything.
             td.settle(p, 2.5)
             p.wait_screen(td.KEYS_MAIN)
             for _ in range(12):
@@ -291,10 +291,15 @@ class Gate(ta.Base):
                 td.key(p, b"j")
                 td.settle(p, 0.3)
             td.key(p, td.KEY_ENTER)
-            p.wait_screen(td.OPEN_SECOND[:60])
+            p.wait_screen(td.OPEN_MENU[:40])
             td.settle(p, 0.5)
             text = squeezed(p.screen().text())
-            self.assertIn(squeezed("pezate approve --dangerous " + APPROVE_PLAN), text)
+            # The rows inside the frame, one after the other (the text
+            # is broken over rows to fit).
+            inside = squeezed("".join(l[2:].rstrip("|") for l in p.screen().lines()
+                                      if l.startswith("| ")))
+            self.assertIn(squeezed(td.OPEN_MENU), inside.replace("~", ""))
+            self.assertNotIn(squeezed("pezate approve --dangerous " + APPROVE_PLAN), text)
             self.assertNotIn(ta.KEYS_OPEN, p.screen().text())
             at = len(p.out)
             for k in (b"a", b"G", b"a", b"x", td.KEY_ENTER):
@@ -350,6 +355,8 @@ class GateTexts(unittest.TestCase):
         src = self.read("crates", "pezate-cli", "src", "dashboard.rs")
         self.assertIn('"    pezate approve --dangerous {id}"', src)
         self.assertIn(td.OPEN_SECOND[:60], re.sub(r'"\s*\n\s*"', "", src))
+        self.assertIn('"' + td.OPEN_MENU + '"', src)
+        self.assertIn('"' + td.OPEN_KEYS + '"', src)
 
     def test_a_trace_with_a_write_is_found(self):
         tdir = tempfile.mkdtemp(prefix="pezate-gate-unit-")

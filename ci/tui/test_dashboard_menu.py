@@ -98,6 +98,9 @@ T_ALL_PLANS = "All plans ({n})"
 FILTER_ALL = "State: all but superseded and expired (f chooses a state)"
 FILTER_ONE = "State: {state} (f chooses another)"
 CHECKING = "Checking..."
+# An open plan waiting for its first approval, when the screen offers
+# approvals (dashboard.rs OPEN_KEYS).
+OPEN_KEYS = "Press a to read it in full and approve it, or x to reject it."
 PLANNER_ROOT = ("Only root can read the planner's record: its files belong to the "
                 "planner's user, mode 0600. This screen does not run sudo. To read "
                 "it, leave this screen and type:")
@@ -534,7 +537,11 @@ class Menu(Base):
         td.settle(p, 0.5)
         self.assertIn("> " + parts[0], inner_rows(p.screen()))
         td.key(p, td.KEY_ENTER)
-        p.wait_screen("pezate approve " + real)
+        # The screen offers approvals: the open plan points to a and x,
+        # not to a line to type.
+        p.wait_screen(OPEN_KEYS)
+        self.assertIn("Procedure " + real, p.screen().text())
+        self.assertNotIn("pezate approve " + real, p.screen().text())
         self.leave(p)
         self.assertEqual(self.relay.ops().count("resume"), 1)
 
@@ -801,6 +808,8 @@ class Texts(unittest.TestCase):
         for code, label in AUDIT_LABELS.items():
             self.assertIn('%d => "%s"' % (code, label), src)
         self.assertIn('format!("    sudo pezate audit --planner {}"', src)
+        dash = self.source("pezate-cli", "src", "dashboard.rs")
+        self.assertIn('"' + OPEN_KEYS + '"', dash)
 
     def test_the_key_line_and_the_command_lines_are_those_of_the_source(self):
         dash = self.source("pezate-cli", "src", "dashboard.rs")
