@@ -40,6 +40,7 @@
   },
   "approve_screen_contains": [
     "Reference: the planner's explanation (written by AI, not checked by pezate)",
+    "Lines that start with AI> were written by the AI; pezate has not checked them.",
     "\\u{001B}[2J",
     "\\u{009B}31m",
     "\\u{202E}gnp.exe\\u{202C}",

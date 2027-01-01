@@ -15,6 +15,9 @@
         "show-text:not-planned-before-ai",
         "show-text:not-planned-no-ai-text",
         "show-text:ai-text-shown",
+        "show-text:ai-notes=1",
+        "show-text:ai-note-under-heading",
+        "show-text:ai-note-before-ai-lines",
         "show-json:warning=affected_not_planned",
         "show-json:not-planned-total=1",
         "show-json:not-planned-pkg=scenario-synth-b:1",
@@ -81,6 +84,7 @@
     "  scenario-synth-b  open CVEs: 1",
     "The full list is in the planner's audit log (event affected_not_planned). As root: grep affected_not_planned /var/lib/pezate/audit.jsonl",
     "== Reference: the planner's explanation (written by AI, not checked by pezate) ==",
+    "Lines that start with AI> were written by the AI; pezate has not checked them.",
     "AI-TEXT-CANARY-D1"
   ],
   "approve_screen_absent": [

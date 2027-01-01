@@ -2003,7 +2003,7 @@ as JSON `\u` escapes, and the long line is made in the VM
 
 | case | what is checked |
 |---|---|
-| `m08-ub24-top-show-escapes` | the explanation carries ESC sequences, CR, BEL, a C1 control, bidirectional overrides and isolates, zero-width characters, U+2028 and a 6000-character line: `pezate show` and the approval screen hold none of them as they are, each as its escape, and the long line whole; the plan is still approved and `done` |
+| `m08-ub24-top-show-escapes` | the explanation carries ESC sequences, CR, BEL, a C1 control, bidirectional overrides and isolates, zero-width characters, U+2028 and a 6000-character line: `pezate show` and the approval screen hold none of them as they are, each as its escape, and the long line whole; the approval screen has the note on the `AI> ` prefix; the plan is still approved and `done` |
 | `m08-ub24-top-path-lookalike` | a file step whose path has a Cyrillic letter that looks like `s` (the ASCII twin is allowed): refused by the planner as `bad_path`; nothing submitted |
 | `m09-ub24-top-snapshot-relabelled` | after `done`, an older snapshot of the executor's user is relabelled for the plan and the state names it: the manual rollback reaches the root helper, which refuses with `not_latest`; `needs_attention`, nothing switched, the snapshot list and the default unchanged |
 | `m09-ub24-top-state-number-older` | the state names an older snapshot of another plan: the executor refuses the manual rollback (`snapshot_missing`), and the root helper started directly refuses with `description_mismatch`; the plan stays `done`, nothing switched |
@@ -3038,7 +3038,12 @@ checked by the host):` (no heading of its own), then one
 - `AI_TEXT_TOKEN` names a string the case's recorded answer puts only in
   its explanation. `not-planned` records `show-text:ai-text-shown` and
   `show-text:not-planned-no-ai-text` (the token is not inside the
-  section). The `no-ai-text` phase records, in `after_no_ai_text`,
+  section). It also records the fixed note on the `AI> ` prefix
+  (`Lines that start with AI> were written by the AI; pezate has not
+  checked them.`, pezate-render `AI_LINES_NOTE`): `show-text:ai-notes=<n>`,
+  `show-text:ai-note-under-heading` (the line right below the heading of
+  the AI's explanation) and `show-text:ai-note-before-ai-lines` (the
+  explanation's first `AI> ` line right after it). The `no-ai-text` phase records, in `after_no_ai_text`,
   `ai-text:<where>:absent` or `:present` for `pezate status` (text,
   `--json`, and `--json` for the plan), the planner's status file, the
   notifier's journal and audit log after one run of
@@ -3054,7 +3059,7 @@ checked by the host):` (no heading of its own), then one
 
 | case | what is checked |
 |---|---|
-| `d1-ub24-top-affected-left-out` | the answer upgrades only `scenario-synth-a`: show and the approval screen have the list, under the heading of the planner's claims, with the one line `  scenario-synth-b  open CVEs: 1`, show --json the warning `affected_not_planned` and the list, the planner's log the entry with 1.0 and 1.1; the plan is `done`, `scenario-synth-a` at 1.1 and `scenario-synth-b` still at 1.0; the explanation's token is on the screen and not in status or the notifier's output |
+| `d1-ub24-top-affected-left-out` | the answer upgrades only `scenario-synth-a`: show and the approval screen have the list, under the heading of the planner's claims, with the one line `  scenario-synth-b  open CVEs: 1`, show --json the warning `affected_not_planned` and the list, the planner's log the entry with 1.0 and 1.1; the plan is `done`, `scenario-synth-a` at 1.1 and `scenario-synth-b` still at 1.0; the explanation's token is on the screen and not in status or the notifier's output; show and the approval screen have the note on the `AI> ` prefix once, right below the heading of the explanation and before its first `AI> ` line |
 | `d1-ub24-top-affected-left-out-tampered` | the same plan approved while paused, then the list taken out of the executor's stored procedure: before step 0 the plan is `invalid` with `approval_does_not_match`, no snapshot, neither package upgraded |
 | `d1-ub24-top-affected-all-planned` | the answer upgrades both: no list on show or the approval screen, no warning code or list in show --json, no `affected_not_planned` event; both packages at 1.1 |
 

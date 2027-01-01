@@ -13876,6 +13876,14 @@ PY
 #                                        (or there is none)
 #   show-text:not-planned-no-ai-text     AI_TEXT_TOKEN is not in it
 #   show-text:ai-text-shown              AI_TEXT_TOKEN is on the screen
+#   show-text:ai-notes=<n>               lines that are the fixed note on
+#                                        the AI> prefix (pezate-render
+#                                        ai.rs AI_LINES_NOTE)
+#   show-text:ai-note-under-heading      the note is the line right below
+#                                        the heading of the AI's
+#                                        explanation
+#   show-text:ai-note-before-ai-lines    and the line after the note
+#                                        starts with "AI> "
 #   show-json:warning=<code>             each code in warnings
 #   show-json:not-planned-total=<n>      affected_not_planned.total
 #   show-json:not-planned-pkg=<name>:<n> each listed name and open_cves
@@ -13913,6 +13921,8 @@ WHERE = ("The full list is in the planner's audit log (event affected_not_planne
 CLAIMS = "== Claims from the planner (checked by the planner only) =="
 CVES = "CVEs the plan says it fixes (checked by the planner, not by the host):"
 AI = "== Reference: the planner's explanation (written by AI, not checked by pezate) =="
+# pezate-render ai.rs AI_LINES_NOTE, once under AI.
+AI_NOTE = "Lines that start with AI> were written by the AI; pezate has not checked them."
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~:_-]{0,127}")
 
 def w(v):
@@ -13928,6 +13938,12 @@ if token and token in text:
     out.append("show-text:ai-text-shown")
 if OLD_HEAD in lines:
     out.append("show-text:not-planned-old-heading")
+out.append("show-text:ai-notes=%d" % lines.count(AI_NOTE))
+ai_at = [k for k, l in enumerate(lines) if l == AI]
+if ai_at and lines[ai_at[0] + 1:ai_at[0] + 2] == [AI_NOTE]:
+    out.append("show-text:ai-note-under-heading")
+    if lines[ai_at[0] + 2:ai_at[0] + 3] and lines[ai_at[0] + 2].startswith("AI> "):
+        out.append("show-text:ai-note-before-ai-lines")
 if not idx:
     out.append("show-text:not-planned-absent")
 else:

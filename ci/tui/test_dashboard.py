@@ -89,6 +89,11 @@ NOT_READ = "STOP The executor could not be read:"
 NEVER_GOOD = "Last good read: none"
 NO_DATA = "- no data"
 DETAILS = "Details: quit and run pezate status"
+# The help on a terminal, where the first approval and the rejection of
+# an open plan are offered: its first line on them takes the place of
+# the line that says the screen only reads.
+HELP_APPROVE = "In an open plan that waits for its first approval"
+HELP_READ_ONLY = "This screen only reads."
 LABELS = ("OK", "WARN", "STOP", "-")
 PARTS = ("Collector", "Planner", "Executor", "Scanner")
 # The names the Notes line gives the planner's two warnings this version
@@ -512,7 +517,8 @@ class Dashboard(unittest.TestCase):
         p = self.start()
         p.wait_screen(KEYS_MAIN)
         key(p, b"?")
-        p.wait_screen("This screen only reads.")
+        p.wait_screen(HELP_APPROVE)
+        self.assertNotIn(HELP_READ_ONLY, p.screen().text())
         key(p, b"q")
         p.wait_screen(KEYS_MAIN)
         if ids:
