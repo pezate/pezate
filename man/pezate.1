@@ -5359,6 +5359,34 @@ Opening a procedure shows
 with its summary first.
 Every value is escaped as the other commands escape it.
 .IP
+The full screen's frame, pane titles, headings, fixed sentences, help,
+lines of keys and Recent events are in the display language; in this
+version that is English or Japanese, and the other languages show the
+English text.
+The display language is English when
+.B LC_ALL
+is exactly
+.B C
+or
+.BR POSIX ;
+otherwise it is the name in
+.I .config/pezate/language
+in your home directory (the file the setup writes), then the locale
+.RB ( LC_ALL ,
+.BR LC_MESSAGES ,
+.BR LANG ;
+UTF\-8 locales only), then English.
+Values stay as they are in every language: IDs, hashes, package and
+unit names, codes, state names, times, commands, the labels
+.BR OK ,
+.B WARN
+and
+.BR STOP ,
+and the key letters.
+In an open plan the text of
+.BR status ,
+the executor's errors and the line form stay in English.
+.IP
 Keys: the line of keys is
 .BR "q Quit  Enter Open  Tab Pane  m Menu  ? Help" .
 .B q
