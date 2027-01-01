@@ -786,10 +786,15 @@ fn reject_of_a_plan_that_changed_is_refused() {
 /// the Japanese ones differ from the English.
 #[test]
 fn the_texts_are_in_the_tables() {
-    // The tables hold the keys of this module and of the dashboard's
-    // line form under the one prefix.
-    let keyed = [KEYED, super::super::KEYED].concat();
-    let verbatim = [VERBATIM, super::super::VERBATIM].concat();
+    // The tables hold the keys of this module, of the dashboard's line
+    // form and of its Menu under the one prefix.
+    let keyed = [KEYED, super::super::KEYED, super::super::menu::KEYED].concat();
+    let verbatim = [
+        VERBATIM,
+        super::super::VERBATIM,
+        super::super::menu::VERBATIM,
+    ]
+    .concat();
     let errors = pezate_i18n::check_keyed("dash.", &keyed, &verbatim);
     assert!(errors.is_empty(), "{errors:#?}");
     for (key, english) in &keyed {

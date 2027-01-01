@@ -26,9 +26,13 @@
 //! plan is read in full on the screen, and the decision is asked in line
 //! form, after the terminal was given back, with the checks, the
 //! question and the signature of `pezate approve` and the request of
-//! `pezate reject`. Everything else that needs root or a signature (the
-//! second stage, rollback, keep) is shown as one line to type after
-//! leaving the screen.
+//! `pezate reject`. The Menu (`m`, [`menu`]) offers, with the same
+//! [`menu::Commands`], `pause` and `resume` (each after a `y` in line
+//! form), `check`, and the views of `list`, `integrity`, `audit` and
+//! `audit --planner`, each with the request and the text of its
+//! command. Everything else that needs root or a signature (the second
+//! stage, rollback, keep) is shown as one line to type after leaving
+//! the screen.
 //!
 //! # Line form or full screen
 //!
@@ -75,10 +79,12 @@
 //! end; `r` reads again now; Tab and Shift+Tab move between the panes;
 //! Up, Down (also `k`, `j`), PgUp, PgDn, Home and End (also `g`, `G`)
 //! move inside the pane; Enter opens the procedure chosen in the Waiting
-//! for approval pane; `?` shows the help. No key changes the state of
-//! anything: in an open procedure waiting for its first approval, `a`
-//! reads it in full and `x` rejects it, and both end in a question in
-//! line form that only `y` answers.
+//! for approval pane or in the Apply and rollback pane; `m` opens the
+//! Menu; `?` shows the help. No key changes the state of anything: in
+//! an open procedure waiting for its first approval, `a` reads it in
+//! full and `x` rejects it, and both end in a question in line form
+//! that only `y` answers; `pause` and `resume` are only in the Menu,
+//! and each ends in such a question too.
 //!
 //! Recent events are only what this screen saw change between two
 //! reads; they are kept in memory and are gone when it ends.
@@ -94,6 +100,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use pezate_i18n::Lang;
 use pezate_ipc::{AdminRequest, ExecStatus, PlanStatus, State};
 use pezate_render::heading as h;
 use pezate_render::ident;
@@ -174,7 +181,7 @@ const T_HELP: &str = "Help";
 const T_PLAN: &str = "Plan {plan_id}";
 const MORE: &str = "more";
 const NOT_CURRENT: &str = "not current";
-const KEYS_MAIN: &str = "q Quit  r Refresh  Enter Open  Tab Next pane  ? Help";
+const KEYS_MAIN: &str = "q Quit  Enter Open  Tab Pane  m Menu  ? Help";
 const KEYS_BACK: &str = "q Back  Up Down PgUp PgDn Scroll  ? Help";
 const UPDATED: &str = "updated {time}";
 const LEGEND: &str = "OK  WARN  STOP  - no data";
@@ -230,8 +237,10 @@ const HELP_LINES: &[&str] = &[
     "  r  Read again now",
     "  Tab, Shift+Tab  Next or previous pane",
     "  Up, Down, PgUp, PgDn, Home, End  Move in the pane",
-    "  Enter  Open the procedure chosen in Waiting for approval",
+    "  Enter  Open the procedure chosen in Waiting for approval or in Apply and rollback",
+    "  m  Menu: what can be done with the chosen plan and with this server",
     "  ?  This help",
+    "In All plans, f chooses the state of the plans listed.",
     "Labels: OK  WARN  STOP  - no data (no value read yet)",
     "The pane in use has > before its title.",
     HELP_READ_ONLY,
@@ -245,11 +254,15 @@ const HELP_LINES: &[&str] = &[
 const HELP_READ_ONLY: &str = "This screen only reads. Approving, rejecting and everything that needs root or a signature is done with the line it shows, typed after you leave the screen.";
 /// The lines of the help in its place when they are.
 const HELP_APPROVE: &[&str] = &[
+    HELP_CONFIRM,
     "In an open plan that waits for its first approval: a reads it in full here, x rejects it.",
     "The approve key works only after the last line of the plan was shown (End and G go there).",
     "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it. Nothing appears while you type.",
     "The second stage, rollback and keep are done with the line shown, typed after you leave the screen.",
 ];
+
+/// The first line of [`HELP_APPROVE`].
+const HELP_CONFIRM: &str = "Nothing is sent until you confirm it. Anything that needs your signature leaves this screen and asks in plain text.";
 
 /// `english` with each `{name}` replaced by its value.
 fn fill(english: &str, values: &[(&str, &str)]) -> String {
@@ -1197,6 +1210,92 @@ enum Screen {
         lines: Vec<Text>,
         top: usize,
     },
+    /// The Menu.
+    Menu(menu::Menu),
+    /// A page the Menu opened.
+    View(View),
+}
+
+/// What a page of the Menu shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ViewKind {
+    /// Lines to read (the text of a command).
+    Text,
+    /// All plans, of every state but those `pezate list` only counts,
+    /// or of the one state chosen; made again at each read.
+    AllPlans(Option<State>),
+    /// Lines naming plans, each to be opened.
+    Pick,
+}
+
+/// A page the Menu opened: its title, the lines that stay at its top,
+/// the lines under them, and for each of those the plan it names.
+#[derive(Debug, Clone)]
+struct View {
+    kind: ViewKind,
+    title: String,
+    pinned: Vec<Text>,
+    lines: Vec<Text>,
+    picks: Vec<Option<String>>,
+    /// The plan chosen, by its id.
+    chosen: Option<String>,
+    top: usize,
+}
+
+impl View {
+    fn text(title: &str, lines: &[String], pinned: usize) -> View {
+        let pinned = pinned.min(lines.len());
+        View {
+            kind: ViewKind::Text,
+            title: title.to_string(),
+            pinned: lines[..pinned].iter().map(|l| Text::own(l)).collect(),
+            lines: lines[pinned..].iter().map(|l| Text::own(l)).collect(),
+            picks: Vec::new(),
+            chosen: None,
+            top: 0,
+        }
+    }
+
+    /// The line of the plan chosen, if any.
+    fn at(&self) -> Option<usize> {
+        let id = self.chosen.as_ref()?;
+        self.picks.iter().position(|p| p.as_ref() == Some(id))
+    }
+
+    /// Choose the first plan when none is chosen (or the one chosen is
+    /// no longer listed).
+    fn settle(&mut self) {
+        if self.at().is_none() {
+            self.chosen = self.picks.iter().flatten().next().cloned();
+        }
+    }
+
+    /// Move the choice by `k` among the lines that name a plan.
+    fn step(&mut self, k: Key, h: usize) {
+        let ids: Vec<(usize, &String)> = self
+            .picks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.as_ref().map(|id| (i, id)))
+            .collect();
+        let Some(last) = ids.len().checked_sub(1) else {
+            return;
+        };
+        let now = self
+            .at()
+            .and_then(|a| ids.iter().position(|(i, _)| *i == a))
+            .unwrap_or(0);
+        let to = match k {
+            Key::Up | Key::Char('k') => now.saturating_sub(1),
+            Key::Down | Key::Char('j') => (now + 1).min(last),
+            Key::PageUp => now.saturating_sub(h.max(1)),
+            Key::PageDown | Key::Char(' ') => (now + h.max(1)).min(last),
+            Key::Home | Key::Char('g') => 0,
+            Key::End | Key::Char('G') => last,
+            _ => now,
+        };
+        self.chosen = Some(ids[to].1.clone());
+    }
 }
 
 /// What a key asks of the loop.
@@ -1215,6 +1314,18 @@ pub enum Action {
     /// Reject this procedure, opened under this plan_hash
     /// ([`approve::reject`]).
     Reject(String, String),
+    /// Pause, after a yes ([`menu::pause`]).
+    Pause,
+    /// Resume, after a yes ([`menu::resume`]).
+    Resume,
+    /// Start the fetcher and the scanner now ([`menu::Commands::check`]).
+    Check,
+    /// Show what `pezate integrity` shows.
+    Integrity,
+    /// Check the audit log, as `pezate audit` does.
+    Audit,
+    /// Show the planner's record of this procedure.
+    Planner(String),
 }
 
 /// The state of the screen: the model, the pane in use, the place in
@@ -1231,6 +1342,9 @@ pub struct App {
     heights: [usize; 5],
     open_height: usize,
     approvals: bool,
+    apply_selected: usize,
+    apply_chosen: Option<String>,
+    lang: Lang,
 }
 
 /// A row of a pane's content: `text` padded to `width` columns.
@@ -1279,7 +1393,134 @@ impl App {
             heights: [1; 5],
             open_height: 1,
             approvals: false,
+            apply_selected: 0,
+            apply_chosen: None,
+            lang: Lang::En,
         }
+    }
+
+    /// Show the texts of the Menu and of its pages in `lang`.
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+
+    /// The procedure chosen in the Apply and rollback pane.
+    pub fn apply_selected(&self) -> Option<String> {
+        self.model
+            .applying()
+            .get(self.apply_selected)
+            .map(|p| p.plan_id.clone())
+    }
+
+    /// Whether the Menu is open.
+    pub fn menu_open(&self) -> bool {
+        matches!(self.screen, Screen::Menu(_))
+    }
+
+    /// The plan `id` as the Menu is about it, from the last read.
+    fn chosen_of(&self, id: &str) -> Option<menu::Chosen> {
+        let p = self.model.plans().iter().find(|p| p.plan_id == id)?;
+        Some(menu::Chosen {
+            plan_id: p.plan_id.clone(),
+            state: st::shown_state(p, self.model.local.now),
+            plan_hash: p.plan_hash.clone(),
+        })
+    }
+
+    /// The entries of the Menu about `plan`, now.
+    fn menu_items(&self, plan: Option<&menu::Chosen>) -> Vec<menu::Item> {
+        let paused = self.model.good.as_ref().map(|(s, _)| s.paused);
+        menu::items(plan, paused, self.approvals)
+    }
+
+    /// Open the Menu, about the plan chosen in the pane in use. Nothing
+    /// is sent.
+    pub fn open_menu(&mut self) {
+        let id = match self.focus {
+            Pane::Waiting => self.selected(),
+            Pane::Apply => self.apply_selected(),
+            _ => None,
+        };
+        let plan = id.and_then(|id| self.chosen_of(&id));
+        let items = self.menu_items(plan.as_ref());
+        self.screen = Screen::Menu(menu::Menu::new(plan, items));
+    }
+
+    /// Back to the panes.
+    pub fn back_to_main(&mut self) {
+        self.screen = Screen::Main;
+    }
+
+    /// Show a page of lines the Menu opened, the first `pinned` of them
+    /// kept at its top.
+    pub fn show_text(&mut self, title: &str, lines: &[String], pinned: usize) {
+        self.screen = Screen::View(View::text(title, lines, pinned));
+    }
+
+    /// Show All plans.
+    fn show_all_plans(&mut self, filter: Option<State>, chosen: Option<String>) {
+        let mut v = View::text("", &[], 0);
+        v.kind = ViewKind::AllPlans(filter);
+        v.chosen = chosen;
+        self.screen = Screen::View(v);
+        self.make_all_plans();
+    }
+
+    /// Make All plans again from the last read.
+    fn make_all_plans(&mut self) {
+        let Screen::View(v) = &self.screen else {
+            return;
+        };
+        let ViewKind::AllPlans(filter) = v.kind else {
+            return;
+        };
+        let (title, lines, picks) =
+            menu::all_plans(self.model.plans(), filter, self.model.local.now, self.lang);
+        if let Screen::View(v) = &mut self.screen {
+            v.title = title;
+            v.lines = lines.iter().map(|l| Text::own(l)).collect();
+            v.picks = picks;
+            v.settle();
+        }
+    }
+
+    /// After a resume from the Menu: back to the panes, or, when the
+    /// executor refused it because plans hold the host, the list of
+    /// those plans, each listed one to be opened.
+    pub fn after_resume(&mut self, ended: menu::Ended) {
+        let menu::Ended::Blocked(parts) = ended else {
+            self.screen = Screen::Main;
+            return;
+        };
+        let ids = self.model.plan_ids();
+        let mut v = View::text(
+            menu::t(self.lang, menu::RESUME),
+            &[menu::t(self.lang, menu::NOT_RESUMED).to_string()],
+            1,
+        );
+        v.kind = ViewKind::Pick;
+        for p in &parts {
+            let first = p.split(' ').next().unwrap_or("");
+            v.picks.push(
+                ids.iter()
+                    .find(|id| ident(id) == first && !first.is_empty())
+                    .cloned(),
+            );
+            v.lines.push(Text::own(p));
+        }
+        v.settle();
+        self.screen = Screen::View(v);
+    }
+
+    /// The lines before the question of a resume, from the last read.
+    pub fn paused_lines(&self) -> Vec<String> {
+        let Some((s, _)) = &self.model.good else {
+            return Vec::new();
+        };
+        let who = s
+            .paused_by_uid
+            .and_then(|u| self.model.names.get(&u).cloned().flatten());
+        menu::paused_lines(s, who.as_deref(), self.lang)
     }
 
     /// Offer the first approval and the rejection of an open procedure
@@ -1377,6 +1618,26 @@ impl App {
         }
         self.selected = self.selected.min(waiting.len().saturating_sub(1));
         self.chosen = waiting.get(self.selected).map(|p| p.plan_id.clone());
+        let applying = self.model.applying();
+        if let Some(i) = self
+            .apply_chosen
+            .as_ref()
+            .and_then(|id| applying.iter().position(|p| &p.plan_id == id))
+        {
+            self.apply_selected = i;
+        }
+        self.apply_selected = self.apply_selected.min(applying.len().saturating_sub(1));
+        self.apply_chosen = applying.get(self.apply_selected).map(|p| p.plan_id.clone());
+        // An open Menu follows the read: its plan by its id, the entries
+        // of now.
+        if let Screen::Menu(m) = &self.screen {
+            let plan = m.plan.as_ref().and_then(|p| self.chosen_of(&p.plan_id));
+            let items = self.menu_items(plan.as_ref());
+            if let Screen::Menu(m) = &mut self.screen {
+                m.refresh(plan, items);
+            }
+        }
+        self.make_all_plans();
     }
 
     /// Handle one key.
@@ -1386,6 +1647,8 @@ impl App {
         }
         match &mut self.screen {
             Screen::Main => self.main_key(k),
+            Screen::Menu(_) => self.menu_key(k),
+            Screen::View(_) => self.view_key(k),
             Screen::Open { .. } if matches!(k, Key::Char('a' | 'x')) => {
                 match (self.can_decide(), k) {
                     (Some((id, _)), Key::Char('a')) => Action::ReadApprove(id),
@@ -1406,18 +1669,106 @@ impl App {
         }
     }
 
+    /// A key in the Menu: only Enter on an entry does anything more
+    /// than moving or going back, and what it does is in [`menu`].
+    fn menu_key(&mut self, k: Key) -> Action {
+        let Screen::Menu(m) = &mut self.screen else {
+            return Action::None;
+        };
+        match k {
+            Key::Char('q') | Key::Esc | Key::Backspace => self.screen = Screen::Main,
+            Key::Char('?') => self.screen = Screen::Help { top: 0 },
+            Key::Up | Key::Char('k') => m.step(false),
+            Key::Down | Key::Char('j') => m.step(true),
+            Key::Home | Key::Char('g') => m.at = 0,
+            Key::End | Key::Char('G') => m.at = m.items.len().saturating_sub(1),
+            Key::Enter => {
+                let plan = m.plan.clone();
+                let Some(item) = m.chosen() else {
+                    return Action::None;
+                };
+                let id = plan.as_ref().map(|p| p.plan_id.clone());
+                return match (item, plan) {
+                    (menu::Item::ReadInFull, Some(p)) => Action::ReadApprove(p.plan_id),
+                    (menu::Item::Reject, Some(p)) => Action::Reject(p.plan_id, p.plan_hash),
+                    (menu::Item::Planner, Some(p)) => Action::Planner(p.plan_id),
+                    (menu::Item::Pause, _) => Action::Pause,
+                    (menu::Item::Resume, _) => Action::Resume,
+                    (menu::Item::Check, _) => Action::Check,
+                    (menu::Item::Integrity, _) => Action::Integrity,
+                    (menu::Item::Audit, _) => Action::Audit,
+                    (menu::Item::AllPlans, _) => {
+                        self.show_all_plans(None, id);
+                        Action::None
+                    }
+                    _ => Action::None,
+                };
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    /// A key on a page the Menu opened.
+    fn view_key(&mut self, k: Key) -> Action {
+        let h = self.open_height;
+        let Screen::View(v) = &mut self.screen else {
+            return Action::None;
+        };
+        let picks = v.picks.iter().any(Option::is_some);
+        match k {
+            Key::Char('q') | Key::Esc | Key::Backspace => self.open_menu(),
+            Key::Char('?') => self.screen = Screen::Help { top: 0 },
+            Key::Char('f') => {
+                if let ViewKind::AllPlans(f) = v.kind {
+                    let chosen = v.chosen.clone();
+                    self.show_all_plans(menu::next_filter(f), chosen);
+                }
+            }
+            Key::Enter => {
+                if let Some(id) = v.at().and_then(|a| v.picks[a].clone()) {
+                    return Action::Open(id);
+                }
+            }
+            k if picks => v.step(k, h),
+            // Put back in range when drawn.
+            k => scroll(&mut v.top, k, usize::MAX / 2, h),
+        }
+        Action::None
+    }
+
     fn main_key(&mut self, k: Key) -> Action {
         let i = self.focus as usize;
         match k {
             Key::Char('q') => return Action::Quit,
             Key::Char('r') => return Action::Refresh,
             Key::Char('?') => self.screen = Screen::Help { top: 0 },
+            Key::Char('m') => self.open_menu(),
             Key::Tab => self.focus = PANES[(i + 1) % PANES.len()],
             Key::BackTab => self.focus = PANES[(i + PANES.len() - 1) % PANES.len()],
             Key::Enter if self.focus == Pane::Waiting => {
                 if let Some(id) = self.selected() {
                     return Action::Open(id);
                 }
+            }
+            Key::Enter if self.focus == Pane::Apply => {
+                if let Some(id) = self.apply_selected() {
+                    return Action::Open(id);
+                }
+            }
+            k if self.focus == Pane::Apply && !self.model.applying().is_empty() => {
+                let last = self.model.applying().len().saturating_sub(1);
+                let h = self.heights[i].max(1);
+                self.apply_selected = match k {
+                    Key::Up | Key::Char('k') => self.apply_selected.saturating_sub(1),
+                    Key::Down | Key::Char('j') => (self.apply_selected + 1).min(last),
+                    Key::PageUp => self.apply_selected.saturating_sub(h),
+                    Key::PageDown => (self.apply_selected + h).min(last),
+                    Key::Home | Key::Char('g') => 0,
+                    Key::End | Key::Char('G') => last,
+                    _ => self.apply_selected,
+                };
+                self.apply_chosen = self.apply_selected();
             }
             k if self.focus == Pane::Waiting => {
                 let n = self.model.waiting().len();
@@ -1505,7 +1856,88 @@ impl App {
                 self.screen = Screen::Help { top };
                 (out, None)
             }
+            Screen::Menu(m) => {
+                let lang = self.lang;
+                let (lines, at) = m.lines(lang);
+                let h = rows - 3;
+                let top = at.saturating_sub(h.saturating_sub(1));
+                let title = menu::t(lang, menu::T_MENU);
+                let keys = menu::t(lang, menu::KEYS_MENU);
+                let (out, top) = self.render_page(cols, rows, title, &lines, top, keys);
+                let row = u16::try_from(1 + at.saturating_sub(top)).unwrap_or(0);
+                (out, Some((row, 2)))
+            }
+            Screen::View(v) => self.render_view(cols, rows, v),
         }
+    }
+
+    /// A page the Menu opened: its pinned lines under the border, then
+    /// the window of its lines; lines naming a plan have the mark of
+    /// the chosen one.
+    fn render_view(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        mut v: View,
+    ) -> (Vec<Text>, Option<(u16, u16)>) {
+        let w = cols - 4;
+        let pinned = wrapped(&v.pinned, w);
+        let h = (rows - 3).saturating_sub(pinned.len()).max(1);
+        self.open_height = h;
+        let marks = v.kind != ViewKind::Text;
+        let at = v.at();
+        let mut content = Vec::new();
+        let mut first_of_at = None;
+        for (i, l) in v.lines.iter().enumerate() {
+            if !marks {
+                content.extend(l.wrap(w));
+                continue;
+            }
+            if Some(i) == at {
+                first_of_at = Some(content.len());
+            }
+            for (j, r) in l.wrap(w.saturating_sub(2)).into_iter().enumerate() {
+                let m = if j == 0 && Some(i) == at { "> " } else { "  " };
+                content.push(Text::own(&format!("{m}{}", r.as_str())));
+            }
+        }
+        let mut top = v.top;
+        if let Some(f) = first_of_at {
+            if f < top {
+                top = f;
+            } else if f >= top + h {
+                top = f + 1 - h;
+            }
+        }
+        top = top.min(content.len().saturating_sub(h));
+        v.top = top;
+        let more = top + h < content.len();
+        let title = if more {
+            format!("{} ({})", v.title, MORE)
+        } else {
+            v.title.clone()
+        };
+        let mut out = vec![Text::own(&format!("+{}+", border_part(&title, cols - 2)))];
+        for r in pinned.iter().take(rows - 3) {
+            out.push(Text::own(&format!("| {} |", padded(r, w))));
+        }
+        let shown = (rows - 3).saturating_sub(pinned.len().min(rows - 3));
+        let mut cursor = None;
+        for (k, r) in window(&content, top, shown).iter().enumerate() {
+            if first_of_at == Some(top + k) {
+                cursor = Some((u16::try_from(out.len()).unwrap_or(0), 2));
+            }
+            out.push(Text::own(&format!("| {} |", padded(r, w))));
+        }
+        out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
+        let keys = match v.kind {
+            ViewKind::Text => KEYS_BACK,
+            ViewKind::AllPlans(_) => menu::t(self.lang, menu::KEYS_LIST),
+            ViewKind::Pick => menu::t(self.lang, menu::KEYS_MENU),
+        };
+        out.push(self.key_line(cols, keys, None));
+        self.screen = Screen::View(v);
+        (out, cursor)
     }
 
     /// The lines of the help: with approvals offered, the line that says
@@ -1711,20 +2143,65 @@ impl App {
             out.push(Text::own(&format!("| {} |", padded(r, full))));
         }
 
-        // Apply and rollback, then Recent events.
-        for (pane, text, lines, h) in [
-            (Pane::Apply, T_APPLY, self.model.apply_lines(), ah),
-            (Pane::Events, T_EVENTS, self.model.event_lines(), eh),
-        ] {
-            let content = wrapped(&lines, full);
-            let top = self.clamp(pane, content.len(), h);
-            out.push(Text::own(&format!(
-                "+{}+",
-                border_part(&title(pane, text.into(), top + h < content.len()), cols - 2)
-            )));
-            for r in window(&content, top, h) {
-                out.push(Text::own(&format!("| {} |", padded(&r, full))));
+        // Apply and rollback: when procedures are listed, the chosen
+        // one has the mark and all its rows stay in view.
+        let listed = !self.model.applying().is_empty();
+        let lines = self.model.apply_lines();
+        let mut content = Vec::new();
+        let mut span = None;
+        for (i, l) in lines.iter().enumerate() {
+            if !listed {
+                content.extend(l.wrap(full));
+                continue;
             }
+            let chosen = i == self.apply_selected && self.focus == Pane::Apply;
+            let rows = l.wrap(full - 2);
+            if chosen {
+                span = Some((content.len(), rows.len()));
+            }
+            for (j, r) in rows.iter().enumerate() {
+                let m = if j == 0 && chosen { "> " } else { "  " };
+                content.push(Text::own(&format!("{m}{}", r.as_str())));
+            }
+        }
+        let i = Pane::Apply as usize;
+        self.heights[i] = ah;
+        let mut top = self.tops[i];
+        if let Some((s, len)) = span {
+            if s < top {
+                top = s;
+            } else if s + len > top + ah {
+                top = (s + len).saturating_sub(ah).min(s);
+            }
+        }
+        top = top.min(content.len().saturating_sub(ah));
+        self.tops[i] = top;
+        out.push(Text::own(&format!(
+            "+{}+",
+            border_part(
+                &title(Pane::Apply, T_APPLY.into(), top + ah < content.len()),
+                cols - 2
+            )
+        )));
+        for (k, r) in window(&content, top, ah).iter().enumerate() {
+            if span.map(|(s, _)| s) == Some(top + k) {
+                cursor = Some((u16::try_from(out.len()).unwrap_or(0), 2));
+            }
+            out.push(Text::own(&format!("| {} |", padded(r, full))));
+        }
+
+        // Recent events.
+        let content = wrapped(&self.model.event_lines(), full);
+        let top = self.clamp(Pane::Events, content.len(), eh);
+        out.push(Text::own(&format!(
+            "+{}+",
+            border_part(
+                &title(Pane::Events, T_EVENTS.into(), top + eh < content.len()),
+                cols - 2
+            )
+        )));
+        for r in window(&content, top, eh) {
+            out.push(Text::own(&format!("| {} |", padded(&r, full))));
         }
         out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
         out.push(self.key_line(cols, KEYS_MAIN, updated));
@@ -1772,7 +2249,7 @@ pub fn run<D: Device, S: Source>(
 /// [`run`], and with `dec` the first approval and the rejection of an
 /// open procedure ([`approve`]), their texts in `lang`. While a decision is made, the reads
 /// stop; the panes are read again right after it.
-pub fn run_with<D: Device, S: Source, A: approve::Decider>(
+pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands>(
     dev: D,
     src: &mut S,
     first: Snapshot,
@@ -1785,6 +2262,7 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider>(
     let mut model = Model::new();
     model.update(first, &*src);
     let mut app = App::new(model);
+    app.set_lang(lang);
     if dec.is_some() {
         app.allow_approvals();
     }
@@ -1832,6 +2310,61 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider>(
                         }
                         read_now = true;
                     }
+                    Action::Pause => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let (t, _) = menu::pause(term, d, lang)?;
+                            term = t;
+                            app.back_to_main();
+                        }
+                        read_now = true;
+                    }
+                    Action::Resume => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let before = app.paused_lines();
+                            let (t, ended) = menu::resume(term, d, &before, lang)?;
+                            term = t;
+                            app.after_resume(ended);
+                        }
+                        read_now = true;
+                    }
+                    Action::Check => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let lines = menu::check_lines(&d.check(lang), lang);
+                            app.show_text(menu::t(lang, menu::CHECK), &lines, 0);
+                        }
+                        read_now = true;
+                    }
+                    Action::Integrity => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let title = menu::t(lang, menu::INTEGRITY);
+                            match d.integrity() {
+                                // Its first two lines stay in view: the
+                                // scan, and that a package check is a
+                                // hint, not a proof.
+                                Ok(text) => app.show_text(title, &lines_of(&text), 2),
+                                Err(e) => app.show_text(title, &lines_of(&e), 0),
+                            }
+                        }
+                    }
+                    Action::Audit => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let title = menu::t(lang, menu::AUDIT);
+                            app.show_text(title, &[menu::t(lang, menu::CHECKING).to_string()], 0);
+                            paint(&mut term, &mut app)?;
+                            let (text, code) = d.audit();
+                            let mut lines = vec![menu::audit_label(code).to_string()];
+                            lines.extend(lines_of(&text));
+                            app.show_text(title, &lines, 1);
+                        }
+                    }
+                    Action::Planner(id) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let got = d.planner_record(&id);
+                            let pinned = usize::from(got.is_some());
+                            let lines = menu::planner_lines(&id, got, lang);
+                            app.show_text(menu::t(lang, menu::PLANNER), &lines, pinned);
+                        }
+                    }
                 },
             }
             read_now |= next.saturating_duration_since(now()).is_zero();
@@ -1852,6 +2385,11 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider>(
     Ok(term.hand_back()?.into_device())
 }
 
+/// The lines of `text`.
+fn lines_of(text: &str) -> Vec<String> {
+    text.lines().map(str::to_string).collect()
+}
+
 fn paint<D: Device>(term: &mut Term<D>, app: &mut App) -> io::Result<()> {
     let Some(size) = term.size() else {
         return Ok(());
@@ -1863,6 +2401,9 @@ fn paint<D: Device>(term: &mut Term<D>, app: &mut App) -> io::Result<()> {
 
 #[path = "dashboard_approve.rs"]
 pub mod approve;
+
+#[path = "dashboard_menu.rs"]
+pub mod menu;
 
 #[cfg(test)]
 #[path = "dashboard_tests.rs"]

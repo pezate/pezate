@@ -212,6 +212,13 @@ impl Device for Tty {
 
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut s = self.0.borrow_mut();
+        // A read blocks until the input comes (in line form, no wait is
+        // made before it): the pauses before it pass.
+        while let Some(Step::Sleep(d)) = s.script.front() {
+            let d = *d;
+            s.clock += d;
+            s.script.pop_front();
+        }
         match s.script.pop_front() {
             Some(Step::Input(bytes)) => {
                 let n = bytes.len().min(buf.len());
@@ -320,7 +327,7 @@ fn eighty_by_twenty_four_shows_the_five_panes_and_the_keys() {
     ] {
         assert!(all.contains(title), "{title}\n{all}");
     }
-    assert!(rows[23].starts_with(" q Quit  r Refresh  Enter Open  Tab Next pane  ? Help"));
+    assert!(rows[23].starts_with(" q Quit  Enter Open  Tab Pane  m Menu  ? Help"));
     assert!(rows[23].contains("updated 08:00:05Z"), "{}", rows[23]);
     assert!(all.contains("pp-one"), "{all}");
     assert!(all.contains("pp-two"), "{all}");
@@ -1718,3 +1725,6 @@ fn a_and_x_decide_only_a_pending_plan_when_approvals_are_offered() {
         "{help}"
     );
 }
+
+#[path = "dashboard_menu_tests.rs"]
+mod menu_tests;

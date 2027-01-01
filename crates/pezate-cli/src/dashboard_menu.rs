@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The pezate Authors
+
+//! The Menu of `pezate dashboard` (key `m`), and the commands it runs
+//! that need no signature: `pause`, `resume`, `check`, and the views
+//! that only read (`list`, `integrity`, `audit`, `audit --planner`).
+//!
+//! # What is sent
+//!
+//! Opening the Menu, moving in it, closing it, and Enter on an entry
+//! that opens a page send nothing. The requests are those of the
+//! command line, through the same functions ([`Commands`], given by the
+//! `pezate` command; this module builds no request and reads no reply):
+//!
+//! - `Pause new plans`: the explanation, then `Pause new plans? [y/N]`
+//!   in line form, after the terminal was given back, through
+//!   [`pezate_term::Lent::confirm`] (what was typed before the question
+//!   is dropped; only `y`, `Y` or `yes` is a yes, Enter alone is no).
+//!   On a yes, what `pezate pause` sends, once; the line it prints.
+//! - `Resume` (only while paused): who paused and since when, or the
+//!   code the executor paused itself with, then `Resume? [y/N]` in the
+//!   same way; on a yes, what `pezate resume` sends (no signature). A
+//!   refusal with `host_blocked` lists the plans that hold the host
+//!   ([`blocked_plans`]), and each listed plan can be opened.
+//! - `Look for updates now`: what `pezate check` sends, at once (it
+//!   only brings forward what the timers do); the result on a page.
+//! - `All plans`: the text of `pezate list` for the same `list` answer
+//!   the panes were drawn from ([`all_plans`]); no request.
+//! - `Programs found by the scan`, `Check the audit log`, `Show the
+//!   planner's record`: the text of `pezate integrity`, `pezate audit`
+//!   and `pezate audit --planner <plan_id>`, only when chosen. The
+//!   planner's record is read only by root (its files are the planner
+//!   user's, mode 0600): for anyone else nothing is read, and the line
+//!   to type is shown. No sudo is ever run.
+//!
+//! For the plan chosen in the pane in use (Waiting for approval, or
+//! Apply and rollback), a plan waiting for its first approval has `Read
+//! in full` and `Reject` (the `a` and `x` of an open plan); a plan being
+//! rolled back has no entry, only [`ROLLING_BACK`]; every plan has `Show
+//! the planner's record`. The Menu ends with [`SETUP_LINE`]: the screen
+//! never raises its rights.
+//!
+//! Every value shown (plan ids, states, codes, user names, the texts of
+//! the commands) has been escaped by the command line's functions, and
+//! is drawn through [`pezate_term::Text`].
+//!
+//! The texts of [`KEYED`] are shown in the display language.
+
+use std::io;
+
+use pezate_i18n::Lang;
+use pezate_ipc::{ExecStatus, PlanStatus, State};
+use pezate_render::ident;
+use pezate_term::{Device, Lent, Term, Text};
+
+use crate::status as st;
+
+/// The Menu's title.
+pub const T_MENU: &str = "Menu";
+/// The line over the entries of the chosen plan.
+pub const PLAN_HEAD: &str = "Plan {plan_id}   {state}";
+/// The line over the entries of the whole server.
+pub const SERVER_HEAD: &str = "This server";
+/// Read a plan waiting for its first approval in full, to approve it.
+pub const READ_IN_FULL: &str = "Read in full";
+/// Reject a plan waiting for its first approval.
+pub const REJECT: &str = "Reject";
+/// `pezate audit --planner <plan_id>`.
+pub const PLANNER: &str = "Show the planner's record";
+/// `pezate pause`.
+pub const PAUSE: &str = "Pause new plans";
+/// `pezate resume`.
+pub const RESUME: &str = "Resume";
+/// `pezate check`.
+pub const CHECK: &str = "Look for updates now";
+/// `pezate list`.
+pub const ALL_PLANS: &str = "All plans";
+/// `pezate integrity`.
+pub const INTEGRITY: &str = "Programs found by the scan";
+/// `pezate audit`.
+pub const AUDIT: &str = "Check the audit log";
+/// The last line of the Menu.
+pub const SETUP_LINE: &str = "To change the settings, leave this screen and type: pezate setup";
+/// The line in place of the entries of a plan being rolled back.
+pub const ROLLING_BACK: &str = "This plan is being rolled back. Do not start it again.";
+/// The keys of the Menu and of a list to open plans from.
+pub const KEYS_MENU: &str = "Up/Down Choose  Enter Open  q Back  ? Help";
+/// The keys of All plans.
+pub const KEYS_LIST: &str = "Up/Down Choose  Enter Open  f State  q Back  ? Help";
+/// What pausing does, before its question.
+pub const PAUSE_ABOUT: &str = "No approved plan starts until you resume. A plan that is already running is not stopped; if its health check fails, it is still rolled back.";
+/// The question of a pause.
+pub const PAUSE_ASK: &str = "Pause new plans?";
+/// The answer to the pause was not yes.
+pub const NOT_PAUSED: &str = "not paused";
+/// Who paused, and since when.
+pub const PAUSED_BY: &str = "Paused by {who} since {time}.";
+/// The executor paused itself.
+pub const PAUSED_ITSELF: &str = "pezate paused itself ({code}). Find out why before you resume.";
+/// The question of a resume.
+pub const RESUME_ASK: &str = "Resume?";
+/// The answer to the resume was not yes.
+pub const NOT_RESUMED_ANSWER: &str = "not resumed";
+/// A resume refused with `host_blocked`, before the plans it names.
+pub const NOT_RESUMED: &str = "Not resumed. These plans need a person first:";
+/// The start of the fetcher and the scanner was asked for.
+pub const STARTED: &str = "Started. The download and the scan run in the background; a new plan, if any, appears here by itself.";
+/// `check_rate_limited`.
+pub const RATE_LIMITED: &str =
+    "Not started: this runs at most once in 10 minutes. Try again later.";
+/// The title of All plans, with the number of plans it lists.
+pub const T_ALL_PLANS: &str = "All plans ({n})";
+/// The first line of All plans without a state chosen.
+pub const FILTER_ALL: &str = "State: all but superseded and expired (f chooses a state)";
+/// The first line of All plans with a state chosen.
+pub const FILTER_ONE: &str = "State: {state} (f chooses another)";
+/// While the audit log is checked.
+pub const CHECKING: &str = "Checking...";
+/// The planner's record needs root.
+pub const PLANNER_ROOT: &str = "Only root can read the planner's record: its files belong to the planner's user, mode 0600. This screen does not run sudo. To read it, leave this screen and type:";
+
+/// The key and English text of the fixed lines of this module that the
+/// tables of `pezate-i18n` carry (under `dash.`).
+pub const KEYED: &[(&str, &str)] = &[
+    ("dash.menu_title", T_MENU),
+    ("dash.menu_plan", PLAN_HEAD),
+    ("dash.menu_server", SERVER_HEAD),
+    ("dash.menu_read_in_full", READ_IN_FULL),
+    ("dash.menu_reject", REJECT),
+    ("dash.menu_planner", PLANNER),
+    ("dash.menu_pause", PAUSE),
+    ("dash.menu_resume", RESUME),
+    ("dash.menu_check", CHECK),
+    ("dash.menu_all_plans", ALL_PLANS),
+    ("dash.menu_integrity", INTEGRITY),
+    ("dash.menu_audit", AUDIT),
+    ("dash.menu_setup", SETUP_LINE),
+    ("dash.menu_rolling_back", ROLLING_BACK),
+    ("dash.keys_menu", KEYS_MENU),
+    ("dash.keys_list", KEYS_LIST),
+    ("dash.pause_about", PAUSE_ABOUT),
+    ("dash.pause_ask", PAUSE_ASK),
+    ("dash.not_paused", NOT_PAUSED),
+    ("dash.paused_by", PAUSED_BY),
+    ("dash.paused_itself", PAUSED_ITSELF),
+    ("dash.resume_ask", RESUME_ASK),
+    ("dash.not_resumed_answer", NOT_RESUMED_ANSWER),
+    ("dash.not_resumed", NOT_RESUMED),
+    ("dash.check_started", STARTED),
+    ("dash.check_rate_limited", RATE_LIMITED),
+    ("dash.all_plans_title", T_ALL_PLANS),
+    ("dash.filter_all", FILTER_ALL),
+    ("dash.filter_one", FILTER_ONE),
+    ("dash.checking", CHECKING),
+    ("dash.planner_root", PLANNER_ROOT),
+];
+
+/// The ASCII words each translation of [`KEYED`] keeps as they are.
+pub const VERBATIM: &[&str] = &["pezate setup", "sudo", "0600", "Enter"];
+
+/// `english` (a text of [`KEYED`]) in `lang`.
+pub fn t(lang: Lang, english: &'static str) -> &'static str {
+    pezate_i18n::tr_en(lang, KEYED, english)
+}
+
+/// The commands of the Menu: the functions of `pezate pause`, `resume`,
+/// `check`, `integrity`, `audit` and `audit --planner`, called as those
+/// commands call them, with the same request. The `pezate` command
+/// gives the real one.
+pub trait Commands {
+    /// Send what `pezate pause` sends; the line it prints, or its error
+    /// line.
+    fn pause(&mut self) -> Result<String, String>;
+    /// Send what `pezate resume` sends; the line it prints, or the
+    /// executor's refusal line as it came (`executor refused: <code>
+    /// (<detail>)`).
+    fn resume(&mut self) -> Result<String, String>;
+    /// Send what `pezate check` sends; the text it prints (in `lang`),
+    /// or its error with its fixed advice.
+    fn check(&mut self, lang: Lang) -> Result<String, String>;
+    /// What `pezate integrity` prints, or its error.
+    fn integrity(&mut self) -> Result<String, String>;
+    /// What `pezate audit` prints, and its exit status.
+    fn audit(&mut self) -> (String, u8);
+    /// What `pezate audit --planner <plan_id>` prints and its exit
+    /// status; `None`, with nothing read, when this process is not root.
+    fn planner_record(&mut self, plan_id: &str) -> Option<(String, u8)>;
+}
+
+impl Commands for super::approve::ReadOnly {
+    fn pause(&mut self) -> Result<String, String> {
+        match *self {}
+    }
+    fn resume(&mut self) -> Result<String, String> {
+        match *self {}
+    }
+    fn check(&mut self, _: Lang) -> Result<String, String> {
+        match *self {}
+    }
+    fn integrity(&mut self) -> Result<String, String> {
+        match *self {}
+    }
+    fn audit(&mut self) -> (String, u8) {
+        match *self {}
+    }
+    fn planner_record(&mut self, _: &str) -> Option<(String, u8)> {
+        match *self {}
+    }
+}
+
+/// An entry of the Menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    /// Read the chosen plan in full, to approve it (as `a`).
+    ReadInFull,
+    /// Reject the chosen plan (as `x`).
+    Reject,
+    /// The planner's record of the chosen plan.
+    Planner,
+    /// `pezate pause`.
+    Pause,
+    /// `pezate resume`.
+    Resume,
+    /// `pezate check`.
+    Check,
+    /// `pezate list`.
+    AllPlans,
+    /// `pezate integrity`.
+    Integrity,
+    /// `pezate audit`.
+    Audit,
+}
+
+impl Item {
+    /// The entry's English text.
+    pub fn text(self) -> &'static str {
+        match self {
+            Item::ReadInFull => READ_IN_FULL,
+            Item::Reject => REJECT,
+            Item::Planner => PLANNER,
+            Item::Pause => PAUSE,
+            Item::Resume => RESUME,
+            Item::Check => CHECK,
+            Item::AllPlans => ALL_PLANS,
+            Item::Integrity => INTEGRITY,
+            Item::Audit => AUDIT,
+        }
+    }
+
+    fn of_plan(self) -> bool {
+        matches!(self, Item::ReadInFull | Item::Reject | Item::Planner)
+    }
+}
+
+/// The plan the Menu is about: the one chosen in the pane in use, as
+/// the last read showed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    /// Its id.
+    pub plan_id: String,
+    /// Its state as shown.
+    pub state: State,
+    /// Its `plan_hash` at that read.
+    pub plan_hash: String,
+}
+
+/// The Menu: its plan, its entries and the one chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu {
+    /// The plan chosen when it was opened (kept by its id across reads).
+    pub plan: Option<Chosen>,
+    /// The entries offered now.
+    pub items: Vec<Item>,
+    /// The entry chosen.
+    pub at: usize,
+}
+
+/// The entries for `plan` and a server whose executor is `paused`
+/// (`None` before a good read): with `commands`, those that run a
+/// command; without, only `All plans`.
+pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec<Item> {
+    let mut out = Vec::new();
+    if let (Some(p), true) = (plan, commands) {
+        if p.state == State::Pending {
+            out.extend([Item::ReadInFull, Item::Reject]);
+        }
+        out.push(Item::Planner);
+    }
+    if commands {
+        match paused {
+            Some(false) => out.push(Item::Pause),
+            Some(true) => out.push(Item::Resume),
+            None => {}
+        }
+        out.push(Item::Check);
+    }
+    out.push(Item::AllPlans);
+    if commands {
+        out.extend([Item::Integrity, Item::Audit]);
+    }
+    out
+}
+
+impl Menu {
+    /// The Menu for `plan`, with `items` offered, the first chosen.
+    pub fn new(plan: Option<Chosen>, items: Vec<Item>) -> Menu {
+        Menu { plan, items, at: 0 }
+    }
+
+    /// The entry chosen.
+    pub fn chosen(&self) -> Option<Item> {
+        self.items.get(self.at).copied()
+    }
+
+    /// New entries after a read: the same entry stays chosen when it
+    /// is still offered.
+    pub fn refresh(&mut self, plan: Option<Chosen>, items: Vec<Item>) {
+        let was = self.chosen();
+        self.plan = plan;
+        self.items = items;
+        self.at = was
+            .and_then(|w| self.items.iter().position(|i| *i == w))
+            .unwrap_or(0)
+            .min(self.items.len().saturating_sub(1));
+    }
+
+    /// Move the choice by one (`down`) or back.
+    pub fn step(&mut self, down: bool) {
+        let last = self.items.len().saturating_sub(1);
+        self.at = if down {
+            (self.at + 1).min(last)
+        } else {
+            self.at.saturating_sub(1)
+        };
+    }
+
+    /// The Menu's lines in `lang`, and the line of the chosen entry.
+    pub fn lines(&self, lang: Lang) -> (Vec<Text>, usize) {
+        let mut out = Vec::new();
+        let mut chosen = 0;
+        let mut entry = |out: &mut Vec<Text>, i: usize, item: Item| {
+            let mark = if i == self.at { "> " } else { "  " };
+            if i == self.at {
+                chosen = out.len();
+            }
+            out.push(Text::own(&format!("{mark}{}", t(lang, item.text()))));
+        };
+        if let Some(p) = &self.plan {
+            out.push(Text::own(&pezate_i18n::subst(
+                t(lang, PLAN_HEAD),
+                &[
+                    ("plan_id", &ident(&p.plan_id)),
+                    ("state", &ident(&st::state_name(p.state))),
+                ],
+            )));
+            for (i, item) in self.items.iter().enumerate() {
+                if item.of_plan() {
+                    entry(&mut out, i, *item);
+                }
+            }
+            if p.state == State::RollingBack {
+                out.push(Text::own(&format!("  {}", t(lang, ROLLING_BACK))));
+            }
+        }
+        out.push(Text::own(t(lang, SERVER_HEAD)));
+        for (i, item) in self.items.iter().enumerate() {
+            if !item.of_plan() {
+                entry(&mut out, i, *item);
+            }
+        }
+        out.push(Text::own(""));
+        out.push(Text::own(t(lang, SETUP_LINE)));
+        (out, chosen)
+    }
+}
+
+/// What the line form of a command ended with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// Back to the panes.
+    Back,
+    /// A resume refused with `host_blocked`: the lines naming the plans
+    /// that hold the host.
+    Blocked(Vec<String>),
+}
+
+/// Write `text` in line form, each line folded at the width of the
+/// line form.
+fn write_folded<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
+    for line in text.lines() {
+        for l in pezate_i18n::wrap(line, pezate_i18n::WRAP_WIDTH, &[]) {
+            lent.write_line(&Text::own(&l))?;
+        }
+    }
+    Ok(())
+}
+
+/// Pause (see the module): the terminal given back, [`PAUSE_ABOUT`],
+/// then [`PAUSE_ASK`]; on a yes, one [`Commands::pause`]. The texts in
+/// `lang`.
+pub fn pause<D: Device, C: Commands>(
+    term: Term<D>,
+    cmd: &mut C,
+    lang: Lang,
+) -> io::Result<(Term<D>, Ended)> {
+    let mut lent = term.hand_back()?;
+    write_folded(&mut lent, t(lang, PAUSE_ABOUT))?;
+    if !lent.confirm(t(lang, PAUSE_ASK)) {
+        write_folded(&mut lent, t(lang, NOT_PAUSED))?;
+    } else {
+        match cmd.pause() {
+            Ok(line) | Err(line) => write_folded(&mut lent, &line)?,
+        }
+    }
+    Ok((super::approve::finish(lent, lang)?, Ended::Back))
+}
+
+/// The lines before the question of a resume, from the last `status`
+/// answer `s` and the name of the uid that paused: the code the
+/// executor paused itself with ([`PAUSED_ITSELF`]), or who paused and
+/// since when ([`PAUSED_BY`]); nothing when neither is known.
+pub fn paused_lines(s: &ExecStatus, who: Option<&str>, lang: Lang) -> Vec<String> {
+    if !s.paused {
+        return Vec::new();
+    }
+    if let Some(code) = st::pause_reason(s) {
+        return vec![pezate_i18n::subst(
+            t(lang, PAUSED_ITSELF),
+            &[("code", &ident(code))],
+        )];
+    }
+    let Some(at) = s.paused_at.as_deref() else {
+        return Vec::new();
+    };
+    let who = match (who, s.paused_by_uid) {
+        (Some(n), _) => ident(n),
+        (None, Some(uid)) => format!("uid {uid}"),
+        (None, None) => "-".to_string(),
+    };
+    vec![pezate_i18n::subst(
+        t(lang, PAUSED_BY),
+        &[("who", &who), ("time", &ident(at))],
+    )]
+}
+
+/// Resume (see the module): the terminal given back, `before` (from
+/// [`paused_lines`]), then [`RESUME_ASK`]; on a yes, one
+/// [`Commands::resume`]. A refusal with `host_blocked` is
+/// [`NOT_RESUMED`] and the plans it names ([`blocked_plans`]), which
+/// the screen then lists to be opened.
+pub fn resume<D: Device, C: Commands>(
+    term: Term<D>,
+    cmd: &mut C,
+    before: &[String],
+    lang: Lang,
+) -> io::Result<(Term<D>, Ended)> {
+    let mut lent = term.hand_back()?;
+    for l in before {
+        write_folded(&mut lent, l)?;
+    }
+    let mut ended = Ended::Back;
+    if !lent.confirm(t(lang, RESUME_ASK)) {
+        write_folded(&mut lent, t(lang, NOT_RESUMED_ANSWER))?;
+    } else {
+        match cmd.resume() {
+            Ok(line) => write_folded(&mut lent, &line)?,
+            Err(e) => match blocked_plans(&e) {
+                Some(parts) => {
+                    write_folded(&mut lent, t(lang, NOT_RESUMED))?;
+                    for p in &parts {
+                        write_folded(&mut lent, &format!("  {p}"))?;
+                    }
+                    ended = Ended::Blocked(parts);
+                }
+                None => write_folded(&mut lent, &e)?,
+            },
+        }
+    }
+    Ok((super::approve::finish(lent, lang)?, ended))
+}
+
+/// The plans a refusal of `resume` with `host_blocked` names, one entry
+/// each as the executor's detail lists them (`<plan_id> <state>
+/// <reason>`, with `(class X)` for a plan needing attention), `and N
+/// more` last when there are more; `None` for any other error. The line
+/// was escaped when it was made (`refusal::refusal_line`).
+pub fn blocked_plans(e: &str) -> Option<Vec<String>> {
+    let code = pezate_exec::HOST_BLOCKED;
+    let rest = e.strip_prefix(&format!("executor refused: {code} ("))?;
+    let rest = rest.strip_suffix(')').unwrap_or(rest);
+    let list = rest.split_once("remain: ").map_or(rest, |(_, l)| l);
+    Some(
+        list.split("; ")
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| ident(p.trim()))
+            .collect(),
+    )
+}
+
+/// The lines of the result of `check`: [`STARTED`] and the text of
+/// `pezate check`; for `check_rate_limited`, [`RATE_LIMITED`] and the
+/// refusal line; any other refusal as `pezate check` says it.
+pub fn check_lines(result: &Result<String, String>, lang: Lang) -> Vec<String> {
+    let mut out = Vec::new();
+    match result {
+        Ok(text) => {
+            out.push(t(lang, STARTED).to_string());
+            out.extend(text.lines().map(str::to_string));
+        }
+        Err(e) => {
+            let limited = format!(
+                "executor refused: {} (",
+                pezate_ipc::check::CHECK_RATE_LIMITED
+            );
+            if e.starts_with(&limited) {
+                out.push(t(lang, RATE_LIMITED).to_string());
+            }
+            out.extend(e.lines().map(str::to_string));
+        }
+    }
+    out
+}
+
+/// The label of an exit status of `pezate audit` (with or without
+/// `--planner`): 0 `OK`, 3 `WARN` (incomplete), 2 `STOP` (broken), and
+/// `STOP` for any other.
+pub fn audit_label(code: u8) -> &'static str {
+    match code {
+        0 => "OK",
+        3 => "WARN incomplete",
+        2 => "STOP broken",
+        _ => "STOP",
+    }
+}
+
+/// The lines of the planner's record of `plan_id`: its label and the
+/// text of `pezate audit --planner`; without root, [`PLANNER_ROOT`] and
+/// the line to type.
+pub fn planner_lines(plan_id: &str, got: Option<(String, u8)>, lang: Lang) -> Vec<String> {
+    match got {
+        Some((text, code)) => {
+            let mut out = vec![audit_label(code).to_string()];
+            out.extend(text.lines().map(str::to_string));
+            out
+        }
+        None => vec![
+            t(lang, PLANNER_ROOT).to_string(),
+            format!("    sudo pezate audit --planner {}", ident(plan_id)),
+        ],
+    }
+}
+
+/// The states All plans can be narrowed to, in the order `f` goes
+/// through them (those of `pezate list --state`).
+pub fn filters() -> Vec<State> {
+    crate::list::STATE_NAMES
+        .iter()
+        .filter_map(|n| crate::list::parse_state(n).ok())
+        .collect()
+}
+
+/// The state after `now` in the order of [`filters`], then none.
+pub fn next_filter(now: Option<State>) -> Option<State> {
+    let all = filters();
+    match now {
+        None => all.first().copied(),
+        Some(s) => all
+            .iter()
+            .position(|x| *x == s)
+            .and_then(|i| all.get(i + 1).copied()),
+    }
+}
+
+/// All plans: the title, the lines (the first says the state shown,
+/// then the text `pezate list` prints for `plans`, or `pezate list
+/// --state <filter>`), and for each line the plan it is about, when it
+/// is the line of a plan.
+pub fn all_plans(
+    plans: &[PlanStatus],
+    filter: Option<State>,
+    now: Option<i64>,
+    lang: Lang,
+) -> (String, Vec<String>, Vec<Option<String>>) {
+    let text = match filter {
+        None => crate::list::human_default_at(plans, now),
+        Some(s) => crate::list::human_at(&crate::list::select(plans.to_vec(), s, now), now),
+    };
+    let first = match filter {
+        None => t(lang, FILTER_ALL).to_string(),
+        Some(s) => pezate_i18n::subst(
+            t(lang, FILTER_ONE),
+            &[("state", &ident(&st::state_name(s)))],
+        ),
+    };
+    let mut lines = vec![first];
+    let mut picks = vec![None];
+    for l in text.lines() {
+        let id = l.split(' ').next().and_then(|w| {
+            plans
+                .iter()
+                .find(|p| !w.is_empty() && ident(&p.plan_id) == w)
+                .map(|p| p.plan_id.clone())
+        });
+        lines.push(l.to_string());
+        picks.push(id);
+    }
+    let n = picks.iter().flatten().count();
+    let title = pezate_i18n::subst(t(lang, T_ALL_PLANS), &[("n", &n.to_string())]);
+    (title, lines, picks)
+}

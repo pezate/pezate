@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use pezate_cli::dashboard::approve::{Decider, Listed, Reopen, OPEN_FOR};
+use pezate_cli::dashboard::menu::Commands;
 use pezate_cli::{screen, status};
 use pezate_ipc::{AdminRequest, ExecStatus, State};
 use pezate_review::CheckValue;
@@ -195,5 +196,46 @@ impl Decider for Tui {
 
     fn reject(&mut self, plan_id: &str, reason: String) -> Result<(), String> {
         super::reject_send(&self.socket, plan_id.to_string(), reason)
+    }
+}
+
+/// The Menu's commands: those of `pezate pause`, `resume`, `check`,
+/// `integrity`, `audit` and `audit --planner`, through the functions
+/// those commands use.
+impl Commands for Tui {
+    fn pause(&mut self) -> Result<String, String> {
+        super::pause_send(&self.socket).map(str::to_string)
+    }
+
+    fn resume(&mut self) -> Result<String, String> {
+        super::resume_send(&self.socket).map(str::to_string)
+    }
+
+    fn check(&mut self, lang: pezate_i18n::Lang) -> Result<String, String> {
+        let got = super::check_send(&self.socket)?;
+        pezate_cli::check_now::human_in(lang, &got).map_err(super::stop)
+    }
+
+    fn integrity(&mut self) -> Result<String, String> {
+        super::integrity_text()
+    }
+
+    fn audit(&mut self) -> (String, u8) {
+        let r = super::audit_report(&self.socket, None);
+        (pezate_cli::audit::human(&r), r.exit_code())
+    }
+
+    fn planner_record(&mut self, plan_id: &str) -> Option<(String, u8)> {
+        // The planner's log is its user's, mode 0600: only root reads
+        // it, and nothing is tried otherwise (no sudo).
+        let root = rustix::process::geteuid().is_root() || rustix::process::getuid().is_root();
+        if !root {
+            return None;
+        }
+        let out = match pezate_cli::audit::planner::Selector::parse(plan_id) {
+            Some(sel) => super::planner_records(&sel),
+            None => pezate_cli::audit::planner::Outcome::UnknownPlan,
+        };
+        Some((pezate_cli::audit::planner::human(&out), out.exit_code()))
     }
 }

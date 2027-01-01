@@ -600,7 +600,7 @@ fn write_lines<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
 
 /// The end of the line form: [`BACK`], one line read and dropped, the
 /// full screen again.
-fn finish<D: Device>(mut lent: Lent<D>, lang: Lang) -> io::Result<Term<D>> {
+pub(super) fn finish<D: Device>(mut lent: Lent<D>, lang: Lang) -> io::Result<Term<D>> {
     lent.write_line(&Text::own(t(lang, BACK)))?;
     // What the line holds is ignored; at the end of input the full
     // screen comes back and its reader sees the end.

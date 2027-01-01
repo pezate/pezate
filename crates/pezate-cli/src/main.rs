@@ -1258,14 +1258,37 @@ fn show_list(a: &Args, socket: &std::path::Path) -> Result<(), String> {
 /// waited for. A refused start gets its fixed advice.
 fn start_check(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     use pezate_cli::check_now;
-    let got: pezate_ipc::CheckStarted =
-        call(socket, &AdminRequest::Check {}).map_err(check_now::with_refusal_advice)?;
+    let got = check_send(socket)?;
     if a.json {
         println!("{}", check_now::json(&got).map_err(stop)?);
     } else {
         print!("{}", check_now::human(&got).map_err(stop)?);
     }
     Ok(())
+}
+
+/// The request of `pezate check` (also sent by the dashboard's Menu),
+/// its answer, or the refusal with its fixed advice.
+fn check_send(socket: &std::path::Path) -> Result<pezate_ipc::CheckStarted, String> {
+    call(socket, &AdminRequest::Check {}).map_err(pezate_cli::check_now::with_refusal_advice)
+}
+
+/// What `pezate pause` prints once the executor paused.
+const PAUSED: &str = "Paused.";
+/// What `pezate resume` prints once the executor resumed.
+const RESUMED: &str = "Resumed.";
+
+/// The request of `pezate pause` (also sent by the dashboard's Menu),
+/// and the line it prints.
+fn pause_send(socket: &std::path::Path) -> Result<&'static str, String> {
+    call::<Empty>(socket, &AdminRequest::Pause {}).map(|_| PAUSED)
+}
+
+/// The request of `pezate resume` (also sent by the dashboard's Menu),
+/// and the line it prints; the refusal as the executor gave it
+/// ([`with_resume_advice`] is for the command line).
+fn resume_send(socket: &std::path::Path) -> Result<&'static str, String> {
+    call::<Empty>(socket, &AdminRequest::Resume {}).map(|_| RESUMED)
 }
 
 /// Read only: one `status` request, whatever is shown.
@@ -1420,13 +1443,25 @@ fn show_integrity(a: &Args) -> Result<(), String> {
     if a.json {
         println!("{}", f.raw);
     } else {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_secs()).ok());
-        print!("{}", integrity::screen(&f, now));
+        print!("{}", integrity::screen(&f, unix_now()));
     }
     Ok(())
+}
+
+/// What `pezate integrity` prints, or its error (also for the
+/// dashboard's Menu).
+fn integrity_text() -> Result<String, String> {
+    use pezate_cli::integrity;
+    let f = integrity::load_facts()?;
+    Ok(integrity::screen(&f, unix_now()))
+}
+
+/// Seconds since 1970 by this machine's clock.
+fn unix_now() -> Option<i64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
 }
 
 fn run(a: &Args) -> Result<(), String> {
@@ -1463,9 +1498,9 @@ fn run(a: &Args) -> Result<(), String> {
         "setup" => Err("setup takes no arguments".into()),
         // Likewise `pezate help`.
         "help" => Err("help takes no arguments".into()),
-        "pause" => call::<Empty>(&socket, &AdminRequest::Pause {}).map(|_| println!("Paused.")),
-        "resume" => call::<Empty>(&socket, &AdminRequest::Resume {})
-            .map(|_| println!("Resumed."))
+        "pause" => pause_send(&socket).map(|l| println!("{l}")),
+        "resume" => resume_send(&socket)
+            .map(|l| println!("{l}"))
             .map_err(with_resume_advice),
         _ => Err(USAGE.into()),
     }
@@ -1502,13 +1537,7 @@ fn audit(rest: Vec<String>) -> ExitCode {
         }
     };
     if let Some(sel) = &a.planner {
-        // Only the planner's log is read; the executor is not asked.
-        let uid = pezate_plan_model::collect_status::passwd_uid(
-            std::path::Path::new("/etc/passwd"),
-            pezate_plan_model::plan_status::PLANNER_USER,
-        )
-        .ok_or(audit::planner::PLANNER_USER_UNKNOWN);
-        let out = audit::planner::read(std::path::Path::new(audit::planner::LOG_DIR), uid, sel);
+        let out = planner_records(sel);
         if a.json {
             println!("{}", audit::planner::json(&out));
         } else {
@@ -1520,6 +1549,36 @@ fn audit(rest: Vec<String>) -> ExitCode {
         .socket
         .clone()
         .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCKET));
+    let r = audit_report(&socket, a.prev_head.as_ref());
+    if a.json {
+        println!("{}", audit::json(&r));
+    } else {
+        print!("{}", audit::human(&r));
+    }
+    ExitCode::from(r.exit_code())
+}
+
+/// `pezate audit --planner <sel>` (also for the dashboard's Menu): only
+/// the planner's log is read; the executor is not asked.
+fn planner_records(
+    sel: &pezate_cli::audit::planner::Selector,
+) -> pezate_cli::audit::planner::Outcome {
+    use pezate_cli::audit;
+    let uid = pezate_plan_model::collect_status::passwd_uid(
+        std::path::Path::new("/etc/passwd"),
+        pezate_plan_model::plan_status::PLANNER_USER,
+    )
+    .ok_or(audit::planner::PLANNER_USER_UNKNOWN);
+    audit::planner::read(std::path::Path::new(audit::planner::LOG_DIR), uid, sel)
+}
+
+/// The check of `pezate audit` (also for the dashboard's Menu, without
+/// `--prev-head`): one `status`, then the log files.
+fn audit_report(
+    socket: &std::path::Path,
+    prev_head: Option<&pezate_cli::audit::Anchor>,
+) -> pezate_cli::audit::Report {
+    use pezate_cli::audit;
     // The executor's head first, then the files: lines written in
     // between are after the head, which the check accepts.
     let owners = audit::owners_from(
@@ -1528,27 +1587,17 @@ fn audit(rest: Vec<String>) -> ExitCode {
     );
     // The uid that served the answer is compared, in the check, with the
     // owner of the log directory it opens.
-    let facts = match call_peer::<serde_json::Value>(&socket, &AdminRequest::Status {}) {
+    let facts = match call_peer::<serde_json::Value>(socket, &AdminRequest::Status {}) {
         Ok((v, peer)) => audit::ExecutorFacts::from_status(&v).with_peer(peer),
         Err(_) => audit::ExecutorFacts::unavailable(),
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_secs()).ok());
-    let r = audit::report(
+    audit::report(
         std::path::Path::new(audit::LOG_DIR),
         owners,
         facts,
-        a.prev_head.as_ref(),
-        now,
-    );
-    if a.json {
-        println!("{}", audit::json(&r));
-    } else {
-        print!("{}", audit::human(&r));
-    }
-    ExitCode::from(r.exit_code())
+        prev_head,
+        unix_now(),
+    )
 }
 
 /// `pezate` with no arguments (`typed_setup` false) or `pezate setup`:
@@ -3841,6 +3890,92 @@ mod tests {
         // Without a plan id or a reason, nothing is sent.
         let a = args(&["reject", "pp-7", "--socket", "/nonexistent/x.sock"]).unwrap();
         assert_eq!(super::run(&a).unwrap_err(), "--reason needed");
+    }
+
+    /// The Menu of the dashboard sends, for pause, resume and check,
+    /// the same bytes as `pezate pause`, `pezate resume` and `pezate
+    /// check`, one request each; their answers and refusals come back
+    /// as those commands have them.
+    #[test]
+    fn the_menu_commands_send_what_the_commands_send() {
+        use pezate_cli::dashboard::menu::Commands;
+        let t = KeyTree::new("dash-menu");
+        let check_ok = ok_answer(&serde_json::json!({
+            "units": ["pezate-fetch.service", "pezate-scan.service"],
+            "wait": pezate_ipc::check::CHECK_WAIT,
+            "next": pezate_ipc::check::CHECK_NEXT,
+        }));
+        let empty = ok_answer(&serde_json::json!({}));
+        for (cmd, answer) in [
+            ("pause", empty.clone()),
+            ("resume", empty.clone()),
+            ("check", check_ok.clone()),
+        ] {
+            let cli = FakeExec::start(&t.0, &format!("{cmd}-cli.sock"), vec![answer.clone()]);
+            let a = args(&[cmd, "--socket", cli.sock.to_str().unwrap()]).unwrap();
+            super::run(&a).unwrap();
+            let by_cli = cli.seen();
+            let tui = FakeExec::start(&t.0, &format!("{cmd}-tui.sock"), vec![answer]);
+            let mut d = super::dashboard_decider::Tui::new(tui.sock.clone());
+            let got = match cmd {
+                "pause" => d.pause(),
+                "resume" => d.resume(),
+                _ => d.check(pezate_i18n::Lang::En),
+            }
+            .unwrap();
+            let by_tui = tui.seen();
+            assert_eq!(by_cli.len(), 1, "{cmd}: {by_cli:?}");
+            assert_eq!(by_tui, by_cli, "{cmd}");
+            let v: serde_json::Value = serde_json::from_str(by_tui[0].trim_end()).unwrap();
+            assert_eq!(v["op"], cmd);
+            match cmd {
+                "pause" => assert_eq!(got, "Paused."),
+                "resume" => assert_eq!(got, "Resumed."),
+                _ => assert!(
+                    got.starts_with("Asked systemd to start pezate-fetch.service"),
+                    "{got}"
+                ),
+            }
+        }
+        // Refusals: the executor's line as the command has it, before its
+        // own advice (resume) or with it (check).
+        let x = FakeExec::start(
+            &t.0,
+            "refused.sock",
+            vec![
+                refused_answer(pezate_exec::HOST_BLOCKED),
+                refused_answer(pezate_ipc::check::CHECK_RATE_LIMITED),
+            ],
+        );
+        let mut d = super::dashboard_decider::Tui::new(x.sock.clone());
+        assert_eq!(
+            d.resume().unwrap_err(),
+            "executor refused: host_blocked (refused by the executor)"
+        );
+        assert_eq!(
+            d.check(pezate_i18n::Lang::En).unwrap_err(),
+            "executor refused: check_rate_limited (refused by the executor)"
+        );
+        assert_eq!(x.seen().len(), 2);
+        let _ = std::fs::remove_dir_all(&t.0);
+    }
+
+    /// The planner's record is not read without root, and the Menu's
+    /// views call the functions of `pezate integrity` and `pezate audit`.
+    #[test]
+    fn the_menu_views_are_the_commands_text() {
+        use pezate_cli::dashboard::menu::Commands;
+        let mut d =
+            super::dashboard_decider::Tui::new(std::path::PathBuf::from("/nonexistent/x.sock"));
+        let root = rustix::process::geteuid().is_root() || rustix::process::getuid().is_root();
+        if !root {
+            assert_eq!(d.planner_record("pp-20270115-070000-1a2b3c4d"), None);
+        }
+        assert_eq!(d.integrity(), super::integrity_text());
+        let (text, code) = d.audit();
+        let r = super::audit_report(std::path::Path::new("/nonexistent/x.sock"), None);
+        assert_eq!(text, pezate_cli::audit::human(&r));
+        assert_eq!(code, r.exit_code());
     }
 
     /// A `status` answer that lists `plan_id` with `plan_hash` in `state`.
