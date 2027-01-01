@@ -442,7 +442,9 @@ check_scenarios() {
 # The terminal tests of pezate-term (ci/tui). In lint mode only the
 # strict screen reader's own tests run; after the cargo tests the
 # test-only program term_probe (an example, never packaged) is built and
-# driven on a pseudo-terminal. Standard library python3 only, no root.
+# driven on a pseudo-terminal, and so is `pezate dashboard` against a
+# fake executor (test_dashboard_fake.py). Standard library python3
+# only, no root.
 check_tui_tools() {
     step "terminal test tools (ci/tui)"
     python3 -I -m unittest discover -q -s ci/tui
@@ -451,9 +453,11 @@ check_tui_tools() {
 
 check_tui() {
     run cargo $stable_tc build $offline --locked -p pezate-term --example term_probe
+    run cargo $stable_tc build $offline --locked -p pezate-cli --bin pezate
     probe="${CARGO_TARGET_DIR:-$root/target}/debug/examples/term_probe"
-    step "terminal tests on a pseudo-terminal (ci/tui, $probe)"
-    PEZATE_TERM_PROBE="$probe" PEZATE_TERM_PROBE_REQUIRED=1 \
+    pezate="${CARGO_TARGET_DIR:-$root/target}/debug/pezate"
+    step "terminal tests on a pseudo-terminal (ci/tui, $probe, $pezate against a fake executor)"
+    PEZATE_TERM_PROBE="$probe" PEZATE_TERM_PROBE_REQUIRED=1 PEZATE_FAKE_PEZATE="$pezate" \
         python3 -I -m unittest discover -q -s ci/tui
     echo "ok"
 }

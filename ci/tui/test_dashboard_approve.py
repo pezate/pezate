@@ -62,7 +62,12 @@ What the runner does before the run, inside the VM, as root:
    in ci/), and remove it after. When that user also has an approval
    key as in step 2, the lines under the plan are checked in Japanese
    too; the case never approves or rejects anything.
-6. Optional: PEZATE_DASHBOARD_AUDIT=<folder> (the executor's audit log
+6. Optional: PEZATE_DASHBOARD_ADVISORY_MARK=<text>: a synthetic mark put
+   in the free text of the advisory the plan was made from (the title
+   of the notice in the collector's input). The text of an advisory
+   never reaches the approval screen: the mark must not be anywhere in
+   what the screen writes while the plan is read to its end.
+   Optional: PEZATE_DASHBOARD_AUDIT=<folder> (the executor's audit log
    folder): the approval case then also counts approval_issued.
 7. Run, as root: python3 -I -m unittest discover -s ci/tui -p
    test_dashboard_approve.py (the classes run in the order of their
@@ -99,6 +104,7 @@ JA_TABLE = os.environ.get("PEZATE_DASHBOARD_JA_TABLE", "")
 APPROVED_STATES = tuple(s for s in os.environ.get(
     "PEZATE_DASHBOARD_APPROVED_STATES", "approved").split(",") if s)
 X_REOPENS = os.environ.get("PEZATE_DASHBOARD_X_REOPENS", "1") != "0"
+ADVISORY_MARK = os.environ.get("PEZATE_DASHBOARD_ADVISORY_MARK", "")
 
 # The texts of the flow (dashboard_approve.rs), in English. The key
 # of each in the translation tables, for the case in Japanese.
@@ -355,6 +361,25 @@ class Reading(Base):
             p.wait_screen(td.KEYS_MAIN)
         self.leave(p)
         self.assert_nothing_sent(p.out[mark:])
+
+    def test_the_advisory_text_is_not_on_the_approval_screen(self):
+        if not ADVISORY_MARK:
+            self.skipTest("PEZATE_DASHBOARD_ADVISORY_MARK not set")
+        p = self.start()
+        mark = len(p.out)
+        self.read_plan(p, APPROVE_PLAN)
+        # Every window of the plan, one page at a time, then the end.
+        for _ in range(40):
+            if KEYS_READ in self.bottom(p):
+                break
+            td.key(p, b"\x1b[6~")
+            td.settle(p, 0.3)
+        td.key(p, b"G")
+        td.settle(p, 0.5)
+        self.assertIn(KEYS_READ, self.bottom(p))
+        self.assertNotIn(ADVISORY_MARK.encode("utf-8"), p.out[mark:])
+        self.assert_nothing_sent(p.out[mark:])
+        self.leave(p)
 
     def test_a_plan_that_changes_while_read_shows_the_line_and_stops_a(self):
         p = self.start()
