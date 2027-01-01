@@ -476,9 +476,11 @@ st_round() {
     PZT_SE_KEY=$SE_KEY
     export PZT_SE_KEY
     rc=0
+    # ST_CMD (words, split on purpose): a command instead of pezate.
+    # shellcheck disable=SC2086
     python3 -I "$LIB/setup_entry_drive.py" run "$OUT" "$str_r" --user "$str_u" --answer "$ST_ANSWER" \
         --key-env PZT_SE_KEY --endpoint "$SE_ENDPOINT" --model "$SE_MODEL" --consent y \
-        --sample-dir "$ST_SIGNERS" "$@" --timeout "$ST_TIMEOUT" -- "$SE_PEZATE" \
+        --sample-dir "$ST_SIGNERS" "$@" --timeout "$ST_TIMEOUT" -- ${ST_CMD:-$SE_PEZATE} \
         2> "$OUT/setup-entry-$str_r.driver" || rc=$?
     unset PZT_SE_KEY PZT_ST_PASS
     [ "$rc" = 0 ] || infra "the entry driver could not make the run $str_r (setup-entry-$str_r.driver)"
@@ -742,15 +744,16 @@ PY
 
 # st_canary_all strict | quiet: st_canary_try for every round in
 # $SE_KEYS, each taken off the list as its look starts (the key file is
-# left out for through-A and ja-A, the rounds that write it). strict: a look that
-# cannot be made is infra (the EXIT trap then records that round as not
-# checked, through $ST_CANARY_AT, and looks for the rest); quiet (from
+# left out for through-A, ja-A and full-Y, the rounds that write it).
+# strict: a look that cannot be made is infra (the EXIT trap then
+# records that round as not checked, through $ST_CANARY_AT, and looks
+# for the rest); quiet (from
 # the EXIT trap): key-canary:<r>:not-checked instead.
 st_canary_all() {
     for kv in $SE_KEYS; do
         cr=${kv%%=*}
         cs=-
-        case $cr in through-A | ja-A) cs=$ST_KEYFILE ;; esac
+        case $cr in through-A | ja-A | full-Y) cs=$ST_KEYFILE ;; esac
         ST_CANARY_AT=$cr
         SE_KEYS=${SE_KEYS#" $kv"}
         if ! st_canary_try "$cr" "${kv#*=}" "$cs"; then
@@ -970,4 +973,121 @@ phase_setup_ja() {
     rm -f -- "$ST_JA_PROPOSAL"
     st_check_a
     st_end setup-ja:done
+}
+
+# setup-full (k73, after prepare with CONFIG_APPLY=skip): the setup's
+# last screen on a full-screen terminal, as root with the stand-in's
+# proposal of k46. The front is answered in line form (the terminal
+# reports no size until its last answer, --resize-after all-security);
+# then the terminal is 80x24 (the draw-only role needs at least 80x24:
+# crate pezate-setup-root, draw.rs MIN_COLUMNS and MIN_ROWS, so a
+# narrower terminal stays in line form), the role shows the review read
+# only, G goes to its end, Tab and Enter take "Continue to the final
+# check", and root prints its last check and asks once
+# (lib/setup_entry_drive.py final_marks: every page of the check fits
+# the 80x24 terminal; the terminal's line settings when it asks,
+# final-tio:*):
+#   full-N        Enter alone: nothing is written
+#   full-resized  with ST_PROPOSAL_LONG: the check needs two pages on
+#                 80x24; the test makes the terminal 132x60 (TIOCSWINSZ on the
+#                 pseudo-terminal) while the role's page is shown, as a
+#                 program on it could; the check is still paged for the
+#                 80x24 the person has. Y (capital): nothing is written
+#   full-ja       the same as full-N in Japanese (6 at the language
+#                 question): the translated question and page line fit
+#   env-big, env-sudo, env-abc, env-0x0, env-99999x99999
+#                 as full-N with PEZATE_SETUP_DRAW_SIZE set by the person
+#                 (see phase_setup_full): the check still fits 80x24
+#   full-Y        y: written as round A of k46 writes (done mark, the
+#                 AI key not shown anywhere)
+# Markers: those of st_round for each run, full-Y:done-mark=present |
+# absent, key-canary:* as in k46, setup-full:done.
+ST_FULL_SIZE=80x24
+# The role's lines name the keys PgDn and Left/Right in every language
+# (READ_ON and CHOOSE, draw.read_on and draw.choose of the tables).
+ST_FULL_PRESS_END="PgDn=G"
+# Tab to "Continue to the final check", then, once the role drew its
+# choices again, Enter (the role reads keys from the terminal in raw
+# mode: CR). Sent as two presses, as a person types them: the role
+# took only the Tab of the two sent in one write.
+ST_FULL_PRESS_GO="Left/Right=$(printf '\t')"
+ST_FULL_PRESS_TAKE="Left/Right=$(printf '\r')"
+
+# st_full_round <r> <driver options...>: one round as root on the full
+# screen. --root-mark n ends a round at once that got the line form
+# instead (no marked line is asked on its own after the draw-only role).
+st_full_round() {
+    sfr_r=$1
+    shift
+    if [ "${ST_FULL_LONG:-}" = yes ]; then
+        printf '%s' "$ST_PROPOSAL_LONG" | st_reply PROP
+        set -- --select '' --select '' --select '' --select '' --select '' "$@"
+    else
+        printf '%s' "$ST_PROPOSAL" | st_reply PROP
+    fi
+    st_round "$sfr_r" root --select '' --select '' --select '' --select '' \
+        --resize-after "all-security=$ST_FULL_SIZE" \
+        --press "$ST_FULL_PRESS_END" --press "$ST_FULL_PRESS_GO" --press "$ST_FULL_PRESS_TAKE" \
+        --root-mark n "$@"
+}
+
+# k46's proposal and five more packages that widen what is allowed
+# (installed in the VM: the front refuses a name not in its inventory), each
+# asked again in root's last check: that check is then taller than 24
+# rows, so on 80x24 it is paged (the page line and Enter) and on a
+# taller terminal it is not. ST_FULL_LONG=yes uses it.
+ST_PROPOSAL_LONG=$(printf '%s' "$ST_PROPOSAL" | python3 -I -c '
+import json, sys
+p = json.load(sys.stdin)
+p["changes"] += [{"field": f, "op": "add", "value": v, "reason": r} for f, v, r in [
+    ("allow.packages", "openssh-server", "The server is reached over ssh."),
+    ("allow.packages", "openssh-client", "ssh is used from this server."),
+    ("allow.packages", "bash", "Shell updates are security updates too."),
+    ("allow.packages", "coreutils", "The base tools get their fixes."),
+    ("allow.packages", "systemd", "The init system gets its fixes."),
+]]
+print(json.dumps(p, separators=(",", ":")))')
+
+phase_setup_full() {
+    ST_PHASE=after_setup_full
+    st_begin
+    # The draw-only role's program, which the launcher starts only when
+    # it is installed (pezate-setup-root real.rs program_ok).
+    if [ -f /usr/libexec/pezate/pezate-setup-draw ]; then
+        st_mark pkg:part-present:draw
+    else
+        st_mark pkg:part-absent:draw
+    fi
+    st_user_make
+    st_full_round full-N --root-final ''
+    # The long check: paged for the 80x24 read before the role started,
+    # though the terminal is 132x60 by then.
+    ST_FULL_LONG=yes
+    st_full_round full-resized --resize-on "PgDn=132x60" --root-final Y
+    ST_FULL_LONG=""
+    [ -f "$LIB/i18n-ja.txt" ] ||
+        infra "no lib/i18n-ja.txt: run the VM runner through lib/standin_run.sh"
+    ST_ANSWER=6
+    st_full_round full-ja --lang-table "$LIB/i18n-ja.txt" --root-final ''
+    ST_ANSWER=""
+    # PEZATE_SETUP_DRAW_SIZE, the size the launcher reads before the
+    # role starts and hands to pezate-config-apply (pezate-setup-root
+    # hand_off_env): a value set by the person is not passed on (the
+    # launcher builds the child's environment), whether through the
+    # entry, through sudo or in root's own environment; the check is
+    # still paged for the real 80x24.
+    # With the long check, so that a larger size would show as one page.
+    ST_FULL_LONG=yes
+    st_full_round env-big --env PEZATE_SETUP_DRAW_SIZE=200x80 --root-final ''
+    ST_CMD="/usr/bin/sudo PEZATE_SETUP_DRAW_SIZE=200x80 /usr/libexec/pezate/pezate-setup-root en"
+    st_full_round env-sudo --root-final ''
+    for v in abc 0x0 99999x99999; do
+        ST_CMD="/usr/bin/env PEZATE_SETUP_DRAW_SIZE=$v /usr/libexec/pezate/pezate-setup-root en"
+        st_full_round "env-$v" --root-final ''
+    done
+    ST_CMD=""
+    ST_FULL_LONG=""
+    st_full_round full-Y --root-final y
+    if [ -e "$SE_MARK" ]; then st_mark full-Y:done-mark=present; else st_mark full-Y:done-mark=absent; fi
+    st_end setup-full:done
 }

@@ -66,6 +66,7 @@
 #   setup-entry (k45) comes after prepare with CONFIG_APPLY=skip
 #   setup-through (k46) comes after prepare with CONFIG_APPLY=skip
 #   setup-ja (k65) comes after prepare with CONFIG_APPLY=skip
+#   setup-full (k73) comes after prepare with CONFIG_APPLY=skip
 #   setup-lang (k72) comes after prepare with CONFIG_APPLY=skip
 #   setup-key (k47) comes after prepare with CONFIG_APPLY=skip
 #   setup-key-pass (k60) comes after prepare with CONFIG_APPLY=skip
@@ -16713,6 +16714,7 @@ case $phase in
     setup-entry) phase_setup_entry ;;
     setup-through) phase_setup_through ;;
     setup-ja) phase_setup_ja ;;
+    setup-full) phase_setup_full ;;
     setup-lang) phase_setup_lang ;;
     setup-key) phase_setup_key ;;
     setup-key-pass) phase_setup_key_pass ;;

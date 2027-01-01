@@ -427,6 +427,27 @@ ROOT_SCREEN = b"pezate setup: review the change to /etc/pezate/pezate.toml."
 ROOT_KEY_LINE = b"AI key: will be placed (not shown)"
 ROOT_LEVEL_PROMPT = b"Approve this protection level? [Y/n]: "
 ROOT_MARK_PROMPT = b"Approve this marked change? [Y/n]: "
+# On a full-screen terminal the setup's last screen is drawn by the
+# draw-only role (crate pezate-setup-draw, review.rs: TITLE, READ_ON,
+# CHOOSE, DO_NOT_WRITE, CONTINUE); then root prints its last check
+# (crate pezate-config-apply, from_setup/review.rs: FINAL_HEADING, the
+# four lines, LIST_HEADING and each line with [n/m]) and asks once
+# (FINAL_PROMPT), paged with MORE_LINE when it does not fit. When a role
+# handed over is not used, one line says so (DRAW_FALLBACK_LINE).
+DRAW_TITLE = b"Review and save"
+DRAW_READ_ON = b"Down, PgDn or Space: read to the end."
+DRAW_CHOOSE = b"Left/Right or Tab: choose. Enter: take it. Esc: stop without writing."
+DRAW_DO_NOT_WRITE = b"Do not write"
+DRAW_CONTINUE = b"Continue to the final check"
+FINAL_HEADING = b"== Final check (printed by pezate's root part) =="
+FINAL_FACTS = [b"Approval key:     ", b"AI destination:   ", b"Protection level: ",
+               b"Files to write:   "]
+FINAL_LIST = re.compile(rb"^Changes that need your approval: ([0-9]+)$", re.M)
+FINAL_ITEM = re.compile(rb"^\[([0-9]+)/([0-9]+)\] ", re.M)
+FINAL_PROMPT = b"Write all of this? Type y to write; Enter alone writes nothing [y/N]: "
+FINAL_MORE = re.compile(rb"-- [0-9]+ of [0-9]+ lines\. Enter: next lines \(this does not write "
+                        rb"anything\) --")
+DRAW_FALLBACK = b"The full-screen view did not start. The setup continues here as text."
 ROOT_WHOLE_PROMPT = (b"Write this configuration, make the system changes above and restart "
                      b"the executor? [Y/n]: ")
 ROOT_WHOLE_PROMPT_OLD = (b"Write this configuration to /etc/pezate/pezate.toml and apply it? "
@@ -871,7 +892,8 @@ def key_marks(run, text):
 
 
 def marks(run, out, rc, answers_sent, passwords_sent, seen, fd7, sudo_new, tio_before, tio_after,
-          key=None, echo_at_key=None, inet=None):
+          key=None, echo_at_key=None, inet=None, screen=None, more=None, final_tio=None,
+          prompt_tr=None, draw_tr=None):
     """The markers of one run, from what was recorded. out: the terminal's
     bytes (and the stdout file); rc: an int, "timeout" or "signal-<n>";
     seen: program names in the tree; fd7: {name: True/False} for the
@@ -988,6 +1010,9 @@ def marks(run, out, rc, answers_sent, passwords_sent, seen, fd7, sudo_new, tio_b
     else:
         m.append("%s:root-stop=%s" % (run, clean(st.group(1)) if st else "none"))
     m.extend(front_marks(run, text, lines))
+    m.extend(final_marks(run, text, lines, screen, more, prompt_tr, draw_tr))
+    for name, on in (final_tio or {}).items():
+        m.append("%s:final-tio:%s=%s" % (run, name, "on" if on else "off"))
     m.extend(key_marks(run, text))
     if key:
         m.append(run + (":key-shown" if key in out else ":key-not-shown"))
@@ -1178,6 +1203,153 @@ def parse_winsize(v):
     return cols, rows
 
 
+def parse_resize(v):
+    """--resize-after <question>=<cols>x<rows>: (question, (cols,
+    rows)); <question> names one of the driver's answer queues."""
+    word, sep, size = v.partition("=")
+    if not sep or not word:
+        raise ValueError("--resize-after is <question>=<cols>x<rows>")
+    return word, parse_winsize(size)
+
+
+TIO_FLAGS = (("icanon", 3, "ICANON"), ("echo", 3, "ECHO"), ("isig", 3, "ISIG"),
+             ("icrnl", 0, "ICRNL"), ("iuclc", 0, "IUCLC"))
+
+
+def tio_flags(fd):
+    """{name: on} of the terminal's line settings that root's question
+    needs (stty(1) names), or {} when they cannot be read."""
+    try:
+        t = termios.tcgetattr(fd)
+    except termios.error:
+        return {}
+    return {name: bool(t[i] & getattr(termios, flag, 0)) for name, i, flag in TIO_FLAGS}
+
+
+def parse_resize_on(v):
+    """--resize-on <text>=<cols>x<rows>: (text as bytes, (cols, rows)),
+    split at the last =."""
+    text, sep, size = v.rpartition("=")
+    if not sep or not text:
+        raise ValueError("--resize-on is <text>=<cols>x<rows>")
+    return text.encode(), parse_winsize(size)
+
+
+def final_marks(run, text, lines, screen=None, more=None, prompt_tr=None, draw_tr=None):
+    """The markers of the draw-only role's screen and of root's last
+    check after it. <screen>: (cols, rows) of the terminal as the person
+    sees it; <more>, <prompt_tr>: the page line and the question in a
+    table's language (patterns)."""
+    m = []
+    # The role's page in English or, with a table, in its language
+    # (<draw_tr>: title, the end of the line under the window, choose
+    # line and the two choices, as bytes). The title alone is also the
+    # line-form root screen's heading.
+    for title, read_on, choose, no, go in [
+            (DRAW_TITLE, DRAW_READ_ON, DRAW_CHOOSE, DRAW_DO_NOT_WRITE, DRAW_CONTINUE)] + (
+            [draw_tr] if draw_tr else []):
+        if title in text and read_on in text and run + ":draw-review-screen" not in m:
+            m.append(run + ":draw-review-screen")
+        if (choose in text and no in text and go in text
+                and run + ":draw-choices" not in m):
+            m.append(run + ":draw-choices")
+    if DRAW_FALLBACK in lines:
+        m.append(run + ":draw-fallback-line")
+    found = FINAL_HEAD.search(text)
+    head = found.start() if found else -1
+    asks = sorted(question_ends(text, loose(FINAL_PROMPT))
+                  | (question_ends(text, prompt_tr) if prompt_tr is not None else set()))
+    m.append("%s:final-prompts=%d" % (run, len(asks)))
+    if head < 0:
+        return m
+    m.append(run + ":final-heading")
+    tail = text[head:]
+    after = [e for e in asks if e > head]
+    ask_end = after[0] if after else -1
+    start = loose(FINAL_PROMPT).search(text, head)
+    if prompt_tr is not None:
+        tr = prompt_tr.search(text, head)
+        if tr and (start is None or tr.start() < start.start()):
+            start = tr
+    prompt = start.start() - head if start and ask_end >= 0 else -1
+    check = tail[:prompt] if prompt >= 0 else tail
+    facts = [f for f in FINAL_FACTS if re.search(rb"^" + re.escape(f) + rb"\S", check, re.M)]
+    m.append("%s:final-facts=%d" % (run, len(facts)))
+    lst = FINAL_LIST.search(check)
+    if lst:
+        m.append("%s:final-list=%s" % (run, lst.group(1).decode()))
+    items = FINAL_ITEM.findall(check)
+    m.append("%s:final-items=%d" % (run, len(items)))
+    if lst and items and all(int(t) == int(lst.group(1)) for _, t in items) and \
+            [int(n) for n, _ in items] == list(range(1, len(items) + 1)):
+        m.append(run + ":final-items-numbered")
+    if prompt >= 0 and FINAL_MORE.search(tail[prompt:]) is None:
+        m.append(run + ":final-prompt-after-check")
+    if screen and prompt >= 0:
+        m.extend(page_marks(run, text, ask_end, screen, more))
+    return m
+
+
+# The heading of root's last check at the start of a line or right after
+# the screen was cleared (ESC [ 2 J, the cursor at the top first).
+CLEAR = b"\x1b[2J"
+FINAL_HEAD = re.compile(rb"(?:\n|" + re.escape(CLEAR) + rb")" + re.escape(FINAL_HEADING) + rb"\r?\n")
+
+ESCAPE = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Za-z]|.)")
+
+
+def cells(line):
+    """The columns <line> (bytes, no escapes) takes: two for a wide or
+    full-width character, one for the others, none for a control."""
+    import unicodedata
+    n = 0
+    for ch in line.decode("utf-8", "replace"):
+        if unicodedata.category(ch) in ("Cc", "Cf", "Mn"):
+            continue
+        n += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return n
+
+
+def screen_rows(segment, cols):
+    """The rows <segment> (what was written, no CR) takes on a terminal
+    <cols> wide, from the start of its first line to its last character:
+    each line at least one row, a longer one as many as it needs."""
+    plain = ESCAPE.sub(b"", segment)
+    return sum(max(1, -(-cells(x) // cols)) for x in plain.split(b"\n"))
+
+
+def page_marks(run, text, end, screen, more=None):
+    """Whether each page of root's last check fits the terminal of
+    <screen> (cols, rows): from where the draw-only role gave the
+    terminal back (the last leave of the alternate screen before the
+    check) or from the end of the page line answered before it, to the
+    page line or the question (ending at <end>), so that the first line
+    of the page is still on the screen when the page line or the
+    question is. More than <rows> rows means that line scrolled away."""
+    cols, rows = screen
+    found = [x for x in FINAL_HEAD.finditer(text, 0, end)]
+    head = found[-1].start()
+    if text.startswith(CLEAR, head):
+        # Root cleared the screen: the heading is its first row.
+        start = head + len(CLEAR)
+    else:
+        start = text.rfind(ALT_LEAVE, 0, head)
+        start = head + 1 if start < 0 else start + len(ALT_LEAVE)
+    ends = [x.end() for x in FINAL_MORE.finditer(text, start, end)]
+    if more is not None:
+        ends += [x.end() for x in more.finditer(text, start, end)]
+    pages, at = [], start
+    for e in sorted(ends) + [end]:
+        pages.append(screen_rows(text[at:e], cols))
+        # The answer to a page line is echoed with its line feed.
+        nl = text.find(b"\n", e, end)
+        at = e if nl < 0 else nl + 1
+    m = ["%s:final-pages=%d" % (run, len(pages)),
+         "%s:final-page-rows-max=%d" % (run, max(pages))]
+    m.append(run + (":final-pages-fit" if max(pages) <= rows else ":final-page-too-tall"))
+    return m
+
+
 def set_winsize(fd, size):
     """The terminal's size (TIOCSWINSZ), before the program starts, so
     that its first look at the size sees it."""
@@ -1364,6 +1536,7 @@ LANG_PROMPT_KEYS = {
     "root-level": "apply.level_prompt",
     "root-whole": "apply.whole_prompt",
     "key-ready": "root.key_ready",
+    "final": "apply.final_prompt",
 }
 PLACEHOLDER = re.compile(rb"\{[a-z_]+\}")
 
@@ -1419,7 +1592,7 @@ def lang_counters(table):
           "consent": loose(CONSENT_PROMPT),
           "select": SELECT_PROMPT,
           "root-level": ROOT_LEVEL_PROMPT, "root-whole": ROOT_WHOLE_ASK,
-          "key-ready": KEY_READY}
+          "key-ready": KEY_READY, "final": loose(FINAL_PROMPT)}
     for word, key in LANG_PROMPT_KEYS.items():
         out[word] = either(en[word], table[key],
                            question_pattern if word == "key-ready" else loose)
@@ -1434,7 +1607,17 @@ def lang_counters(table):
     out["root-restart"] = lambda b: asked_count(b, ROOT_RESTART_ASK) + len(restart.findall(b))
     # Known by its heading in every language, not by the table's text.
     out["all-security"] = all_security_count
+    more = more_pattern(table["apply.final_more"])
+    out["final-more"] = lambda b: len(FINAL_MORE.findall(b)) + len(more.findall(b))
     return out
+
+
+def more_pattern(text):
+    """The page line of root's last check in a table's language: its
+    numbers any digits, wrapped as the screens wrap."""
+    parts = PLACEHOLDER.split(text)
+    body = rb"[0-9]+".join(loose(x).pattern for x in parts)
+    return re.compile(body)
 
 
 def read_ai_texts(path):
@@ -1544,6 +1727,10 @@ def run(a):
         ["root-whole", ROOT_WHOLE_ASK, [x.encode() for x in a.root_whole], a.answer_delay],
         # The launcher's pause before ssh-keygen: Enter alone.
         ["key-ready", KEY_READY, [b""], a.answer_delay],
+        # Root's last check after the draw-only role: Enter for each
+        # page but the last, then --root-final for its one question.
+        ["final-more", FINAL_MORE, [b""] * 20, a.answer_delay],
+        ["final", FINAL_PROMPT, [x.encode() for x in a.root_final], a.answer_delay],
     ]
     table = read_lang_table(a.lang_table) if a.lang_table else None
     words = lang_counters(table) if table else {}
@@ -1567,6 +1754,16 @@ def run(a):
     empties_sent = 0
     keyfiles = []
     presses = Presses(a.press, a.answer_delay)
+    resize = a.resize_after
+    resized = False
+    # The size the person's terminal has: the first size given. A
+    # --resize-on size is one the test sets as a program on the terminal
+    # might; it is not the person's screen.
+    screen = a.winsize or (resize[1] if resize else None)
+    # At once, before any --press due on the same text (those wait
+    # --answer-delay): the program sees the new size before the keys.
+    resizes = Presses(a.resize_on, 0)
+    final_tio = None
     rc = None
     tio_before = tio_after = None
     deadline = time.monotonic() + a.timeout
@@ -1646,6 +1843,8 @@ def run(a):
                 if (word == "select" and swap_select and swap_state == "not-reached"
                         and sent[word] + 1 == swap_select[0]):
                     swap_state = swap_pair(swap_select[1], swap_select[2])
+                if word == "final" and final_tio is None:
+                    final_tio = tio_flags(master)
                 if word == "key":
                     try:
                         echo_at_key = ("on" if termios.tcgetattr(master)[3] & termios.ECHO
@@ -1655,11 +1854,17 @@ def run(a):
                 os.write(master, answers.pop(0) + b"\n")
                 sent[word] += 1
                 del since[word]
+                if resize and resize[0] == word and not answers:
+                    set_winsize(master, resize[1])
+                    resized = True
             # Keys typed once a text is on the screen, each in turn, the
             # answer delay after it came.
             typed = presses.due(b, now)
             if typed is not None:
                 os.write(master, typed)
+            size = resizes.due(b, now)
+            if size is not None:
+                set_winsize(master, size)
             # sudo's question, at the end of what was written so far.
             if password and passwords_sent < 3 and PASSWORD_PROMPT.search(b[pw_from:]):
                 os.write(master, password + b"\n")
@@ -1717,7 +1922,15 @@ def run(a):
     # the key is in it); the file never holds the key.
     m = marks(a.run, out, rc, sent["language"], passwords_sent, watch.seen, watch.fd7,
               sudo_new, tio_before, tio_after, key=key, echo_at_key=echo_at_key,
-              inet=len(watch.inet) if a.stdio == "pty" else None)
+              inet=len(watch.inet) if a.stdio == "pty" else None, screen=screen,
+              more=more_pattern(table["apply.final_more"]) if table else None,
+              final_tio=final_tio,
+              prompt_tr=loose(table["apply.final_prompt"]) if table else None,
+              draw_tr=(table["draw.title"], PLACEHOLDER.split(table["draw.read_on"])[-1].strip(),
+                       table["draw.choose"], table["draw.do_not_write"], table["draw.continue"])
+              if table else None)
+    if a.resize_on:
+        m.append("%s:resized-on=%d" % (a.run, resizes.sent))
     if table:
         m.extend(lang_marks(a.run, out, table, words, ai_texts))
     if passphrase:
@@ -1732,6 +1945,9 @@ def run(a):
         passphrase = None
     if a.press:
         m.append("%s:pressed=%d" % (a.run, presses.sent))
+    if resize:
+        m.append("%s:resized=%s" % (a.run, "yes" if resized else "no"))
+    m.append("%s:final-more-answered=%d" % (a.run, sent["final-more"]))
     if swap or swap_select:
         m.append("%s:swap-pair=%s" % (a.run, swap_state))
     if sampler:
@@ -1786,6 +2002,9 @@ def main(argv):
     r.add_argument("--ai-text-file")
     r.add_argument("--winsize", type=parse_winsize)
     r.add_argument("--press", type=parse_press, action="append", default=[])
+    r.add_argument("--resize-after", type=parse_resize)
+    r.add_argument("--root-final", action="append", default=[])
+    r.add_argument("--resize-on", type=parse_resize_on, action="append", default=[])
     r.add_argument("argv", nargs="+")
     a = p.parse_args(argv)
     try:

@@ -582,6 +582,134 @@ class Marks(unittest.TestCase):
             t = d.read_lang_table(os.path.join(tables, lang + ".txt"))
             self.assertEqual(d.all_security_count(own(t)), 1, lang)
 
+    def final_check(self, items=2, more=()):
+        """Root's last check after the draw-only role as it writes it:
+        the role's leave of the alternate screen, the heading, the four
+        lines, the list and the question; each <more> a page line
+        (with the echo of Enter) after that many lines."""
+        lines = [d.FINAL_HEADING, b""] + [f + b"x" for f in d.FINAL_FACTS]
+        lines += [b"", b"Changes that need your approval: %d" % items]
+        for i in range(1, items + 1):
+            lines += [b"", b"[%d/%d] ~ a.b 1 -> 2 [LOWER]" % (i, items), b"    why"]
+        out = b"\x1b[?1049l\x1b[?25h\r\n"
+        for n, line in enumerate(lines):
+            out += line + b"\r\n"
+            if n + 1 in more:
+                out += (b"-- %d of %d lines. Enter: next lines (this does not write "
+                        b"anything) --\r\n" % (n + 1, len(lines)))
+        return out + d.FINAL_PROMPT
+
+    def test_final_check_after_the_draw_role(self):
+        """p386: the role's review, root's last check with its four lines,
+        the numbered list and one question, and a page that fits."""
+        out = (b"\x1b[?1049h" + d.DRAW_TITLE + b" Lines 1 of 9. " + d.DRAW_READ_ON + b"\r\n"
+               + d.DRAW_DO_NOT_WRITE + b"  " + d.DRAW_CONTINUE + b"\r\n" + d.DRAW_CHOOSE
+               + self.final_check() + b"\r\n")
+        m = d.marks("r", out, 14, 0, 0, set(), {}, b"", None, None, screen=(80, 24))
+        for x in ["r:draw-review-screen", "r:draw-choices", "r:final-heading",
+                  "r:final-facts=4", "r:final-list=2", "r:final-items=2",
+                  "r:final-items-numbered", "r:final-prompts=1", "r:final-prompt-after-check",
+                  "r:final-pages=1", "r:final-pages-fit"]:
+            self.assertIn(x, m)
+        self.assertNotIn("r:draw-fallback-line", m)
+        m = marks(d.DRAW_FALLBACK + b"\r\n\r\n" + d.ROOT_SCREEN + b"\r\n", rc=14)
+        self.assertIn("r:draw-fallback-line", m)
+        self.assertIn("r:final-prompts=0", m)
+        self.assertNotIn("r:final-heading", m)
+
+    def test_final_check_page_fit(self):
+        """F2 (p386 review): each page of root's last check, from where
+        the role gave the terminal back to its page line or question,
+        must fit the terminal, or its first line scrolled away. Wrapped
+        lines count as the rows they take; so do lines printed before
+        the heading after the role stopped."""
+        out = self.final_check(items=5)
+        m = d.final_marks("r", out.replace(b"\r", b""), [], (80, 24))
+        self.assertIn("r:final-page-too-tall", m)
+        self.assertIn("r:final-page-rows-max=25", m)
+        m = d.final_marks("r", out.replace(b"\r", b""), [], (80, 40))
+        self.assertIn("r:final-pages-fit", m)
+        # Paged: each page counted on its own, from after the echo.
+        out = self.final_check(items=5, more=(12,))
+        m = d.final_marks("r", out.replace(b"\r", b""), [], (80, 24))
+        self.assertIn("r:final-pages=2", m)
+        self.assertIn("r:final-pages-fit", m)
+        # The row the role left the cursor on, 12 lines, and the page
+        # line (one row on 80 columns).
+        self.assertIn("r:final-page-rows-max=14", m)
+        # Root clears the screen first (p388): its heading is the top
+        # row, so a check of 24 rows fits and one of 25 does not.
+        out = self.final_check(items=5).replace(b"\x1b[?25h\r\n", b"\x1b[?25h\x1b[H\x1b[2J")
+        m = d.final_marks("r", out.replace(b"\r", b""), [], (80, 24))
+        self.assertIn("r:final-heading", m)
+        self.assertIn("r:final-page-rows-max=24", m)
+        self.assertIn("r:final-pages-fit", m)
+        m = d.final_marks("r", (out + b"\r\nx").replace(b"\r", b""), [], (80, 23))
+        self.assertIn("r:final-page-too-tall", m)
+        # A line the role left after the terminal came back counts.
+        text = self.final_check(items=4).replace(b"\r", b"")
+        self.assertIn("r:final-pages-fit", d.final_marks("r", text, [], (80, 24)))
+        text = text.replace(b"\x1b[?25h\n", b"\x1b[?25h\n" + b"x\n" * 4)
+        self.assertIn("r:final-page-too-tall", d.final_marks("r", text, [], (80, 24)))
+
+    def test_screen_rows_and_cells(self):
+        self.assertEqual(d.screen_rows(b"a" * 80, 80), 1)
+        self.assertEqual(d.screen_rows(b"a" * 81, 80), 2)
+        self.assertEqual(d.screen_rows(b"\x1b[1mab\x1b[0m\n\ncd", 80), 3)
+        # Wide characters take two columns.
+        ja = "\u3042".encode() * 41
+        self.assertEqual(d.cells(ja), 82)
+        self.assertEqual(d.screen_rows(ja, 80), 2)
+        self.assertEqual(d.screen_rows(b"\x1b]104\x07\x1b(Bz", 80), 1)
+
+    def test_final_check_in_a_table_language(self):
+        """The Japanese question and page line of root's last check are
+        known (its question wraps at 72 columns)."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        t = d.read_lang_table(os.path.join(here, "..", "..", "..", "crates", "pezate-i18n",
+                                           "ja.txt"))
+        prompt = t["apply.final_prompt"]
+        more = t["apply.final_more"].replace(b"{all}", b"30").replace(b"{shown}", b"12")
+        words = d.lang_counters(t)
+        self.assertEqual(words["final"](prompt), 1)
+        self.assertEqual(words["final-more"](more + b"\r\n"), 1)
+        text = (self.final_check(items=1).replace(d.FINAL_PROMPT, prompt)).replace(b"\r", b"")
+        m = d.final_marks("r", text, [], (80, 24), d.more_pattern(t["apply.final_more"]),
+                          d.loose(prompt))
+        self.assertIn("r:final-prompts=1", m)
+        self.assertIn("r:final-pages-fit", m)
+
+    def test_final_tio_flags(self):
+        """F4 (p386 review): the terminal's line settings when root asks."""
+        import pty
+        import termios
+        master, slave = pty.openpty()
+        try:
+            f = d.tio_flags(slave)
+            self.assertEqual(set(f), {"icanon", "echo", "isig", "icrnl", "iuclc"})
+            self.assertTrue(f["icanon"] and f["echo"])
+            t = termios.tcgetattr(slave)
+            t[3] &= ~termios.ICANON
+            termios.tcsetattr(slave, termios.TCSANOW, t)
+            self.assertFalse(d.tio_flags(master)["icanon"])
+        finally:
+            os.close(master)
+            os.close(slave)
+        m = d.marks("r", b"", 0, 0, 0, set(), {}, b"", None, None,
+                    final_tio={"icanon": True, "iuclc": False})
+        self.assertIn("r:final-tio:icanon=on", m)
+        self.assertIn("r:final-tio:iuclc=off", m)
+
+    def test_resize_options(self):
+        self.assertEqual(d.parse_resize("all-security=80x24"), ("all-security", (80, 24)))
+        self.assertEqual(d.parse_resize_on("PgDn or Space=132x60"), (b"PgDn or Space", (132, 60)))
+        for bad in ["all-security", "=80x24", "all-security=80"]:
+            with self.assertRaises(ValueError):
+                d.parse_resize(bad)
+        for bad in ["=80x24", "x=80"]:
+            with self.assertRaises(ValueError):
+                d.parse_resize_on(bad)
+
     def test_proposal_invalid(self):
         out = (d.ASKING + b"\r\nThe proposal did not pass pezate's checks and is not used. "
                b"Nothing was changed. Code: bad_schema (schema)\r\n")
