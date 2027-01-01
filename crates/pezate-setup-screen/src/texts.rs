@@ -10,22 +10,32 @@
 
 use pezate_i18n::Lang;
 
-/// Under a page with one choice to make.
-pub const KEYS_RADIO: &str = "Up/Down Choose  Enter Next  ? Help  Esc Cancel";
+/// Under a page with one choice to make, from which Esc does not go
+/// back.
+pub const KEYS_RADIO: &str = "Up/Down Choose  Enter Next  ? Help  Ctrl-C Stop";
+
+/// Under a page with one choice to make, from which Esc goes back one
+/// page ([`crate::Form::set_back`]).
+pub const KEYS_RADIO_BACK: &str = "Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop";
 
 /// Under a page with boxes to check.
-pub const KEYS_CHECKS: &str = "Up/Down Move  Space Check  Enter Next  ? Help  Esc Cancel";
+pub const KEYS_CHECKS: &str = "Up/Down Move  Space Check  Enter Next  ? Help  Ctrl-C Stop";
 
-/// Under a page with a field (`?` is a character there).
-pub const KEYS_FIELD: &str = "Type the answer  Enter Next  F1 Help  Esc Cancel";
+/// Under a page with a field (`?` is a character there), from which
+/// Esc does not go back.
+pub const KEYS_FIELD: &str = "Type the answer  Enter Next  F1 Help  Ctrl-C Stop";
+
+/// Under a page with a field from which Esc goes back one page.
+pub const KEYS_FIELD_BACK: &str = "Type the answer  Enter Next  Esc Back  F1 Help  Ctrl-C Stop";
 
 /// Under a page that is only read.
-pub const KEYS_READ: &str = "Enter Next  ? Help  Esc Cancel";
+pub const KEYS_READ: &str = "Enter Next  ? Help  Ctrl-C Stop";
 
 /// Under the help.
 pub const KEYS_HELP: &str = "Enter Back  Esc Back  PgUp/PgDn Scroll";
 
-/// The one question before the setup stops, after Esc or Ctrl-C.
+/// The one question before the setup stops, after Ctrl-C (or Esc on a
+/// page from which Esc does not go back).
 pub const STOP_QUESTION: &str =
     "Stop the setup? Nothing has been written. Your answers so far are not kept.";
 /// Its first choice, where the cursor starts.
@@ -50,10 +60,11 @@ pub const HELP_END: &str = "PgUp and PgDn scroll. Enter acts only after the end 
      was shown; before that it scrolls.";
 
 /// The help: stopping.
-pub const HELP_STOP: &str = "Esc or Ctrl-C stops the setup after one question; nothing is written.";
+pub const HELP_STOP: &str = "Ctrl-C stops the setup after one question; nothing is written.";
 
-/// The help: no way back.
-pub const HELP_BACK: &str = "To change an earlier answer, stop the setup and run pezate again.";
+/// The help: going back.
+pub const HELP_BACK: &str = "Esc goes back one screen and keeps your answers, until the facts \
+     are sent to the AI service.";
 
 /// The help: what is typed and pasted.
 pub const HELP_SECRET: &str = "The API key itself is never shown: each character appears as *. \
@@ -81,8 +92,10 @@ pub const HELP: &[&str] = &[
 /// tables hold under `screen.`.
 pub const KEYED: &[(&str, &str)] = &[
     ("screen.keys_radio", KEYS_RADIO),
+    ("screen.keys_radio_back", KEYS_RADIO_BACK),
     ("screen.keys_checks", KEYS_CHECKS),
     ("screen.keys_field", KEYS_FIELD),
+    ("screen.keys_field_back", KEYS_FIELD_BACK),
     ("screen.keys_read", KEYS_READ),
     ("screen.keys_help", KEYS_HELP),
     ("screen.stop_question", STOP_QUESTION),

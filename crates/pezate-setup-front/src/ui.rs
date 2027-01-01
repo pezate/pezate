@@ -24,6 +24,19 @@ use crate::texts::{self as t, tr};
 #[derive(Debug)]
 pub struct Cancelled;
 
+/// How a question of the dialogue before anything is sent is asked
+/// again and left: on a page, Esc may go back one page, and a field may
+/// start with the answer given there before. The line form has no way
+/// back and never starts a field with text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Nav<'a> {
+    /// Esc goes back one page from this question.
+    pub back: bool,
+    /// The text a field starts with (the answer given there before,
+    /// when the person came back): Enter alone gives it again.
+    pub prefill: &'a str,
+}
+
 /// One answer of a [`Menu`].
 #[derive(Debug, Clone)]
 pub struct MenuChoice {
@@ -133,6 +146,34 @@ pub trait Ui {
     /// Ask for a secret of at most `max` bytes (one byte more is kept
     /// of a longer one, so that the caller refuses it).
     fn secret(&mut self, prompt: &str, max: usize) -> Result<Secret, Cancelled>;
+    /// [`Ui::ask`] at a question that may be left by going back one
+    /// page and whose field may start with text ([`Nav`]): `Ok(None)`
+    /// when the person went back. What was said for the page and not
+    /// shown is then dropped: the page gone back to says its own text
+    /// again. The line form asks as [`Ui::ask`] does.
+    fn ask_nav(
+        &mut self,
+        prompt: &str,
+        quiet: bool,
+        menu: Option<&Menu>,
+        nav: Nav<'_>,
+    ) -> Result<Option<String>, Cancelled> {
+        let _ = nav;
+        self.ask(prompt, quiet, menu).map(Some)
+    }
+    /// [`Ui::secret`] at a question that may be left by going back
+    /// one page (`back`): `Ok(None)` when the person went back, and
+    /// what was typed into the field is wiped. The line form asks as
+    /// [`Ui::secret`] does.
+    fn secret_nav(
+        &mut self,
+        prompt: &str,
+        max: usize,
+        back: bool,
+    ) -> Result<Option<Secret>, Cancelled> {
+        let _ = back;
+        self.secret(prompt, max).map(Some)
+    }
     /// Show the changes and give, for each, whether it is taken.
     fn changes(&mut self, items: &[ChangeItem]) -> Result<Vec<bool>, Cancelled>;
     /// The last step before the bundle goes to the launcher. Nothing

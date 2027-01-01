@@ -938,9 +938,12 @@ fn help_is_a_page_of_fixed_texts_and_closes_back_to_the_page() {
         let text = s.borrow().plain();
         assert!(text.contains("What this step decides."), "{text}");
         assert!(text.contains("Help |"), "{text}");
-        assert!(text.contains(t::HELP_BACK), "{text}");
+        let bare = |x: &str| x.replace('|', "").split_whitespace().collect::<String>();
+        assert!(bare(&text).contains(&bare(t::HELP_BACK)), "{text}");
         for close in [key::ENTER, b"\x1b".as_slice(), key::CTRL_C, open] {
-            let (mut f, s) = form(typed(&[open, close, key::DOWN, key::ENTER]));
+            // Enter scrolls a help taller than the window first (End
+            // shows its end); the other keys close it at once.
+            let (mut f, s) = form(typed(&[open, key::END, close, key::DOWN, key::ENTER]));
             assert_eq!(
                 f.radio(&page(&["Pick."]), &c, 0, None),
                 Ok(Picked::Choice(1))
@@ -1044,10 +1047,19 @@ fn while_the_program_works_only_the_keys_that_stop_are_taken() {
     assert_eq!(f.show(&page(&["Working."])), Ok(()));
     assert_eq!(f.poll_stop(), Ok(()));
     assert_eq!(f.poll_stop(), Ok(()));
-    for stop in [b"\x03".as_slice(), b"\x1b"] {
-        let (mut f, _) = form(vec![Step::Fast(stop.to_vec())]);
-        assert_eq!(f.show(&page(&["Working."])), Ok(()));
-        assert_eq!(f.poll_stop(), Err(Stopped));
+    let (mut f, _) = form(vec![Step::Fast(b"\x03".to_vec())]);
+    assert_eq!(f.show(&page(&["Working."])), Ok(()));
+    assert_eq!(f.poll_stop(), Err(Stopped));
+    // Esc does nothing there, however often it is pressed.
+    let (mut f, _) = form(vec![
+        Step::Fast(b"\x1b".to_vec()),
+        Step::Idle(Duration::from_millis(100)),
+        Step::Fast(b"\x1b".to_vec()),
+        hour(),
+    ]);
+    assert_eq!(f.show(&page(&["Working."])), Ok(()));
+    for _ in 0..4 {
+        assert_eq!(f.poll_stop(), Ok(()));
     }
     // Keys pressed while it worked do not answer the next page.
     let (mut f, _) = form(vec![
@@ -1124,6 +1136,192 @@ fn every_language_fits_the_smallest_terminal() {
             assert_eq!(pezate_i18n::width(row), 80, "{lang:?} {row}");
         }
     }
+}
+
+/// With going back on, a lone Esc ends the page as going back, and
+/// nothing of it is answered; arrows (sequences that start with ESC)
+/// still move, Ctrl-C still asks before stopping, and in the help Esc
+/// only closes it. An ESC with more right behind it is not a lone Esc.
+#[test]
+fn a_lone_esc_goes_back_where_going_back_is_on() {
+    let c = choices(&["One", "Two", "Three"]);
+    let (mut f, s) = form(typed(&[key::DOWN, b"\x1b", key::ENTER]));
+    f.set_back(true);
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    assert!(f.went_back());
+    assert!(!f.went_back(), "asking clears it");
+    let all = s.borrow().plain();
+    assert!(!all.contains(t::STOP_QUESTION), "{all}");
+    assert!(all.contains(t::KEYS_RADIO_BACK), "{all}");
+    // The Enter after it is left for the next page.
+    assert_eq!(s.borrow().script, [Step::Type(key::ENTER.to_vec())]);
+    // A field too, with what was typed left in its sink.
+    let (mut f, s) = form(vec![
+        Step::Type(b"ab".to_vec()),
+        Step::Type(b"\x1b".to_vec()),
+        Step::Idle(Duration::from_secs(1)),
+    ]);
+    f.set_back(true);
+    let mut line = Line(String::new());
+    assert_eq!(f.field(&page(&["Name:"]), &mut line, None), Err(Stopped));
+    assert!(f.went_back());
+    assert!(s.borrow().plain().contains(t::KEYS_FIELD_BACK));
+    // Arrows move; Enter then answers.
+    let (mut f, _) = form(typed(&[key::DOWN, key::DOWN, key::UP, key::ENTER]));
+    f.set_back(true);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(1))
+    );
+    assert!(!f.went_back());
+    // Ctrl-C asks first, and going on comes back to the page.
+    let (mut f, s) = form(typed(&[key::CTRL_C, key::ENTER, key::ENTER]));
+    f.set_back(true);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+    assert!(s.borrow().plain().contains(t::STOP_QUESTION));
+    // At the question before stopping Esc closes it: no going back.
+    let (mut f, _) = form(typed(&[key::CTRL_C, b"\x1b", key::ENTER]));
+    f.set_back(true);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+    assert!(!f.went_back());
+    // In the help Esc closes the help.
+    let (mut f, _) = form(typed(&[key::F1, b"\x1b", key::ENTER]));
+    f.set_back(true);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+    assert!(!f.went_back());
+    // ESC with a key right behind it, in one read or streaming in, is
+    // not a lone Esc: it goes nowhere and answers nothing.
+    for behind in [
+        vec![Step::Type(b"\x1by".to_vec())],
+        vec![Step::Type(b"\x1b".to_vec()), Step::Fast(b"\r".to_vec())],
+    ] {
+        let (mut f, s) = form(behind);
+        f.set_back(true);
+        assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+        assert!(!f.went_back(), "{:?}", s.borrow().script);
+        assert!(!s.borrow().plain().contains(t::STOP_QUESTION));
+    }
+    // While the terminal is too small Esc does nothing.
+    let small = Size { cols: 60, rows: 10 };
+    let big = Size { cols: 80, rows: 24 };
+    let (mut f, _) = form(vec![
+        Step::Resize(small),
+        Step::Type(b"\x1b".to_vec()),
+        Step::Resize(big),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    f.set_back(true);
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+    assert!(!f.went_back());
+    // Off (the default): Esc opens the question before stopping, and
+    // the hints do not offer going back.
+    let (mut f, s) = form(typed(&[b"\x1b", key::ENTER, key::ENTER]));
+    assert_eq!(
+        f.radio(&page(&["Pick."]), &c, 0, None),
+        Ok(Picked::Choice(0))
+    );
+    assert!(!f.went_back());
+    let all = s.borrow().plain();
+    assert!(all.contains(t::STOP_QUESTION), "{all}");
+    assert!(all.contains(t::KEYS_RADIO), "{all}");
+    assert!(!all.contains("Esc Back  ?"), "{all}");
+}
+
+/// The line set with [`Form::set_stop_note`] is shown above the
+/// question before stopping, and only while it is set.
+#[test]
+fn the_stop_note_is_shown_above_the_question() {
+    let c = choices(&["One"]);
+    let note = "The facts were already sent, so you cannot go back.";
+    let (mut f, s) = form(typed(&[b"\x1b", key::ENTER, key::ENTER]));
+    f.set_stop_note(Some(note.to_string()));
+    let mut checked = [true];
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    let all = s.borrow().plain();
+    let at = all.find(note).unwrap();
+    assert!(all[at..].contains(t::STOP_QUESTION), "{all}");
+    f.set_stop_note(None);
+    drop(f);
+    let (mut f, s) = form(typed(&[b"\x1b", key::ENTER, key::ENTER]));
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert!(!s.borrow().plain().contains(note));
+}
+
+/// The hints and the help lines on stopping and going back, as the
+/// setup's UX note writes them, in English and in Japanese.
+#[test]
+fn the_back_and_stop_texts_are_exact() {
+    assert_eq!(
+        t::KEYS_RADIO,
+        "Up/Down Choose  Enter Next  ? Help  Ctrl-C Stop"
+    );
+    assert_eq!(
+        t::KEYS_RADIO_BACK,
+        "Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop"
+    );
+    assert_eq!(
+        t::KEYS_FIELD,
+        "Type the answer  Enter Next  F1 Help  Ctrl-C Stop"
+    );
+    assert_eq!(
+        t::KEYS_FIELD_BACK,
+        "Type the answer  Enter Next  Esc Back  F1 Help  Ctrl-C Stop"
+    );
+    assert_eq!(
+        t::HELP_STOP,
+        "Ctrl-C stops the setup after one question; nothing is written."
+    );
+    assert_eq!(
+        t::HELP_BACK,
+        "Esc goes back one screen and keeps your answers, until the facts are sent to the AI \
+         service."
+    );
+    let ja = |s| t::tr(Lang::Ja, s);
+    assert_eq!(
+        ja(t::KEYS_RADIO_BACK),
+        "Up/Down \u{9078}\u{3076}  Enter \u{6b21}\u{3078}  Esc \u{623b}\u{308b}  ? \u{30d8}\u{30eb}\u{30d7}  Ctrl-C \u{4e2d}\u{6b62}"
+    );
+    assert_eq!(
+        ja(t::KEYS_FIELD_BACK),
+        "\u{7b54}\u{3048}\u{3092}\u{5165}\u{529b}  Enter \u{6b21}\u{3078}  Esc \u{623b}\u{308b}  F1 \u{30d8}\u{30eb}\u{30d7}  Ctrl-C \u{4e2d}\u{6b62}"
+    );
+    assert_eq!(
+        ja(t::KEYS_RADIO),
+        "Up/Down \u{9078}\u{3076}  Enter \u{6b21}\u{3078}  ? \u{30d8}\u{30eb}\u{30d7}  Ctrl-C \u{4e2d}\u{6b62}"
+    );
+    assert_eq!(
+        ja(t::KEYS_FIELD),
+        "\u{7b54}\u{3048}\u{3092}\u{5165}\u{529b}  Enter \u{6b21}\u{3078}  F1 \u{30d8}\u{30eb}\u{30d7}  Ctrl-C \u{4e2d}\u{6b62}"
+    );
+    assert_eq!(
+        ja(t::HELP_STOP),
+        "Ctrl-C \u{3092}\u{62bc}\u{3059}\u{3068}\u{3001}1\u{56de}\u{78ba}\u{304b}\u{3081}\u{3066}\u{304b}\u{3089}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3092}\u{3084}\u{3081}\u{307e}\u{3059}\u{3002}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093}\u{3002}"
+    );
+    assert_eq!(
+        ja(t::HELP_BACK),
+        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306b}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306f}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}"
+    );
+    // Both are lines of the help.
+    assert!(t::HELP.contains(&t::HELP_STOP) && t::HELP.contains(&t::HELP_BACK));
+    let c = choices(&["One"]);
+    let (mut f, s) = form(typed(&[key::F1]));
+    assert_eq!(f.radio(&page(&["Pick."]), &c, 0, None), Err(Stopped));
+    let bare = |x: &str| x.split_whitespace().collect::<String>();
+    let all = bare(&s.borrow().plain().replace('|', ""));
+    assert!(all.contains(&bare(t::HELP_STOP)), "{all}");
+    assert!(all.contains(&bare(t::HELP_BACK)), "{all}");
 }
 
 #[test]

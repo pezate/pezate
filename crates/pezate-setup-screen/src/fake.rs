@@ -84,6 +84,9 @@ pub struct Shared {
     pub size: Option<Size>,
     /// How often the input was dropped.
     pub discards: usize,
+    /// How much had been written ([`Shared::out`]) each time the input
+    /// was dropped: tells whether a page was drawn before the drop.
+    pub discarded_at: Vec<usize>,
     /// The scripted clock, from `base`.
     pub now: Duration,
     /// Where the clock starts.
@@ -105,6 +108,7 @@ pub fn fake(script: Vec<Step>) -> (Fake, Rc<RefCell<Shared>>) {
         mode: COOKED,
         size: Some(Size { cols: 80, rows: 24 }),
         discards: 0,
+        discarded_at: Vec::new(),
         now: Duration::ZERO,
         base: Instant::now(),
         waited: Duration::ZERO,
@@ -334,6 +338,7 @@ impl Device for Fake {
 impl Shared {
     fn drop_input(&mut self) {
         self.discards += 1;
+        self.discarded_at.push(self.out.len());
         self.queue.clear();
         while matches!(self.script.front(), Some(Step::Ahead(_))) {
             self.script.pop_front();

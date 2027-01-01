@@ -205,6 +205,14 @@ pub struct Form<D: Device> {
     /// The choice Enter was pressed on, at the page with one choice to
     /// make that was answered last.
     picked: usize,
+    /// Esc goes back one page on the pages shown from now on
+    /// ([`Form::set_back`]).
+    back: bool,
+    /// The page shown last was left with Esc, going back
+    /// ([`Form::went_back`]).
+    went_back: bool,
+    /// Shown above the question before stopping ([`Form::set_stop_note`]).
+    stop_note: Option<String>,
 }
 
 /// `s`, a text of pezate's own, as rows of at most `width` columns
@@ -312,7 +320,37 @@ impl<D: Device> Form<D> {
             title: title.to_string(),
             keep,
             picked: 0,
+            back: false,
+            went_back: false,
+            stop_note: None,
         })
+    }
+
+    /// Let Esc go back one page (`true`), or open the question before
+    /// stopping as on every other page (`false`, the default), on the
+    /// pages shown from now on. A page left by going back ends with
+    /// [`Stopped`], and [`Form::went_back`] then tells it apart from a
+    /// stop. The key hints follow: `Esc Back` is shown only where Esc
+    /// goes back. Only a lone Esc goes back: the key reader tells it
+    /// from a sequence that starts with ESC (an arrow, a function key)
+    /// by a short wait, and an Esc that came with dropped input is not
+    /// taken. Ctrl-C and its kin still open the question before
+    /// stopping; in the help and at that question Esc closes them as
+    /// before; and while the terminal is too small Esc does nothing.
+    pub fn set_back(&mut self, on: bool) {
+        self.back = on;
+    }
+
+    /// Whether the page shown last ended because Esc went back. Asking
+    /// clears it.
+    pub fn went_back(&mut self) -> bool {
+        std::mem::take(&mut self.went_back)
+    }
+
+    /// A line of pezate's own shown above the question before stopping
+    /// (why there is no way back from here), or none.
+    pub fn set_stop_note(&mut self, note: Option<String>) {
+        self.stop_note = note;
     }
 
     /// Whether the pages are on the full screen (not given back yet).
@@ -600,12 +638,18 @@ impl<D: Device> Form<D> {
         };
         let mut fresh = true;
         let mut dropped = self.dropped();
+        // Esc goes back from this page (not from the help or the
+        // question before stopping over it).
+        let back = self.back && mode == Mode::Page;
+        self.went_back = false;
         loop {
             let mut hints = match (mode, &*kind) {
                 (Mode::Shown, _) => "",
                 (Mode::Help, _) => tr(self.lang, t::KEYS_HELP),
                 (_, Kind::Read) => tr(self.lang, t::KEYS_READ),
+                (_, Kind::Field { .. }) if back => tr(self.lang, t::KEYS_FIELD_BACK),
                 (_, Kind::Field { .. }) => tr(self.lang, t::KEYS_FIELD),
+                (_, Kind::Radio { .. }) if back => tr(self.lang, t::KEYS_RADIO_BACK),
                 (_, Kind::Radio { .. }) => tr(self.lang, t::KEYS_RADIO),
                 (_, Kind::Checks { .. }) => tr(self.lang, t::KEYS_CHECKS),
             }
@@ -689,9 +733,11 @@ impl<D: Device> Form<D> {
                 Event::Key(k) => k,
             };
             let Some(g) = g else {
-                // Too small to ask the question before stopping.
+                // Too small to ask the question before stopping. Esc
+                // does not go back from a page that is not seen.
                 match mode {
                     _ if !stop_key => continue,
+                    Mode::Page if back && !ctrl_stop => continue,
                     Mode::Help => return Ok(()),
                     _ => return Err(Stopped),
                 }
@@ -706,6 +752,13 @@ impl<D: Device> Form<D> {
                 // keys that stop, pressed again, stop.
                 Mode::StopAsk if ctrl_stop => return Err(Stopped),
                 Mode::StopAsk if stop_key => return Ok(()),
+                // A lone Esc (the key reader waited to tell it from a
+                // sequence, and it did not come with dropped input):
+                // one page back. Nothing of this page is answered.
+                Mode::Page if back && key == Key::Esc => {
+                    self.went_back = true;
+                    return Err(Stopped);
+                }
                 Mode::Page if stop_key => {
                     self.ask_stop()?;
                     // Going on: the Enter that answered the question
@@ -844,9 +897,15 @@ impl<D: Device> Form<D> {
     /// cursor starts (stopping writes and sends nothing, so this is
     /// the side on which nothing is lost). `Ok` to go on.
     fn ask_stop(&mut self) -> Result<(), Stopped> {
+        let mut body = Vec::new();
+        if let Some(note) = &self.stop_note {
+            body.push(Block::Own(note.clone()));
+            body.push(Block::Blank);
+        }
+        body.push(Block::Own(tr(self.lang, t::STOP_QUESTION).to_string()));
         let page = Page {
             step: String::new(),
-            body: vec![Block::Own(tr(self.lang, t::STOP_QUESTION).to_string())],
+            body,
             help: String::new(),
         };
         let choices = [
@@ -956,8 +1015,9 @@ impl<D: Device> Form<D> {
 
     /// While the program works and a page is shown ([`Form::show`]):
     /// take the keys that came in without waiting. A key that stops
-    /// (Ctrl-C and its kin, Esc) stops at once, with no question;
-    /// every other key is dropped.
+    /// (Ctrl-C and its kin) stops at once, with no question; every
+    /// other key is dropped, Esc too (it does nothing here: an Esc
+    /// meant to go back must not end the setup).
     pub fn poll_stop(&mut self) -> Result<(), Stopped> {
         // More events than one read can hold are left for the next
         // call.
@@ -967,9 +1027,9 @@ impl<D: Device> Form<D> {
             };
             match term.next_event(Some(std::time::Duration::ZERO)) {
                 Ok(Event::Timeout) => return Ok(()),
-                Ok(Event::Key(Key::Esc | Key::Ctrl('c' | 'd' | 'z' | '\\')))
-                | Ok(Event::Closed)
-                | Err(_) => return Err(Stopped),
+                Ok(Event::Key(Key::Ctrl('c' | 'd' | 'z' | '\\'))) | Ok(Event::Closed) | Err(_) => {
+                    return Err(Stopped)
+                }
                 Ok(_) => {}
             }
         }

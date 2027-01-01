@@ -18,7 +18,7 @@ use crate::secret::Secret;
 use crate::term::Term;
 use crate::texts::{self as t, fill, stop, tr};
 use crate::ui::{
-    ask_yes_no, Cancelled, ChangeItem, LineUi, Menu, MenuChoice, MenuKey, Reason, ResultLine, Ui,
+    Cancelled, ChangeItem, LineUi, Menu, MenuChoice, MenuKey, Nav, Reason, ResultLine, Ui,
 };
 use crate::{
     AFTER_ANSWER_MARGIN, ANSWER_TIMEOUT, ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_ENDPOINT, FORMAT,
@@ -81,6 +81,25 @@ fn cancelled(_: Cancelled) -> Outcome {
     Outcome::Stop(stop::CANCELLED)
 }
 
+/// How a question before anything is sent was left without its answer.
+#[derive(Debug)]
+enum Left {
+    /// The person went back one page (Esc, on the pages only).
+    Back,
+    /// The dialogue ends.
+    Out(Outcome),
+}
+
+impl From<Outcome> for Left {
+    fn from(o: Outcome) -> Left {
+        Left::Out(o)
+    }
+}
+
+/// The answer of a question before anything is sent, or how it was
+/// left.
+type Moved<T> = Result<T, Left>;
+
 /// Write one of pezate's own lines, wrapped, and a line end. Every line
 /// of pezate's own text goes through here; the AI's lines and the exact
 /// bytes of the facts go through [`say_raw`].
@@ -111,28 +130,42 @@ fn end(ui: &mut dyn Ui, lines: &[&str], code: &'static str) -> Outcome {
     Outcome::Stop(code)
 }
 
-/// Ask until `accept` takes an answer, at most [`TRIES`] times. A page
-/// offers the answers of `menu`; the answer picked there is checked by
-/// `accept` like a typed one, and counts like one.
+/// Ask until `accept` takes an answer, at most [`TRIES`] refused
+/// answers in all: `tries` counts them for this question, and is not
+/// reset when the person goes back and comes to it again. A page offers
+/// the answers of `menu`; the answer picked there is checked by
+/// `accept` like a typed one, and counts like one. `nav` says whether
+/// Esc goes back and what the field starts with (only the first time
+/// it is shown: a field asked again after a refused answer starts
+/// empty, as in line form).
 fn ask_checked<T>(
     ui: &mut dyn Ui,
     lang: Lang,
     prompt: &str,
     menu: Option<&Menu>,
+    mut nav: Nav<'_>,
+    tries: &mut usize,
     mut accept: impl FnMut(&str) -> Result<T, String>,
-) -> Step<T> {
-    for _ in 0..TRIES {
-        let line = ui.ask(prompt, false, menu).map_err(cancelled)?;
+) -> Moved<T> {
+    while *tries < TRIES {
+        let Some(line) = ui.ask_nav(prompt, false, menu, nav).map_err(cancelled)? else {
+            return Err(Left::Back);
+        };
         match accept(&line) {
             Ok(v) => return Ok(v),
-            Err(why) => say(ui, &why).map_err(cancelled)?,
+            Err(why) => {
+                *tries += 1;
+                nav.prefill = "";
+                say(ui, &why).map_err(cancelled)?;
+            }
         }
     }
     Err(end(
         ui,
         &[tr(lang, t::TOO_MANY_TRIES_LINE), tr(lang, t::MANUAL_WAY)],
         stop::TOO_MANY_TRIES,
-    ))
+    )
+    .into())
 }
 
 /// The label a page shows for a line of a numbered list of the line
@@ -226,8 +259,16 @@ impl Service {
 
 /// The menu of AI services, then its number. Only `1`, `2` or `3`,
 /// typed exactly, is taken; anything else is asked again, and the third
-/// refused answer ends the setup (`too_many_tries`).
-fn choose_service(ui: &mut dyn Ui, lang: Lang) -> Step<Service> {
+/// refused answer ends the setup (`too_many_tries`). On a page the
+/// cursor starts on `before`, the service chosen before when the person
+/// came back; with `back`, Esc goes back one page.
+fn choose_service(
+    ui: &mut dyn Ui,
+    lang: Lang,
+    before: Option<Service>,
+    back: bool,
+    tries: &mut usize,
+) -> Moved<Service> {
     let c = cancelled;
     heading(ui, lang, t::STEP_SERVICE).map_err(c)?;
     blank(ui).map_err(c)?;
@@ -252,14 +293,21 @@ fn choose_service(ui: &mut dyn Ui, lang: Lang) -> Step<Service> {
                 detail: Vec::new(),
             })
             .collect(),
-        start: 0,
+        start: match before {
+            None | Some(Service::OpenAi) => 0,
+            Some(Service::Anthropic) => 1,
+            Some(Service::Other) => 2,
+        },
         extra: None,
     };
+    let nav = Nav { back, prefill: "" };
     ask_checked(
         ui,
         lang,
         tr(lang, t::SERVICE_PROMPT),
         Some(&menu),
+        nav,
+        tries,
         |answer| Service::from_answer(answer).ok_or_else(|| tr(lang, t::SERVICE_BAD).to_string()),
     )
 }
@@ -273,25 +321,14 @@ fn checked_endpoint(lang: Lang, l: &str) -> Result<(String, String), String> {
     }
 }
 
-/// The endpoint and its host: set for 1 and 2 (and said in one line),
-/// asked for 3. Both pass [`parse_endpoint`] and are then written to the
-/// configuration as they are.
-fn endpoint_for(ui: &mut dyn Ui, lang: Lang, service: Service) -> Step<(String, String)> {
-    let (Some((endpoint, _)), Some(set_line)) =
-        (service.fixed_endpoint(), service.endpoint_set_line())
-    else {
-        blank(ui).map_err(cancelled)?;
-        return ask_checked(ui, lang, tr(lang, t::ENDPOINT_PROMPT), None, |l| {
-            checked_endpoint(lang, l)
-        });
+/// The endpoint set for 1 and 2 and its host, checked as a typed one
+/// is; `None` for 3, whose endpoint is typed ([`ask_endpoint`]).
+fn fixed_endpoint(ui: &mut dyn Ui, lang: Lang, service: Service) -> Step<Option<(String, String)>> {
+    let Some((endpoint, _)) = service.fixed_endpoint() else {
+        return Ok(None);
     };
     match checked_endpoint(lang, endpoint) {
-        Ok(e) => {
-            let line = fill(lang, set_line, &[("endpoint", endpoint)]);
-            blank(ui).map_err(cancelled)?;
-            say(ui, &line).map_err(cancelled)?;
-            Ok(e)
-        }
+        Ok(e) => Ok(Some(e)),
         // Never for the constants (a test checks them); refused as a
         // typed one would be.
         Err(why) => Err(end(
@@ -302,11 +339,61 @@ fn endpoint_for(ui: &mut dyn Ui, lang: Lang, service: Service) -> Step<(String, 
     }
 }
 
+/// The line that says the endpoint set for 1 and 2 (nothing for 3),
+/// as a paragraph of its own.
+fn say_fixed_endpoint(ui: &mut dyn Ui, lang: Lang, service: Service) -> Result<(), Cancelled> {
+    if let (Some((endpoint, _)), Some(set_line)) =
+        (service.fixed_endpoint(), service.endpoint_set_line())
+    {
+        blank(ui)?;
+        say(ui, &fill(lang, set_line, &[("endpoint", endpoint)]))?;
+    }
+    Ok(())
+}
+
+/// The endpoint of another service (3), and its host: typed, and it
+/// passes [`parse_endpoint`]; it is then written to the configuration
+/// as it is. Asked before the key, so that a key is always typed for
+/// the endpoint it is sent to. The field starts with `before`, the
+/// endpoint typed before when the person came back.
+fn ask_endpoint(
+    ui: &mut dyn Ui,
+    lang: Lang,
+    before: &str,
+    tries: &mut usize,
+) -> Moved<(String, String)> {
+    let nav = Nav {
+        back: true,
+        prefill: before,
+    };
+    ask_checked(
+        ui,
+        lang,
+        tr(lang, t::ENDPOINT_PROMPT),
+        None,
+        nav,
+        tries,
+        |l| checked_endpoint(lang, l),
+    )
+}
+
 /// The model: Enter alone takes the service's default where it has
 /// one; any name, the default included, must pass [`model_name_ok`].
-fn model_for(ui: &mut dyn Ui, lang: Lang, service: Service) -> Step<String> {
+/// The field starts with `before`, the name given before when the
+/// person came back.
+fn model_for(
+    ui: &mut dyn Ui,
+    lang: Lang,
+    service: Service,
+    before: &str,
+    tries: &mut usize,
+) -> Moved<String> {
     let prompt = service.model_prompt_in(lang);
-    ask_checked(ui, lang, &prompt, None, |l| {
+    let nav = Nav {
+        back: true,
+        prefill: before,
+    };
+    ask_checked(ui, lang, &prompt, None, nav, tries, |l| {
         let name = match (l, service.default_model()) {
             ("", Some(d)) => d,
             _ => l,
@@ -320,30 +407,48 @@ fn model_for(ui: &mut dyn Ui, lang: Lang, service: Service) -> Step<String> {
 }
 
 /// The key: 1 to [`KEY_MAX`] bytes of printable ASCII without spaces,
-/// read with echo off. An empty line ends the setup without the AI.
-/// No byte of the key is shown: the line form shows one `*` for each
-/// character ([`crate::term::read_masked`]), a page shows nothing.
-fn read_key(ui: &mut dyn Ui, lang: Lang, prompt: &str) -> Step<Secret> {
-    for _ in 0..TRIES {
-        let key = ui.secret(prompt, KEY_MAX).map_err(cancelled)?;
+/// read with echo off. An empty line ends the setup without the AI,
+/// unless a key was received before (`have`: the person came back to
+/// this question): then Enter alone keeps that key (`Ok(None)`). A key
+/// typed is given back (`Ok(Some)`); the caller wipes the one before
+/// as it takes it. No byte of the key is shown: one `*` is shown for
+/// each character. Refused keys are counted in `tries` as for the
+/// other questions.
+fn read_key(
+    ui: &mut dyn Ui,
+    lang: Lang,
+    prompt: &str,
+    have: bool,
+    tries: &mut usize,
+) -> Moved<Option<Secret>> {
+    while *tries < TRIES {
+        let Some(key) = ui.secret_nav(prompt, KEY_MAX, true).map_err(cancelled)? else {
+            return Err(Left::Back);
+        };
         if key.is_empty() {
+            if have {
+                return Ok(None);
+            }
             return Err(end(
                 ui,
                 &[tr(lang, t::NO_KEY_LINE), tr(lang, t::MANUAL_WAY)],
                 stop::NO_KEY,
-            ));
+            )
+            .into());
         }
         if key.len() <= KEY_MAX && key.as_ref().iter().all(|b| (0x21..=0x7e).contains(b)) {
-            return Ok(key);
+            return Ok(Some(key));
         }
         drop(key);
+        *tries += 1;
         say(ui, tr(lang, t::KEY_BAD)).map_err(cancelled)?;
     }
     Err(end(
         ui,
         &[tr(lang, t::TOO_MANY_TRIES_LINE), tr(lang, t::MANUAL_WAY)],
         stop::TOO_MANY_TRIES,
-    ))
+    )
+    .into())
 }
 
 /// What the consent screen says: where the facts go and what is sent.
@@ -389,8 +494,8 @@ fn consent_text(
 /// What a page offers at the consent question, under a question of
 /// its own (the line form's `[Y/n/v]` and how to type are not shown):
 /// "Do not send" (the answer `n`) first, where the cursor starts, with
-/// what it does under it; then "Send" (`y`); and the key `v` for the
-/// exact bytes. Enter alone does not send on a page. (In line form
+/// what it does under it; then "Send" (`y`), with the line that there
+/// is no way back after it; and the key `v` for the exact bytes. Enter alone does not send on a page. (In line form
 /// Enter alone sends, as before.)
 pub fn consent_menu(lang: Lang) -> Menu {
     Menu {
@@ -404,7 +509,7 @@ pub fn consent_menu(lang: Lang) -> Menu {
             MenuChoice {
                 answer: "y".to_string(),
                 label: tr(lang, t::CONSENT_SEND).to_string(),
-                detail: Vec::new(),
+                detail: vec![tr(lang, t::CONSENT_NO_BACK).to_string()],
             },
         ],
         start: 0,
@@ -418,7 +523,15 @@ pub fn consent_menu(lang: Lang) -> Menu {
 
 /// The consent screen. `Ok(())` only when the answer was Enter alone
 /// or `y` ([`yes_no`]): typed in line form, or picked on a page from
-/// [`consent_menu`].
+/// [`consent_menu`]. Nothing of an answer here is kept: each time the
+/// page is shown it starts on "Do not send", with the values as they
+/// are now. On a page Esc goes back one page.
+///
+/// Typed-ahead input is dropped before each time it is asked, so a
+/// stray Enter typed while waiting cannot answer it, and also what is
+/// typed in the first [`QUIET_BEFORE_READ`] after it is shown. The end
+/// of input, an error, the deadline and a terminal that is not one
+/// stop: they never count as yes.
 fn consent(
     ui: &mut dyn Ui,
     lang: Lang,
@@ -427,17 +540,27 @@ fn consent(
     model: &str,
     facts: &Facts,
     exact: &[u8],
-) -> Step<()> {
+) -> Moved<()> {
     let c = cancelled;
     heading(ui, lang, t::STEP_CONSENT).map_err(c)?;
     blank(ui).map_err(c)?;
     consent_text(ui, lang, endpoint, host, model, facts).map_err(c)?;
     let menu = consent_menu(lang);
+    let nav = Nav {
+        back: true,
+        prefill: "",
+    };
     loop {
+        if !ui.is_terminal() {
+            return Err(c(Cancelled).into());
+        }
         let prompt = tr(lang, t::CONSENT_PROMPT);
-        match ask_yes_no(ui, prompt, &["v"], true, Some(&menu)).map_err(c)? {
-            Ok(true) => return Ok(()),
-            Err(_) => {
+        let Some(answer) = ui.ask_nav(prompt, true, Some(&menu), nav).map_err(c)? else {
+            return Err(Left::Back);
+        };
+        match (yes_no(&answer), answer.as_str()) {
+            (Some(true), _) => return Ok(()),
+            (None, "v") => {
                 say(ui, tr(lang, t::EXACT_BYTES_HEADER)).map_err(c)?;
                 // Checked printable ASCII without a backslash, so ident
                 // shows every byte as it is: what is shown is what is
@@ -447,13 +570,15 @@ fn consent(
                 say(ui, tr(lang, t::EXACT_BYTES_END)).map_err(c)?;
                 blank(ui).map_err(c)?;
             }
-            Ok(false) => {
+            (Some(false), _) => {
                 return Err(end(
                     ui,
                     &[tr(lang, t::NOT_SENT_LINE), tr(lang, t::MANUAL_WAY)],
                     stop::DECLINED,
-                ))
+                )
+                .into())
             }
+            (None, _) => {}
         }
     }
 }
@@ -798,13 +923,17 @@ pub fn level_description_in(lang: Lang, level: ProtectionLevel) -> String {
 /// alone, another number or anything else is asked again, and the
 /// third refused answer ends the setup (`too_many_tries`). The level
 /// is the person's: it is not part of what is sent to the AI part, and
-/// the AI's proposal cannot name it.
+/// the AI's proposal cannot name it. On a page the cursor starts on
+/// `before`, the level chosen before when the person came back (the
+/// first level otherwise), and Esc goes back one page.
 fn protection_level(
     ui: &mut dyn Ui,
     lang: Lang,
     declared: Declaration,
     facts: LevelFacts,
-) -> Step<Option<ProtectionLevel>> {
+    before: Option<ProtectionLevel>,
+    tries: &mut usize,
+) -> Moved<Option<ProtectionLevel>> {
     let c = cancelled;
     match declared {
         Declaration::Declared(l) => {
@@ -819,7 +948,8 @@ fn protection_level(
                 ui,
                 &[tr(lang, t::LEVEL_INVALID_LINE)],
                 stop::PROTECTION_LEVEL_INVALID,
-            ));
+            )
+            .into());
         }
         Declaration::NotDeclared => {}
     }
@@ -833,7 +963,12 @@ fn protection_level(
     // Each choice: its number and name, then what it is under it, with
     // an empty line between the choices. A page offers the same
     // choices.
-    let mut menu = Menu::default();
+    let mut menu = Menu {
+        start: before
+            .and_then(|b| levels.iter().position(|l| *l == b))
+            .unwrap_or(0),
+        ..Menu::default()
+    };
     for (i, l) in levels.iter().enumerate() {
         let mut detail = vec![level_description_in(lang, *l)];
         if *l == ProtectionLevel::Pl0 && offer.withheld() == Some(Withheld::NotBtrfs) {
@@ -865,7 +1000,11 @@ fn protection_level(
             t::LEVEL_PROMPT_3
         },
     );
-    let level = ask_checked(ui, lang, prompt, Some(&menu), |answer| {
+    let nav = Nav {
+        back: true,
+        prefill: "",
+    };
+    let level = ask_checked(ui, lang, prompt, Some(&menu), nav, tries, |answer| {
         levels
             .iter()
             .enumerate()
@@ -893,6 +1032,259 @@ pub fn language_payload(language: Language, name: Option<&str>) -> String {
         (Language::Other, Some(n)) => format!("other {n}"),
         (l, _) => l.tag().to_string(),
     }
+}
+
+/// The answers given before anything is sent, as the dialogue goes on
+/// with them.
+struct Before {
+    /// The name of the language `other`.
+    language_name: Option<String>,
+    /// The endpoint.
+    endpoint: String,
+    /// The API key: the one copy the front holds.
+    key: Secret,
+    model: String,
+    /// The level the person chose, when none was declared.
+    level: Option<ProtectionLevel>,
+}
+
+/// The pages before anything is sent, in order. Which page comes
+/// after which depends on the answers: the name of the language only
+/// for `other`; the endpoint only for another service (3), and there
+/// before the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    LanguageName,
+    Service,
+    Endpoint,
+    Key,
+    Model,
+    Level,
+    Consent,
+}
+
+impl Page {
+    /// Where each page counts its refused answers.
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The answers so far, kept while the person goes back and forth.
+#[derive(Default)]
+struct Given {
+    language_name: Option<String>,
+    service: Option<Service>,
+    /// The endpoint and its host: set with the service for 1 and 2,
+    /// typed for 3.
+    endpoint: Option<(String, String)>,
+    /// The key, typed for `endpoint`. Wiped when it is dropped: when
+    /// the service or the endpoint changes, and when a new key is
+    /// typed in its place.
+    key: Option<Secret>,
+    /// The key was wiped because the endpoint changed: say so above the
+    /// key's field.
+    key_erased: bool,
+    model: Option<String>,
+    level: Option<ProtectionLevel>,
+}
+
+/// Ask the questions before anything is sent to the AI part, up to and
+/// including the consent.
+///
+/// On the pages, Esc goes back one page from every page but the first
+/// (the first is the language's name for `other`, or the AI service).
+/// Going back keeps the answers given and shows them again where the
+/// page gets its answer: the choice the cursor starts on, the text a
+/// field starts with, and for the key a line that says a key was
+/// received and that Enter alone keeps it. Every page after it is then
+/// asked again from the values as they are now; nothing answered on a
+/// later page is taken without being asked again, and the consent page
+/// starts on "Do not send" each time. When an answer changes, the ones
+/// that depend on it are dropped: another AI service drops its key,
+/// endpoint and model (the key is wiped); another endpoint, by even one
+/// character, wipes the key, says so above the key's field, and asks
+/// it again (going back to the endpoint before does not bring it back).
+/// A key typed in the place of one received before wipes the one
+/// before as it is taken, so the front holds one copy. Refused answers
+/// are counted per question over all its visits. Once the consent was
+/// given nothing goes back.
+fn ask_before_sending(
+    start: &Start,
+    ui: &mut dyn Ui,
+    lang: Lang,
+    declared: Declaration,
+    facts: &Facts,
+    exact: &[u8],
+) -> Moved<Before> {
+    let c = cancelled;
+    let first = if start.language == Language::Other {
+        Page::LanguageName
+    } else {
+        Page::Service
+    };
+    let mut g = Given::default();
+    let mut tries = [0usize; 7];
+    let mut at = first;
+    // The page was reached by going back: it says again what the page
+    // before it said (its step's heading), since what was said and not
+    // shown was dropped.
+    let mut came_back = false;
+    loop {
+        let tried = &mut tries[at.index()];
+        let next = match at {
+            Page::LanguageName => {
+                heading(ui, lang, t::STEP_LANGUAGE).map_err(c)?;
+                blank(ui).map_err(c)?;
+                let nav = Nav {
+                    back: false,
+                    prefill: g.language_name.as_deref().unwrap_or(""),
+                };
+                let prompt = tr(lang, t::LANGUAGE_NAME_PROMPT);
+                ask_checked(ui, lang, prompt, None, nav, tried, |l| {
+                    // ASCII only in this version: the name is written
+                    // to pezate.toml and shown on the root screen.
+                    if l.is_ascii() && language_name_ok(l) {
+                        Ok(l.to_string())
+                    } else {
+                        Err(tr(lang, t::LANGUAGE_NAME_BAD).to_string())
+                    }
+                })
+                .map(|name| {
+                    g.language_name = Some(name);
+                    Page::Service
+                })
+            }
+            Page::Service => {
+                choose_service(ui, lang, g.service, first != Page::Service, tried).and_then(|s| {
+                    if g.service != Some(s) {
+                        // Another service: nothing typed for the one
+                        // before is kept (the key is wiped as it is
+                        // dropped), so its key is never sent to another.
+                        g.key = None;
+                        g.key_erased = false;
+                        g.endpoint = None;
+                        g.model = None;
+                    }
+                    g.service = Some(s);
+                    if let Some(e) = fixed_endpoint(ui, lang, s)? {
+                        g.endpoint = Some(e);
+                    }
+                    // Each question is a paragraph of its own.
+                    blank(ui).map_err(c)?;
+                    Ok(if s == Service::Other {
+                        Page::Endpoint
+                    } else {
+                        Page::Key
+                    })
+                })
+            }
+            Page::Endpoint => {
+                if came_back {
+                    heading(ui, lang, t::STEP_SERVICE).map_err(c)?;
+                    blank(ui).map_err(c)?;
+                }
+                let before = g.endpoint.as_ref().map_or("", |(e, _)| e.as_str());
+                ask_endpoint(ui, lang, before, tried).and_then(|(e, h)| {
+                    let same = g.endpoint.as_ref().is_some_and(|(b, _)| *b == e);
+                    if !same && g.key.is_some() {
+                        // The key was typed for the endpoint before.
+                        g.key = None;
+                        g.key_erased = true;
+                    }
+                    g.endpoint = Some((e, h));
+                    blank(ui).map_err(c)?;
+                    Ok(Page::Key)
+                })
+            }
+            Page::Key => {
+                let service = g.service.unwrap_or(Service::Other);
+                if came_back {
+                    heading(ui, lang, t::STEP_SERVICE).map_err(c)?;
+                    blank(ui).map_err(c)?;
+                }
+                if g.key_erased {
+                    say(ui, tr(lang, t::KEY_ERASED_LINE)).map_err(c)?;
+                    blank(ui).map_err(c)?;
+                } else if g.key.is_some() {
+                    say(ui, tr(lang, t::KEY_KEPT_LINE)).map_err(c)?;
+                    blank(ui).map_err(c)?;
+                }
+                let prompt = tr(lang, service.key_prompt());
+                read_key(ui, lang, prompt, g.key.is_some(), tried).and_then(|typed| {
+                    if let Some(k) = typed {
+                        // The key before is wiped first: one copy.
+                        drop(g.key.take());
+                        g.key = Some(k);
+                        g.key_erased = false;
+                    }
+                    say_fixed_endpoint(ui, lang, service).map_err(c)?;
+                    blank(ui).map_err(c)?;
+                    Ok(Page::Model)
+                })
+            }
+            Page::Model => {
+                let service = g.service.unwrap_or(Service::Other);
+                if came_back {
+                    heading(ui, lang, t::STEP_SERVICE).map_err(c)?;
+                    say_fixed_endpoint(ui, lang, service).map_err(c)?;
+                    blank(ui).map_err(c)?;
+                }
+                let before = g.model.as_deref().unwrap_or("");
+                model_for(ui, lang, service, before, tried).and_then(|m| {
+                    g.model = Some(m);
+                    blank(ui).map_err(c)?;
+                    say(ui, tr(lang, t::CHANGE_LATER_LINE)).map_err(c)?;
+                    Ok(Page::Level)
+                })
+            }
+            Page::Level => {
+                protection_level(ui, lang, declared, facts.level, g.level, tried).map(|l| {
+                    g.level = l;
+                    Page::Consent
+                })
+            }
+            Page::Consent => {
+                let (Some((endpoint, host)), Some(model)) = (&g.endpoint, &g.model) else {
+                    return Err(c(Cancelled).into());
+                };
+                match consent(ui, lang, endpoint, host, model, facts, exact) {
+                    Ok(()) => break,
+                    Err(e) => Err(e),
+                }
+            }
+        };
+        match next {
+            Ok(page) => {
+                at = page;
+                came_back = false;
+            }
+            Err(Left::Back) => {
+                let service = g.service.unwrap_or(Service::Other);
+                at = match at {
+                    Page::Consent if matches!(declared, Declaration::Declared(_)) => Page::Model,
+                    Page::Consent => Page::Level,
+                    Page::Level => Page::Model,
+                    Page::Model => Page::Key,
+                    Page::Key if service == Service::Other => Page::Endpoint,
+                    Page::Key | Page::Endpoint => Page::Service,
+                    Page::Service | Page::LanguageName => first,
+                };
+                came_back = true;
+            }
+            Err(out) => return Err(out),
+        }
+    }
+    let (Some((endpoint, _)), Some(key), Some(model)) = (g.endpoint, g.key, g.model) else {
+        return Err(c(Cancelled).into());
+    };
+    Ok(Before {
+        language_name: g.language_name,
+        endpoint,
+        key,
+        model,
+        level: g.level,
+    })
 }
 
 /// On pages: until the AI part's next frame begins, show about once a
@@ -980,44 +1372,23 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
         ));
     }
 
-    let language_name = if start.language == Language::Other {
-        heading(ui, lang, t::STEP_LANGUAGE).map_err(c)?;
-        blank(ui).map_err(c)?;
-        Some(ask_checked(
-            ui,
-            lang,
-            tr(lang, t::LANGUAGE_NAME_PROMPT),
-            None,
-            |l| {
-                // ASCII only in this version: the name is written to
-                // pezate.toml and shown on the root screen.
-                if l.is_ascii() && language_name_ok(l) {
-                    Ok(l.to_string())
-                } else {
-                    Err(tr(lang, t::LANGUAGE_NAME_BAD).to_string())
-                }
-            },
-        )?)
-    } else {
-        None
+    // The questions before anything is sent, one page each. On the
+    // pages Esc goes back one page from every one of them but the
+    // first; the line form has no way back and asks them in this
+    // order once.
+    let a = match ask_before_sending(start, ui, lang, declared, &facts, exact) {
+        Ok(a) => a,
+        Err(Left::Out(o)) => return Err(o),
+        // The first page does not go back.
+        Err(Left::Back) => return Err(Outcome::Stop(stop::CANCELLED)),
     };
-
-    // The service, then its key (always asked, never reused), then the
-    // endpoint (set for 1 and 2, typed for 3), then the model.
-    // Each question, and the line that says the endpoint set for 1 and
-    // 2, is a paragraph of its own.
-    let service = choose_service(ui, lang)?;
-    blank(ui).map_err(c)?;
-    let key = read_key(ui, lang, tr(lang, service.key_prompt()))?;
-    let (endpoint, host) = endpoint_for(ui, lang, service)?;
-    blank(ui).map_err(c)?;
-    let model = model_for(ui, lang, service)?;
-    blank(ui).map_err(c)?;
-    say(ui, tr(lang, t::CHANGE_LATER_LINE)).map_err(c)?;
-
-    let level = protection_level(ui, lang, declared, facts.level)?;
-
-    consent(ui, lang, &endpoint, &host, &model, &facts, exact)?;
+    let Before {
+        language_name,
+        endpoint,
+        key,
+        model,
+        level,
+    } = a;
 
     // The answer may take up to ANSWER_TIMEOUT, and the front then needs
     // AFTER_ANSWER_MARGIN to check and show it and hand the bundle over.

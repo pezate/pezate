@@ -56,6 +56,14 @@
 //!   and the Enter that answered is not a key of the step. Stopping
 //!   ends the page with [`Stopped`]; the program writes nothing after
 //!   it. In the help, Esc only closes the help.
+//! - **Going back is Esc, where the program allows it**
+//!   ([`Form::set_back`]): a lone Esc (told from the sequences that
+//!   start with ESC by the key reader's short wait, and never one that
+//!   came with dropped input) ends the page with [`Stopped`] and
+//!   [`Form::went_back`]; nothing of the page is answered. The page
+//!   gone back to is a new page: it drops what was typed before it was
+//!   drawn. Elsewhere Esc asks before stopping, as above; while the
+//!   program works ([`Form::poll_stop`]) it does nothing.
 //! - **While the terminal is smaller than 80x24** only a notice is
 //!   shown and only the keys that stop are taken; what was chosen and
 //!   typed so far is kept.

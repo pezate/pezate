@@ -39,11 +39,13 @@
 //!    version);
 //! 4. asks which AI service is used, by number (`flow::Service`): 1
 //!    OpenAI, 2 Anthropic, 3 another service with an OpenAI-compatible
-//!    Chat Completions API. Then reads the API key with echo off
-//!    ([`term`]), into a buffer wiped when dropped; an empty line ends
-//!    the setup without the AI (`no_key`);
+//!    Chat Completions API. For 3 it then asks the endpoint (before the
+//!    key, so that a key is always typed for the endpoint it goes to).
+//!    Then reads the API key with echo off ([`term`]), into a buffer
+//!    wiped when dropped; an empty line ends the setup without the AI
+//!    (`no_key`);
 //! 5. for 1 and 2, sets the endpoint from [`OPENAI_ENDPOINT`] or
-//!    [`ANTHROPIC_ENDPOINT`] and says so in one line; for 3, asks it.
+//!    [`ANTHROPIC_ENDPOINT`] and says so in one line after the key.
 //!    Either way it passes `pezate_config::ai::parse_endpoint` and is
 //!    written as typed; no provider is written. Then asks the model
 //!    (`pezate_config::ai::model_name_ok`): for 2, Enter alone takes
@@ -118,7 +120,10 @@
 //! ([`flow`]): a page changes how an answer is chosen, and the answer
 //! goes through the checks, the limit of tries and the deadline of the
 //! line form. On the pages the consent step marks "Do not send", the
-//! key is not drawn at all, and before the bundle is sent the pages end
+//! key is shown only as one `*` for each character, Esc goes back one
+//! page until the facts are sent (steps 3 to 6; answers kept, the
+//! answers that depend on a changed one dropped, the key wiped when the
+//! service or the endpoint changes), and before the bundle is sent the pages end
 //! and the difference is written in line form, with no question: the
 //! one typed `y` before anything is written is the root writer's.
 //! Stopping (Ctrl-C) sends `STOP cancelled`.

@@ -21,8 +21,18 @@
 //!   count, never a byte of the key.
 //! - Why an answer typed into a field was refused is shown under the
 //!   field, after `! `, until something is typed.
+//! - Before the facts are sent, Esc goes back one page (from every
+//!   page of the dialogue but its first, where it opens the question
+//!   before stopping). The answers given are kept and shown again: the
+//!   choice the cursor starts on, the text a field starts with, or, for
+//!   the API key, a line that says a key was received and that Enter
+//!   alone keeps it. The consent page starts again on "Do not send".
+//!   What the dialogue does with an answer that changed is its own
+//!   ([`crate::flow`]).
 //! - While the AI part works, a line shows how long the wait has
-//!   been, and Ctrl-C or Esc stops the setup.
+//!   been, and Ctrl-C stops the setup; Esc does nothing there.
+//! - Once the facts are sent there is no way back: Esc opens the
+//!   question before stopping, with a line that says why.
 //! - Before the bundle is handed over the pages end and the
 //!   difference is written in line form ([`Ui::hand_off`]). No
 //!   question is asked there: the one typed `y` before anything is
@@ -42,7 +52,7 @@ use pezate_term::Device;
 
 use crate::secret::Secret;
 use crate::texts::{self as t, fill, tr};
-use crate::ui::{Cancelled, ChangeItem, Menu, Reason, Ui};
+use crate::ui::{Cancelled, ChangeItem, Menu, Nav, Reason, Ui};
 
 /// `body` with what the page asks at its end, after an empty row.
 fn with(mut body: Vec<Block>, ask: Option<&str>) -> Vec<Block> {
@@ -142,6 +152,8 @@ pub struct FullUi<D: Device> {
     last: Option<(String, Vec<Block>)>,
     /// The page shown while the program works ([`Ui::show`]).
     working: Vec<Block>,
+    /// The language of the dialogue's texts, as the last heading said.
+    lang: Lang,
 }
 
 impl<D: Device> FullUi<D> {
@@ -154,6 +166,7 @@ impl<D: Device> FullUi<D> {
             body: Vec::new(),
             last: None,
             working: Vec::new(),
+            lang: Lang::En,
         }
     }
 
@@ -215,6 +228,18 @@ impl<D: Device> FullUi<D> {
         (page, note)
     }
 
+    /// Whether the page shown last was left by going back. Then what
+    /// was said for it and not shown, and the question asked last, are
+    /// dropped: the page gone back to says its own text again.
+    fn gone_back(&mut self) -> bool {
+        if !self.form.went_back() {
+            return false;
+        }
+        self.body.clear();
+        self.last = None;
+        true
+    }
+
     /// Leave the pages; what was said and not answered is written in
     /// line form.
     fn leave(&mut self) -> Result<(), Cancelled> {
@@ -246,6 +271,7 @@ impl<D: Device> Ui for FullUi<D> {
     fn heading(&mut self, lang: Lang, name: &'static str) -> Result<(), Cancelled> {
         self.blank()?;
         self.last = None;
+        self.lang = lang;
         self.step = tr(lang, name).to_string();
         self.help = tr(lang, t::step_help(name)).to_string();
         Ok(())
@@ -288,8 +314,8 @@ impl<D: Device> Ui for FullUi<D> {
 
     /// The working page again with one line under it: how long the
     /// wait has been, and that Ctrl-C stops. Then the keys that came
-    /// in are taken: Ctrl-C (and its kin, and Esc) stops the setup at
-    /// once, as cancelled; nothing was written.
+    /// in are taken: Ctrl-C (and its kin) stops the setup at once, as
+    /// cancelled; nothing was written. Esc does nothing here.
     fn waiting(&mut self, lang: Lang, waited: Duration) -> Result<(), Cancelled> {
         if !self.form.is_full() {
             return Ok(());
@@ -314,30 +340,45 @@ impl<D: Device> Ui for FullUi<D> {
         true
     }
 
+    /// [`Ui::ask_nav`] with no way back and an empty field.
+    fn ask(&mut self, prompt: &str, quiet: bool, menu: Option<&Menu>) -> Result<String, Cancelled> {
+        self.ask_nav(prompt, quiet, menu, Nav::default())?
+            .ok_or(Cancelled)
+    }
+
     /// With a menu: a page with the menu's question and its choices,
     /// the cursor on the one the menu starts on; the answer is the
     /// choice Enter was pressed on, or the answer of the menu's key.
     /// The line form's prompt is not shown with a menu. Without a
-    /// menu: a field under the prompt. `quiet` needs nothing here:
-    /// every page drops what was typed before it was shown.
-    fn ask(
+    /// menu: a field under the prompt, starting with `nav.prefill`.
+    /// `quiet` needs nothing here: every page drops what was typed
+    /// before it was shown. With `nav.back`, Esc goes back one page
+    /// (`Ok(None)`), and what was said for this page is dropped.
+    fn ask_nav(
         &mut self,
         prompt: &str,
         _quiet: bool,
         menu: Option<&Menu>,
-    ) -> Result<String, Cancelled> {
+        nav: Nav<'_>,
+    ) -> Result<Option<String>, Cancelled> {
         if !self.form.is_full() {
             return Err(Cancelled);
         }
         let Some(menu) = menu else {
             let (page, note) = self.page(prompt, Some(prompt), true);
             let mut line = LineSink(String::new());
+            nav.prefill.chars().for_each(|c| line.push(c));
+            self.form.set_back(nav.back);
             let answered = self.form.field(&page, &mut line, note.as_deref());
+            self.form.set_back(false);
             let answer = line.0.clone();
             let mut typed = std::mem::take(&mut line.0).into_bytes();
             crate::secret::wipe(&mut typed);
+            if answered.is_err() && self.gone_back() {
+                return Ok(None);
+            }
             answered.map_err(stopped)?;
-            return Ok(answer);
+            return Ok(Some(answer));
         };
         let (page, _) = self.page(prompt, menu.question.as_deref(), false);
         let choices: Vec<Choice> = menu
@@ -352,23 +393,37 @@ impl<D: Device> Ui for FullUi<D> {
             key: k.key,
             hint: k.hint.clone(),
         });
-        let picked = self
-            .form
-            .radio(&page, &choices, menu.start, extra.as_ref())
-            .map_err(stopped)?;
-        let answer = match (picked, &menu.extra) {
+        self.form.set_back(nav.back);
+        let picked = self.form.radio(&page, &choices, menu.start, extra.as_ref());
+        self.form.set_back(false);
+        if picked.is_err() && self.gone_back() {
+            return Ok(None);
+        }
+        let answer = match (picked.map_err(stopped)?, &menu.extra) {
             (Picked::Key, Some(k)) => Some(&k.answer),
             (Picked::Choice(n), _) => menu.choices.get(n).map(|c| &c.answer),
             (Picked::Key, None) => None,
         };
         // Never the empty line, which could be a yes.
-        answer.cloned().ok_or(Cancelled)
+        answer.cloned().map(Some).ok_or(Cancelled)
+    }
+
+    /// [`FullUi::secret_nav`] with no way back.
+    fn secret(&mut self, prompt: &str, max: usize) -> Result<Secret, Cancelled> {
+        self.secret_nav(prompt, max, false)?.ok_or(Cancelled)
     }
 
     /// A field that shows one `*` for each character typed and nothing
-    /// else of it ([`SecretSink::shown`]).
+    /// else of it ([`SecretSink::shown`]); it always starts empty.
     /// After it the key reader drops what it held ([`Form::forget`]).
-    fn secret(&mut self, prompt: &str, max: usize) -> Result<Secret, Cancelled> {
+    /// With `back`, Esc goes back one page (`Ok(None)`); what was typed
+    /// is wiped with the field's buffer.
+    fn secret_nav(
+        &mut self,
+        prompt: &str,
+        max: usize,
+        back: bool,
+    ) -> Result<Option<Secret>, Cancelled> {
         if !self.form.is_full() {
             return Err(Cancelled);
         }
@@ -377,10 +432,16 @@ impl<D: Device> Ui for FullUi<D> {
             buf: Secret::zeroed(max + 1),
             len: 0,
         };
+        self.form.set_back(back);
         let answered = self.form.field(&page, &mut sink, note.as_deref());
+        self.form.set_back(false);
         self.form.forget();
+        if answered.is_err() && self.gone_back() {
+            // The buffer is wiped when it is dropped here.
+            return Ok(None);
+        }
         answered.map_err(stopped)?;
-        Ok(sink.buf.prefix(sink.len))
+        Ok(Some(sink.buf.prefix(sink.len)))
     }
 
     /// One page with a box for each change, all checked at first (as
@@ -419,9 +480,13 @@ impl<D: Device> Ui for FullUi<D> {
             })
             .collect();
         let mut taken = vec![true; items.len()];
+        // The facts were sent: Esc opens the question before stopping,
+        // with a line that says why there is no way back.
         self.form
-            .checks(&page, &choices, &mut taken)
-            .map_err(stopped)?;
+            .set_stop_note(Some(tr(self.lang, t::STOP_AFTER_SENT).to_string()));
+        let answered = self.form.checks(&page, &choices, &mut taken);
+        self.form.set_stop_note(None);
+        answered.map_err(stopped)?;
         Ok(taken)
     }
 

@@ -313,6 +313,24 @@ pub const CONSENT_STOPS: &str = "Setup stops here. Nothing is sent and nothing i
 pub const CONSENT_SEND: &str = "Send";
 /// The key hint of the consent page's key `v` (the answer `v`).
 pub const CONSENT_BYTES: &str = "v Exact bytes";
+/// Under [`CONSENT_SEND`]: once the facts are sent, Esc no longer goes
+/// back.
+pub const CONSENT_NO_BACK: &str = "After this you cannot go back to the earlier answers.";
+
+/// Above the key's field when a key was typed before and the person
+/// came back to it: Enter alone keeps that key (where it would stop the
+/// setup the first time).
+pub const KEY_KEPT_LINE: &str = "A key was received. Press Enter to keep it, or type a new one.";
+
+/// Above the key's field when the person went back and changed the
+/// endpoint: the key typed for the endpoint before was wiped.
+pub const KEY_ERASED_LINE: &str = "The endpoint changed, so the earlier API key was erased. \
+     Type the API key for the new endpoint.";
+
+/// Above the question before stopping on the page of the proposed
+/// changes, from which Esc does not go back.
+pub const STOP_AFTER_SENT: &str = "The facts were already sent, so you cannot go back. To \
+     change an earlier answer, stop and start the setup again.";
 
 /// Under [`ASKING_LINE`] on a page while the AI part works: the time
 /// waited so far, `{time}` as minutes and seconds (`0:42`).
@@ -343,6 +361,10 @@ pub const PAGES_ONLY: &[&str] = &[
     CONSENT_STOPS,
     CONSENT_SEND,
     CONSENT_BYTES,
+    CONSENT_NO_BACK,
+    KEY_KEPT_LINE,
+    KEY_ERASED_LINE,
+    STOP_AFTER_SENT,
     WAITING_LINE,
     HELP_LANGUAGE,
     HELP_SERVICE,
@@ -624,6 +646,10 @@ pub const ALL: &[&str] = &[
     CONSENT_STOPS,
     CONSENT_SEND,
     CONSENT_BYTES,
+    CONSENT_NO_BACK,
+    KEY_KEPT_LINE,
+    KEY_ERASED_LINE,
+    STOP_AFTER_SENT,
     WAITING_LINE,
     HELP_LANGUAGE,
     HELP_SERVICE,
@@ -742,6 +768,10 @@ pub const KEYED: &[(&str, &str)] = &[
     ("front.consent_stops", CONSENT_STOPS),
     ("front.consent_send", CONSENT_SEND),
     ("front.consent_bytes", CONSENT_BYTES),
+    ("front.consent_no_back", CONSENT_NO_BACK),
+    ("front.key_kept", KEY_KEPT_LINE),
+    ("front.key_erased", KEY_ERASED_LINE),
+    ("front.stop_after_sent", STOP_AFTER_SENT),
     ("front.waiting", WAITING_LINE),
     ("front.help_language", HELP_LANGUAGE),
     ("front.help_service", HELP_SERVICE),

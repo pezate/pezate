@@ -620,7 +620,11 @@ fn an_empty_key_ends_without_the_ai() {
     }
     assert!(ai.sent.is_empty());
     assert!(term.out.contains(&w(t::NO_KEY_LINE)));
-    assert!(!term.out.contains(&w(t::ENDPOINT_PROMPT)));
+    // Another service asks its endpoint first, then the key; the model
+    // is not asked.
+    let at = |s: &str| term.out.find(s).unwrap();
+    assert!(at(&w(t::ENDPOINT_PROMPT)) < at(&w(t::KEY_PROMPT)));
+    assert!(!term.out.contains(t::MODEL_PROMPT));
     // Enter alone gives no key: no star (the prompt names the star).
     assert!(!term.out.replace(&w(t::KEY_PROMPT), "").contains('*'));
 }
@@ -643,9 +647,10 @@ fn an_accepted_key_leaves_its_stars_and_no_received_line() {
         assert_eq!(out.matches(&marked).count(), 1, "{out}");
         assert!(!out.contains("received"), "{out}");
         assert!(key.len() < 3 || !out.contains(key), "{out}");
-        // Right before the endpoint is asked.
+        // Right before the model is asked (the endpoint was asked
+        // before the key).
         assert!(
-            out.contains(&format!("{marked}\n{}", w(t::ENDPOINT_PROMPT))),
+            out.contains(&format!("{marked}\n{}", w(t::MODEL_PROMPT))),
             "{out}"
         );
     }
@@ -666,7 +671,7 @@ fn bad_keys_endpoints_and_models_are_asked_again_then_end() {
     assert!(!term.out.contains("has space"));
     // Too long: neither the key nor its length is shown.
     let long = "k".repeat(crate::KEY_MAX + 1);
-    let mut term = FakeTerm::new(&long, &[OTHER]);
+    let mut term = FakeTerm::new(&long, &[OTHER, ENDPOINT]);
     term.secrets.push_back(long.clone());
     term.secrets.push_back(long.clone());
     let o = flow::run(
@@ -2745,8 +2750,9 @@ fn another_service_keeps_the_typed_endpoint_and_its_checks() {
     assert!(!out.contains(&w(t::ENDPOINT_SET_OPENAI)));
     assert!(!out.contains(&w(t::ENDPOINT_SET_ANTHROPIC)));
     let at = |s: &str| out.find(s).unwrap();
-    assert!(at(&w(t::KEY_PROMPT)) < at(&w(t::ENDPOINT_PROMPT)));
-    assert!(at(&w(t::ENDPOINT_PROMPT)) < at(t::MODEL_PROMPT));
+    // The endpoint first, so that the key is typed for it.
+    assert!(at(&w(t::ENDPOINT_PROMPT)) < at(&w(t::KEY_PROMPT)));
+    assert!(at(&w(t::KEY_PROMPT)) < at(t::MODEL_PROMPT));
     assert!(out.contains(&format!("{MODEL}\n\n{}\n", w(t::CHANGE_LATER_LINE))));
     assert_eq!(ai.sent[0].1, ENDPOINT.as_bytes());
     assert_eq!(bundle_ai(&o).0.as_deref(), Some(ENDPOINT));
@@ -2845,14 +2851,19 @@ fn the_key_prompt_follows_the_choice_and_the_key_is_never_shown() {
         }
         assert!(!format!("{o:?}").contains(KEY));
         // An empty key ends without the AI, whatever the choice, before
-        // the endpoint is set or asked.
+        // the endpoint is set (for 1 and 2); for 3 the endpoint was
+        // asked before the key.
         let (term, ai, o) = run_lines("", &[choice, ENDPOINT, MODEL]);
         assert!(
             matches!(o, Outcome::Stop(c) if c == stop::NO_KEY),
             "{choice}"
         );
         assert!(term.out.contains(&w(t::NO_KEY_LINE)));
-        assert!(!term.out.contains(&w(t::ENDPOINT_PROMPT)));
+        assert_eq!(
+            term.out.contains(&w(t::ENDPOINT_PROMPT)),
+            choice == "3",
+            "{choice}"
+        );
         assert!(!term.out.contains(&w(t::ENDPOINT_SET_OPENAI)));
         assert!(!term.out.contains(&w(t::ENDPOINT_SET_ANTHROPIC)));
         assert!(ai.sent.is_empty());
@@ -3802,10 +3813,16 @@ mod pages {
         vec![ty(text.as_bytes()), ty(key::ENTER)]
     }
 
-    /// The steps up to the consent page: another service, the key, its
-    /// endpoint and model, Protect-1 (the answers of [`answers`]).
+    /// The steps up to the key's page: another service and its
+    /// endpoint, which is asked before the key.
+    fn to_key() -> Vec<Step> {
+        [pick(2), field(ENDPOINT)].concat()
+    }
+
+    /// The steps up to the consent page: another service, its endpoint,
+    /// the key and the model, Protect-1 (the answers of [`answers`]).
     fn to_consent() -> Vec<Step> {
-        [pick(2), field(KEY), field(ENDPOINT), field(MODEL), pick(1)].concat()
+        [pick(2), field(ENDPOINT), field(KEY), field(MODEL), pick(1)].concat()
     }
 
     /// Choose Send: one under "Do not send", where the cursor starts.
@@ -3997,7 +4014,7 @@ mod pages {
         assert!(all.contains("  ( ) Send"), "{all}");
         assert!(all.contains(t::CONSENT_QUESTION), "{all}");
         assert!(all.contains(t::CONSENT_STOPS), "{all}");
-        assert!(all.contains(&format!("{}  {}", st::KEYS_RADIO, t::CONSENT_BYTES)));
+        assert!(all.contains(&format!("{}  {}", st::KEYS_RADIO_BACK, t::CONSENT_BYTES)));
         assert!(s.after_leaving().contains(t::NOT_SENT_LINE));
         assert_eq!(s.mode, COOKED);
         // The menu the dialogue offers starts there.
@@ -4248,62 +4265,79 @@ mod pages {
         }
     }
 
-    /// Esc, then Enter alone: back at the step, the answers so far
+    /// Ctrl-C, then Enter alone: back at the step, the answers so far
     /// kept, and that Enter does not go on. Choosing to stop hands
-    /// nothing over, at any page.
+    /// nothing over, at any page. Esc opens the same question only
+    /// where it does not go back: the first page and the page of the
+    /// changes.
     #[test]
     fn stopping_asks_first_and_hands_nothing_over() {
         let script = whole();
         for cut in 0..script.len() {
-            for stop in [key::CTRL_C, b"\x1b".as_slice()] {
-                // The key that stops, then "Stop the setup".
-                let mut s: Vec<Step> = script[..cut].to_vec();
-                s.extend([ty(stop), ty(key::DOWN), ty(key::ENTER)]);
-                let r = run(s);
-                assert!(!matches!(r.outcome, Outcome::Bundle(_)), "{cut}");
-                assert_eq!(r.term.borrow().mode, COOKED, "{cut}");
-                assert!(r.term.borrow().screen().is_empty(), "{cut}");
-            }
+            // The key that stops, then "Stop the setup".
+            let mut s: Vec<Step> = script[..cut].to_vec();
+            s.extend([ty(key::CTRL_C), ty(key::DOWN), ty(key::ENTER)]);
+            let r = run(s);
+            assert!(!matches!(r.outcome, Outcome::Bundle(_)), "{cut}");
+            assert_eq!(r.term.borrow().mode, COOKED, "{cut}");
+            assert!(r.term.borrow().screen().is_empty(), "{cut}");
             // The terminal going away is the same.
             let r = run(script[..cut].to_vec());
             assert!(!matches!(r.outcome, Outcome::Bundle(_)), "{cut}");
             assert_eq!(r.term.borrow().mode, COOKED, "{cut}");
         }
-        // At a page of the dialogue itself it is `cancelled`.
-        let r = run(vec![ty(key::CTRL_C), ty(key::DOWN), ty(key::ENTER)]);
-        stopped_with(&r, stop::CANCELLED);
-        // Esc and Enter alone at each step's first page: the step is
+        // At a page of the dialogue itself it is `cancelled`, with Esc
+        // too on the first page.
+        for stop in [key::CTRL_C, b"\x1b".as_slice()] {
+            let r = run(vec![ty(stop), ty(key::DOWN), ty(key::ENTER)]);
+            stopped_with(&r, stop::CANCELLED);
+        }
+        // Ctrl-C and Enter alone at each step's first page: the step is
         // still there (the script ends at it), nothing went on.
         let at_step = [
             (Vec::new(), "Which AI service"),
-            (pick(2), "AI API key"),
+            (pick(2), "AI endpoint"),
+            (to_key(), "AI API key"),
             (
-                [pick(2), field(KEY), field(ENDPOINT), field(MODEL)].concat(),
+                [pick(2), field(ENDPOINT), field(KEY), field(MODEL)].concat(),
                 "Protect-0",
             ),
             (to_consent(), t::STEP_CONSENT),
             ([to_consent(), send()].concat(), "Change 1 of 4"),
         ];
         for (before, shown) in at_step {
-            let r = run([before.clone(), vec![ty(b"\x1b"), ty(key::ENTER)]].concat());
+            let r = run([before.clone(), vec![ty(key::CTRL_C), ty(key::ENTER)]].concat());
             stopped_with(&r, stop::CANCELLED);
             let all = r.term.borrow().plain();
             let back = &all[all.rfind(st::STOP_KEEP).unwrap()..];
             assert!(back.contains(shown), "{shown}: {back}");
             assert!(all.contains(&format!("> (*) {}", st::STOP_KEEP)), "{shown}");
         }
+        // Esc on the page of the changes: the question, with why there
+        // is no way back, and Enter alone goes on there.
+        let r = run([to_consent(), send(), vec![ty(b"\x1b"), ty(key::ENTER)]].concat());
+        stopped_with(&r, stop::CANCELLED);
+        let all = r.term.borrow().plain();
+        let asked = &all[all.rfind(st::STOP_QUESTION).unwrap()..];
+        let bare = |x: &str| x.replace('|', "").split_whitespace().collect::<String>();
+        let before = &all[..all.rfind(st::STOP_QUESTION).unwrap()];
+        let last_page = &before[before.rfind("pezate setup").unwrap()..];
+        assert!(bare(last_page).contains(&bare(t::STOP_AFTER_SENT)), "{all}");
+        assert!(asked.contains(&format!("> (*) {}", st::STOP_KEEP)), "{all}");
+        let after = &all[all.rfind(st::STOP_KEEP).unwrap()..];
+        assert!(after.contains("Change 1 of 4"), "{after}");
         // The answers so far are kept: the run goes on to the bundle of
         // the same answers.
         let mut interrupted = Vec::new();
         for step in [
             pick(2),
-            field(KEY),
             field(ENDPOINT),
+            field(KEY),
             field(MODEL),
             pick(1),
             send(),
         ] {
-            interrupted.extend([ty(b"\x1b"), ty(key::ENTER)]);
+            interrupted.extend([ty(key::CTRL_C), ty(key::ENTER)]);
             interrupted.extend(step);
         }
         interrupted.extend([ty(key::CTRL_C), ty(key::ENTER)]);
@@ -4314,14 +4348,14 @@ mod pages {
             bundle_of(&r.outcome).as_ref(),
             bundle_of(&plain.outcome).as_ref()
         );
-        // At the consent page, Esc and Enter alone send nothing, and
+        // At the consent page, Ctrl-C and Enter alone send nothing, and
         // the cursor is back on "Do not send".
         let r = run([
             to_consent(),
             vec![
                 ty(key::END),
                 ty(key::DOWN),
-                ty(b"\x1b"),
+                ty(key::CTRL_C),
                 ty(key::ENTER),
                 ty(key::END),
                 ty(key::ENTER),
@@ -4347,10 +4381,10 @@ mod pages {
         assert!(!contains(&s.out, &KEY.as_bytes()[..8]));
         assert!(!contains(&s.out, &KEY.as_bytes()[KEY.len() - 4..]));
         // A pasted key is the same.
-        let mut script = pick(2);
+        let mut script = to_key();
         script.push(ty(format!("\x1b[200~{KEY}\x1b[201~").as_bytes()));
         script.push(ty(key::ENTER));
-        script.extend([field(ENDPOINT), field(MODEL), pick(1), send(), take_all()].concat());
+        script.extend([field(MODEL), pick(1), send(), take_all()].concat());
         let r = run(script);
         let b = bundle_of(&r.outcome);
         let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
@@ -4365,7 +4399,7 @@ mod pages {
     fn stopping_in_the_key_field_restores_the_terminal() {
         let half = &KEY[..12];
         for stop_key in [key::CTRL_C, b"\x1a".as_slice(), b"\x1c".as_slice()] {
-            let mut script = pick(2);
+            let mut script = to_key();
             script.extend([ty(half.as_bytes()), ty(stop_key)]);
             script.extend(pick(1));
             let r = run(script);
@@ -4379,7 +4413,7 @@ mod pages {
             assert!(r.ai.sent.is_empty());
         }
         // The terminal ends with the key half typed.
-        let mut script = pick(2);
+        let mut script = to_key();
         script.push(ty(half.as_bytes()));
         let r = run(script);
         assert!(matches!(r.outcome, Outcome::Stop(_)), "{:?}", r.outcome);
@@ -4393,7 +4427,7 @@ mod pages {
     /// three refused answers end the setup as in line form.
     #[test]
     fn a_refused_answer_is_explained_under_the_field_and_counted() {
-        let r = run([pick(2), field("with space")].concat());
+        let r = run([to_key(), field("with space")].concat());
         stopped_with(&r, stop::CANCELLED);
         let all = r.term.borrow().plain();
         let rows: Vec<&str> = all.lines().collect();
@@ -4408,7 +4442,7 @@ mod pages {
         assert_eq!(last.matches("AI API key").count(), 1, "{last}");
 
         let r = run([
-            pick(2),
+            to_key(),
             field("with space"),
             field("with space"),
             field("with space"),
@@ -4431,7 +4465,7 @@ mod pages {
                 .join(" ")
         };
         // No key.
-        let r = run([pick(2), vec![ty(key::ENTER)]].concat());
+        let r = run([to_key(), vec![ty(key::ENTER)]].concat());
         stopped_with(&r, stop::NO_KEY);
         assert!(after(&r).contains(t::NO_KEY_LINE));
         assert!(after(&r).contains(t::MANUAL_WAY));
@@ -4454,7 +4488,7 @@ mod pages {
         assert!(after(&r).contains(t::MANUAL_WAY));
         // Three refused answers.
         let bad = field("with space");
-        let r = run([pick(2), bad.clone(), bad.clone(), bad].concat());
+        let r = run([to_key(), bad.clone(), bad.clone(), bad].concat());
         stopped_with(&r, stop::TOO_MANY_TRIES);
         assert!(after(&r).contains(t::TOO_MANY_TRIES_LINE));
         assert!(after(&r).contains(t::MANUAL_WAY));
@@ -4478,19 +4512,30 @@ mod pages {
         let changes = &all[all.rfind("Change 1 of 4").unwrap()..];
         assert!(!changes.contains("Waiting for"), "{changes}");
 
-        for stop in [key::CTRL_C, b"\x1b".as_slice()] {
-            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
-            ai.busy = 3;
-            let script = [
-                to_consent(),
-                send(),
-                vec![Step::Fast(stop.to_vec()), hour()],
-            ]
-            .concat();
-            let r = run_with(Language::En, SMALLEST, ai, script);
-            stopped_with(&r, stop::CANCELLED);
-            assert_eq!(r.term.borrow().mode, COOKED);
-        }
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        ai.busy = 3;
+        let script = [
+            to_consent(),
+            send(),
+            vec![Step::Fast(key::CTRL_C.to_vec()), hour()],
+        ]
+        .concat();
+        let r = run_with(Language::En, SMALLEST, ai, script);
+        stopped_with(&r, stop::CANCELLED);
+        assert_eq!(r.term.borrow().mode, COOKED);
+        // Esc, pressed any number of times, does nothing there: the
+        // setup goes on to the page of the changes.
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        ai.busy = 3;
+        let escs = vec![
+            Step::Fast(b"\x1b".to_vec()),
+            Step::Fast(b"\x1b".to_vec()),
+            hour(),
+        ];
+        let script = [to_consent(), send(), escs, take_all()].concat();
+        let r = run_with(Language::En, SMALLEST, ai, script);
+        bundle_of(&r.outcome);
+        assert!(!r.term.borrow().plain().contains(st::STOP_QUESTION));
         // Keys pressed during the wait answer nothing afterwards.
         let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
         ai.busy = 3;
@@ -4585,7 +4630,9 @@ mod pages {
         }
         for text in [
             st::KEYS_RADIO,
+            st::KEYS_RADIO_BACK,
             st::KEYS_FIELD,
+            st::KEYS_FIELD_BACK,
             st::HELP_TITLE,
             st::HELP_BACK,
         ] {
@@ -4595,7 +4642,7 @@ mod pages {
         assert!(all.contains("Send these facts to the AI service?"), "{all}");
         assert!(all.contains("Type the answer  Enter Next"), "{all}");
         assert!(
-            all.contains("Up/Down Choose  Enter Next  ? Help  Esc Cancel"),
+            all.contains("Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop"),
             "{all}"
         );
         assert!(all.contains("Help |"), "{all}");
@@ -4614,11 +4661,394 @@ mod pages {
             t::tr(Lang::Ja, t::CONSENT_DO_NOT_SEND),
             t::tr(Lang::Ja, t::CONSENT_QUESTION),
             st::tr(Lang::Ja, st::HELP_TITLE),
-            st::tr(Lang::Ja, st::KEYS_RADIO),
+            st::tr(Lang::Ja, st::KEYS_RADIO_BACK),
         ] {
             assert!(!japanese.is_ascii(), "{japanese}");
             assert!(all.contains(japanese), "{japanese}");
         }
+    }
+
+    /// A lone Esc, pressed with nothing after it.
+    fn esc() -> Step {
+        ty(b"\x1b")
+    }
+
+    /// The text of the last page drawn that contains `marker`, from
+    /// its top band.
+    fn last_page_with(all: &str, marker: &str) -> String {
+        let at = all
+            .rfind(marker)
+            .unwrap_or_else(|| panic!("{marker}: {all}"));
+        let top = all[..at].rfind("pezate setup").unwrap_or(0);
+        let end = all[at..].find("pezate setup").map_or(all.len(), |e| at + e);
+        all[top..end].to_string()
+    }
+
+    /// From every page before anything is sent, Esc goes back one page,
+    /// and each page gone back to shows the answer given there; Enter
+    /// alone then goes on with it. Back at the first page Esc asks
+    /// before stopping. The consent page starts on "Do not send" again,
+    /// and the bundle and the bytes sent are those of the same answers.
+    #[test]
+    fn esc_goes_back_one_page_and_the_answers_stay() {
+        let back: Vec<Step> = (0..5).map(|_| esc()).collect();
+        let forward = [
+            vec![ty(key::END), ty(key::ENTER)],
+            vec![ty(key::ENTER)],
+            vec![ty(key::ENTER)],
+            vec![ty(key::ENTER)],
+            vec![ty(key::END), ty(key::ENTER)],
+        ]
+        .concat();
+        let r = run([to_consent(), back.clone(), forward, send(), take_all()].concat());
+        let plain = run(whole());
+        assert_eq!(
+            bundle_of(&r.outcome).as_ref(),
+            bundle_of(&plain.outcome).as_ref()
+        );
+        assert_eq!(r.ai.wire(), plain.ai.wire());
+        let all = r.term.borrow().plain();
+        // Each page gone back to, in order, with its answer.
+        let mut rest = &all[all.find(t::STEP_CONSENT).unwrap()..];
+        for shown in [
+            "Protection level of this server.",
+            &format!("> {MODEL}"),
+            t::KEY_KEPT_LINE,
+            &format!("> {ENDPOINT}"),
+            "> (*) Another service",
+        ] {
+            let at = rest
+                .find(shown)
+                .unwrap_or_else(|| panic!("{shown}: {rest}"));
+            rest = &rest[at..];
+        }
+        // The key is not shown on its page, only that it was received.
+        assert!(!contains(&r.term.borrow().out, KEY.as_bytes()));
+        let key_page = last_page_with(&all, t::KEY_KEPT_LINE);
+        assert!(key_page.contains("| >  "), "{key_page}");
+        // The hints say where Esc goes back.
+        assert!(key_page.contains(st::KEYS_FIELD_BACK), "{key_page}");
+        let h = all.find(t::SERVICE_HEADER).unwrap();
+        let first = &all[..all[h..].find("pezate setup").map_or(all.len(), |e| h + e)];
+        assert!(first.contains(st::KEYS_RADIO), "{first}");
+        assert!(!first.contains(st::KEYS_RADIO_BACK), "{first}");
+        // The consent page again starts on "Do not send": shown there
+        // before the cursor is moved to "Send".
+        let level = all.rfind("Protect-0").unwrap();
+        let last = &all[level + all[level..].find(t::CONSENT_QUESTION).unwrap()..];
+        let on = |x: &str| last.find(x).unwrap_or_else(|| panic!("{x}: {last}"));
+        assert!(on("> (*) Do not send") < on("> (*) Send"), "{last}");
+        // Esc on the first page asks before stopping.
+        let r = run([
+            to_consent(),
+            back,
+            vec![esc(), ty(key::DOWN), ty(key::ENTER)],
+        ]
+        .concat());
+        stopped_with(&r, stop::CANCELLED);
+        assert!(r.ai.sent.is_empty());
+        // For OpenAI there is no endpoint page: the key's page goes
+        // back to the services.
+        let r = run([pick(0), field(KEY), vec![esc(), esc()]].concat());
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind(t::SERVICE_HEADER).unwrap()..];
+        assert!(last.contains("> (*) OpenAI"), "{last}");
+        assert!(!all.contains(t::ENDPOINT_PROMPT.trim_end()), "{all}");
+        // A named language: the services go back to its name.
+        let r = run_sized(
+            Language::Other,
+            SMALLEST,
+            PROPOSAL,
+            [
+                field("Portuguese"),
+                vec![esc(), Step::Idle(std::time::Duration::from_secs(1))],
+            ]
+            .concat(),
+        );
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind("| > ").unwrap()..];
+        assert!(last.starts_with("| > Portuguese"), "{last}");
+    }
+
+    /// Another AI service drops the key, the endpoint and the model
+    /// given for the one before: its key's page starts with no key, so
+    /// Enter alone there stops without the AI. The same service chosen
+    /// again keeps them.
+    #[test]
+    fn another_service_drops_the_key_endpoint_and_model() {
+        // OpenAI and a key; back to the services; Anthropic.
+        let script = [
+            pick(0),
+            field(KEY),
+            vec![esc(), esc()],
+            pick(1),
+            vec![ty(key::ENTER)],
+        ]
+        .concat();
+        let r = run(script);
+        stopped_with(&r, stop::NO_KEY);
+        assert!(r.ai.sent.is_empty());
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind("API key for Anthropic").unwrap()..];
+        assert!(!all[all.rfind(t::SERVICE_HEADER).unwrap()..].contains(t::KEY_KEPT_LINE));
+        assert!(!last.contains(t::KEY_KEPT_LINE), "{last}");
+        // Another service (3) after OpenAI: its endpoint field is empty.
+        let r = run([pick(0), field(KEY), vec![esc(), esc()], pick(2)].concat());
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind("AI endpoint").unwrap()..];
+        assert!(last.contains("| >  "), "{last}");
+        // The model typed for the service before is dropped too.
+        let r = run([
+            to_key(),
+            field(KEY),
+            field(MODEL),
+            vec![esc(), esc(), esc(), esc()],
+            // The cursor starts on the service before (3): up to 1.
+            vec![ty(key::END), ty(key::UP), ty(key::UP), ty(key::ENTER)],
+            field("sk-test-second-key-for-openai"),
+        ]
+        .concat());
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind(t::MODEL_PROMPT.trim_end()).unwrap()..];
+        assert!(!last.contains(MODEL), "{last}");
+        // The same service again keeps the key: Enter alone goes on.
+        let r = run([
+            pick(0),
+            field(KEY),
+            vec![esc(), esc()],
+            pick(0),
+            vec![ty(key::ENTER)],
+            field(MODEL),
+            pick(1),
+            send(),
+            take_all(),
+        ]
+        .concat());
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), KEY.as_bytes());
+    }
+
+    /// An endpoint changed by one character wipes the key typed for the
+    /// one before and says so above the key's field; the key must be
+    /// typed again (Enter alone stops without the AI). Changing it back
+    /// does not bring the key back. The key typed then is the one sent.
+    #[test]
+    fn a_changed_endpoint_erases_the_key() {
+        let changed = [
+            to_key(),
+            field(KEY),
+            vec![esc(), esc(), ty(key::BACKSPACE), ty(b"2"), ty(key::ENTER)],
+        ]
+        .concat();
+        let r = run([changed.clone(), vec![ty(key::ENTER)]].concat());
+        stopped_with(&r, stop::NO_KEY);
+        assert!(r.ai.sent.is_empty());
+        let all = r.term.borrow().plain();
+        let bare = |x: &str| x.replace('|', "").split_whitespace().collect::<String>();
+        let page = last_page_with(&all, "AI API key");
+        assert!(bare(&page).contains(&bare(t::KEY_ERASED_LINE)), "{page}");
+        assert!(!page.contains(t::KEY_KEPT_LINE), "{page}");
+        // Back to the endpoint before: still erased.
+        let again = [
+            changed.clone(),
+            vec![esc(), ty(key::BACKSPACE), ty(b"1"), ty(key::ENTER)],
+        ]
+        .concat();
+        let r = run([again.clone(), vec![ty(key::ENTER)]].concat());
+        stopped_with(&r, stop::NO_KEY);
+        let page = last_page_with(&r.term.borrow().plain(), "AI API key");
+        assert!(bare(&page).contains(&bare(t::KEY_ERASED_LINE)), "{page}");
+        // A new key: it is the one sent and handed over.
+        let second = "sk-test-second-key-after-the-endpoint";
+        let r = run([
+            again,
+            field(second),
+            field(MODEL),
+            pick(1),
+            send(),
+            take_all(),
+        ]
+        .concat());
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), second.as_bytes());
+        let keys: Vec<&Vec<u8>> =
+            r.ai.sent
+                .iter()
+                .filter(|(tag, _)| *tag == frame::AI_KEY)
+                .map(|(_, p)| p)
+                .collect();
+        assert_eq!(keys, [&second.as_bytes().to_vec()]);
+        assert!(!contains(&r.ai.wire(), KEY.as_bytes()));
+        assert!(!contains(b.as_ref(), KEY.as_bytes()));
+        // The same endpoint typed again, unchanged, keeps the key.
+        let r = run([
+            to_key(),
+            field(KEY),
+            vec![esc(), esc(), ty(key::ENTER), ty(key::ENTER)],
+            field(MODEL),
+            pick(1),
+            send(),
+            take_all(),
+        ]
+        .concat());
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), KEY.as_bytes());
+        // In Japanese, the line of the UX note.
+        let r = run_sized(
+            Language::Ja,
+            SMALLEST,
+            PROPOSAL,
+            [changed, vec![ty(key::ENTER)]].concat(),
+        );
+        let ja = t::tr(Lang::Ja, t::KEY_ERASED_LINE);
+        assert_eq!(
+            ja,
+            "\u{30a8}\u{30f3}\u{30c9}\u{30dd}\u{30a4}\u{30f3}\u{30c8}\u{304c}\u{5909}\u{308f}\u{3063}\u{305f}\u{306e}\u{3067}\u{3001}\u{524d}\u{306e} API \u{30ad}\u{30fc}\u{306f}\u{6d88}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}\u{65b0}\u{3057}\u{3044}\u{30a8}\u{30f3}\u{30c9}\u{30dd}\u{30a4}\u{30f3}\u{30c8}\u{306e} API \u{30ad}\u{30fc}\u{3092}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}"
+        );
+        assert!(bare(&r.term.borrow().plain().replace('|', "")).contains(&bare(ja)));
+    }
+
+    /// A key typed again in the place of one received before is the one
+    /// sent; the one before is sent nowhere. Enter alone keeps the key.
+    #[test]
+    fn a_key_typed_again_replaces_the_one_before() {
+        let second = "sk-test-second-key-typed-again";
+        let r = run([
+            to_key(),
+            field(KEY),
+            vec![esc()],
+            field(second),
+            field(MODEL),
+            pick(1),
+            send(),
+            take_all(),
+        ]
+        .concat());
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), second.as_bytes());
+        assert!(!contains(&r.ai.wire(), KEY.as_bytes()));
+        assert!(!contains(b.as_ref(), KEY.as_bytes()));
+        assert!(!contains(&r.term.borrow().out, second.as_bytes()));
+        // Part of a new key typed, then Esc: the key before stays.
+        let r = run([
+            to_key(),
+            field(KEY),
+            vec![esc(), ty(b"sk-half"), esc(), ty(key::ENTER), ty(key::ENTER)],
+            field(MODEL),
+            pick(1),
+            send(),
+            take_all(),
+        ]
+        .concat());
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), KEY.as_bytes());
+    }
+
+    /// Refused answers are counted for each question over all its
+    /// visits: going back does not give three more tries.
+    #[test]
+    fn going_back_does_not_reset_the_refused_answers() {
+        let bad = field("with space");
+        let r = run([
+            to_key(),
+            bad.clone(),
+            vec![esc(), ty(key::ENTER)],
+            bad.clone(),
+            bad,
+        ]
+        .concat());
+        stopped_with(&r, stop::TOO_MANY_TRIES);
+        assert!(r.ai.sent.is_empty());
+    }
+
+    /// Once the facts are sent nothing goes back: Esc on the page of the
+    /// changes asks before stopping (tested above), and Esc while the
+    /// answer is awaited does nothing (tested with the wait). Esc with
+    /// a key right behind it is not a lone Esc: at the consent page it
+    /// goes nowhere and sends nothing.
+    #[test]
+    fn an_esc_with_a_key_behind_it_neither_goes_back_nor_answers() {
+        for behind in [
+            vec![ty(b"\x1by")],
+            vec![ty(b"\x1b"), Step::Fast(key::ENTER.to_vec())],
+            vec![ty(b"\x1b[B\r")],
+        ] {
+            let r = run([to_consent(), vec![ty(key::END)], behind.clone()].concat());
+            stopped_with(&r, stop::CANCELLED);
+            assert!(r.ai.sent.is_empty(), "{behind:?}");
+            let all = r.term.borrow().plain();
+            let after = &all[all.find(t::CONSENT_QUESTION).unwrap()..];
+            assert!(!after.contains("> (*) Protect-1"), "{behind:?}: {after}");
+        }
+    }
+
+    /// The page gone back to is drawn before the input is dropped, so
+    /// what was typed right behind the Esc ("back, then y") answers
+    /// nothing there.
+    #[test]
+    fn typed_ahead_input_is_dropped_after_the_page_gone_back_to_is_drawn() {
+        let r = run([to_key(), field(KEY), vec![esc(), ty(b"x")]].concat());
+        let s = r.term.borrow();
+        let text = String::from_utf8_lossy(&s.out).into_owned();
+        // The key's page drawn after the Esc (with the line that a key
+        // was received), then drawn again with the star of the x.
+        let model = text.rfind(t::MODEL_PROMPT.trim_end()).unwrap();
+        let drawn = model + text[model..].find(t::KEY_KEPT_LINE).unwrap();
+        let moved = drawn + text[drawn..].find("> *").unwrap();
+        assert!(
+            s.discarded_at.iter().any(|at| *at > drawn && *at < moved),
+            "{:?} {drawn} {moved}",
+            s.discarded_at
+        );
+    }
+
+    /// The texts of going back, as the UX note writes them.
+    #[test]
+    fn the_back_texts_are_exact() {
+        let cases = [
+            (
+                t::KEY_KEPT_LINE,
+                "A key was received. Press Enter to keep it, or type a new one.",
+                "\u{30ad}\u{30fc}\u{306f}\u{53d7}\u{3051}\u{53d6}\u{3063}\u{3066}\u{3042}\u{308a}\u{307e}\u{3059}\u{3002}\u{305d}\u{306e}\u{307e}\u{307e}\u{4f7f}\u{3046}\u{306a}\u{3089} Enter\u{3001}\u{5909}\u{3048}\u{308b}\u{306a}\u{3089}\u{65b0}\u{3057}\u{3044}\u{30ad}\u{30fc}\u{3092}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+            ),
+            (
+                t::KEY_ERASED_LINE,
+                "The endpoint changed, so the earlier API key was erased. Type the API key for \
+                 the new endpoint.",
+                "\u{30a8}\u{30f3}\u{30c9}\u{30dd}\u{30a4}\u{30f3}\u{30c8}\u{304c}\u{5909}\u{308f}\u{3063}\u{305f}\u{306e}\u{3067}\u{3001}\u{524d}\u{306e} API \u{30ad}\u{30fc}\u{306f}\u{6d88}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}\u{65b0}\u{3057}\u{3044}\u{30a8}\u{30f3}\u{30c9}\u{30dd}\u{30a4}\u{30f3}\u{30c8}\u{306e} API \u{30ad}\u{30fc}\u{3092}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+            ),
+            (
+                t::CONSENT_NO_BACK,
+                "After this you cannot go back to the earlier answers.",
+                "\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306f}\u{3001}\u{524d}\u{306e}\u{7b54}\u{3048}\u{306b}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}",
+            ),
+            (
+                t::STOP_AFTER_SENT,
+                "The facts were already sent, so you cannot go back. To change an earlier \
+                 answer, stop and start the setup again.",
+                "\u{4e8b}\u{5b9f}\u{306f}\u{3082}\u{3046}\u{9001}\u{3063}\u{305f}\u{306e}\u{3067}\u{3001}\u{524d}\u{306b}\u{306f}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}\u{524d}\u{306e}\u{7b54}\u{3048}\u{3092}\u{5909}\u{3048}\u{308b}\u{306b}\u{306f}\u{3001}\u{3084}\u{3081}\u{3066}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3092}\u{59cb}\u{3081}\u{76f4}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+            ),
+        ];
+        for (text, en, ja) in cases {
+            assert_eq!(text, en);
+            assert_eq!(t::tr(Lang::Ja, text), ja);
+            assert_eq!(t::tr(Lang::De, text), en);
+        }
+        // "Send" carries the line that there is no way back.
+        let menu = flow::consent_menu(Lang::En);
+        let send = menu.choices.iter().find(|c| c.answer == "y").unwrap();
+        assert_eq!(send.detail, [t::CONSENT_NO_BACK.to_string()]);
+        let r = run([to_consent(), vec![ty(key::END)]].concat());
+        let all = r.term.borrow().plain();
+        assert!(
+            all.contains(&format!("      {}", t::CONSENT_NO_BACK)),
+            "{all}"
+        );
     }
 
     #[test]
