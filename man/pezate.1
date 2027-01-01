@@ -1072,8 +1072,13 @@ such a procedure is never shown for signing
 .RB ( custom_package_refused ).
 .TP
 .BI reject " plan_id " \-\-reason " text"
-Reject the procedure, recording
-.IR text .
+Reject the procedure.
+Of
+.IR text ,
+only its SHA\-256 is kept, as
+.B reason_hash
+in the audit log (below); the text itself is not kept and no command
+shows it.
 A procedure can be rejected while it is
 .BR pending ,
 .B awaiting_second
@@ -5245,7 +5250,16 @@ Menu, below) asks for
 .BR show ,
 once, as
 .B approve
+does, and
+.B "Second approval"
+in the Menu asks for the second\-stage record once, as
+.B "approve \-\-dangerous"
 does.
+A stored hand\-off is fetched only by
+.B "Write it out as files"
+in the Menu, once, after its last yes, as
+.B "pezate hand\-off"
+fetches it.
 It shows no value that
 .BR status ,
 .B list
@@ -5253,22 +5267,23 @@ and
 .B status
 .I plan_id
 do not give.
-It writes no file, does not need root and never runs
+It writes no file but the files of
+.B "Write it out as files"
+(below), does not need root and never runs
 .BR sudo .
-The first approval and the rejection of a plan, its manual rollback
-and its keep as it is, and
+The first and the second approval and the rejection of a plan, its
+manual rollback and its keep as it is,
 .BR pause ,
 .B resume
 and
 .BR check ,
-can be done from its Menu, below, each with the request of its
-command; for a procedure waiting for approval it also shows the line to
-type after leaving the screen
-.RB ( "pezate approve \fIplan_id\fP" ,
-or
-.B "pezate approve \-\-dangerous \fIplan_id\fP"
-for the second stage, and
-.BR "pezate reject \fIplan_id\fP \-\-reason <text>" ).
+and writing a stored hand\-off out as files, can be done from its
+Menu, below, each with the request of its command.
+On the full screen, an open procedure waiting for its first approval
+ends with
+.B "Press a to read it in full and approve it, or x to reject it."
+and one waiting for its second approval with
+.BR "It waits for its second approval. Press q, then m, and choose Second approval. To reject it, choose Reject there." .
 .IP
 With
 .BR \-\-plain ,
@@ -5323,7 +5338,13 @@ procedures in
 and
 .BR awaiting_second ;
 when one of them does not fit on one row, each has two rows, ID, STATE
-and EXPIRES, then its packages),
+and EXPIRES, then its packages; when the last read lists a hand\-off as
+.BR stored ,
+the line
+.BI "Prepared for you to run: " n ". Press m to open them."
+is under the list, with
+.I n
+the number of those hand\-offs),
 Apply and rollback (where each procedure is on its way, with a bar of
 the position only, not of how much is done) and Recent events (the
 changes this screen saw between two reads, kept in memory only), and a
@@ -5458,8 +5479,23 @@ when it waits for its first approval (as
 and
 .B x
 in the open procedure: the plan is read in full on the screen to
-approve it; the rejection asks for a reason, then
-.BR "Reject this plan? [y/N]" ),
+approve it; the rejection gives the terminal back, prints
+.BI "Plan: " plan_id\fR,
+asks
+.BR "Why are you rejecting this plan? Only a hash of this text goes to the audit log; the text itself is not kept. (up to 512 bytes):" ,
+then
+.BR "Reject this plan? [y/N]" ,
+and sends the request of
+.B "pezate reject \-\-reason"
+with that reason),
+.B "Second approval"
+and
+.B Reject
+when the last read shows it
+.B awaiting_second
+(the rejection as above; see
+.B "Second approval"
+below),
 .B "Roll back this plan"
 when it is
 .BR verifying ,
@@ -5648,6 +5684,108 @@ executor decides from the plan's state whether it takes it.
 A refusal is shown in Recent events as
 .BR "rollback refused" .
 .IP
+.B "Second approval"
+uses the default approval key and the functions of
+.BR "pezate approve \-\-dangerous" :
+it asks the executor for the second\-stage record once and checks it as
+the command does; a refusal is shown as the command prints it.
+The screen then shows
+.BI "Second approval. This shows only the " k " marked steps, not the whole plan."
+then, when the auditor did not review the procedure, the line the
+command shows for it, then each marked step as the command shows it;
+its last line is
+.BI "plan_hash " hash " approval_id " id\fR.
+As for a rollback, the line under it is
+.BI "Read to the end to go on. Line " n " of " m
+until that line was shown, then
+.BR "a Second approval...  q Back" ,
+and what was typed before the end was shown is dropped.
+After
+.BR a ,
+when the record was received 15 minutes ago or more, or one new
+.B status
+no longer shows the plan in
+.B awaiting_second
+under the same hash, nothing is asked and the screen says to open it
+again.
+Otherwise the terminal is given back and the lines to confirm on are
+printed:
+.BI "Plan: " plan_id\fR,
+the line with its
+.B plan_hash
+and
+.BR approval_id ,
+.BI "Signature: second approval of " k " marked steps (namespace pezate\-approval/1)\fR,"
+.BI "First approval signed by: " fingerprint
+only when the executor says that key (the executor of this version does
+not say it, so the line is not shown),
+.BI "Signing key: " path
+and
+.BI "Key fingerprint: " fingerprint\fR.
+The checks of the command's terminal come next.
+While the configuration read at that moment says
+.B approval.second_signer
+is
+.BR other ,
+and the executor gives the key of the first approval and the key to
+sign with has its fingerprint, nothing is asked or signed and it prints
+.BR "This key made the first approval. The second approval needs another person's key. Nothing was signed." ;
+while it is
+.BR other ,
+the executor also refuses such a signature, with
+.BR second_signer_must_differ ,
+and the same line is printed above that refusal.
+While it is
+.B same
+(one person may give both approvals), neither the screen nor the
+executor refuses the key of the first approval.
+When the record's
+.B not_after
+has passed, nothing is asked and it prints the line of a rollback,
+.BI "The time to sign this ended at " time ". Nothing was signed. Open it again from the Menu."
+Then come the questions of the command, one by one, each read after
+what was typed ahead is dropped: when the auditor did not review the
+procedure, first its line and
+.BR "Approve this procedure although the auditor did not review it? [y/N]" ,
+then, for each marked step,
+.BI "Step " i " (" n " of " k )\fR,
+the step as the command shows it, and
+.BR "Approve this step? [y/N]" .
+Any answer but yes, to any of them, only goes back: nothing is signed
+or sent, no answer is kept, and it prints
+.BI "Not approved and not rejected. The plan still waits for its second approval until " time ". Next time, every step is asked again."
+This differs from
+.BR "pezate approve \-\-dangerous" ,
+where an answer other than yes rejects the whole procedure; on this
+screen a rejection is only the Menu's
+.BR Reject .
+When every answer is yes, the 15 minutes and
+.B not_after
+are checked again (the answers count), and one more
+.B status
+must still show the plan in
+.B awaiting_second
+under the same hash; when it does not (the plan was rejected or
+replaced while the questions were asked), nothing is signed or sent and
+it prints
+.B "This plan changed while you were reading it. Open it again from the Menu."
+Otherwise it prints
+.B "ssh-keygen now asks for your passphrase. Nothing appears while you type."
+and ssh-keygen signs the second\-stage record, as with the command, and
+the request of the command is sent; the result is that of
+.BR "pezate approve \-\-dangerous" .
+A second approval signed this way is shown in Recent events as
+.BR "second approval signed on this screen" .
+When the record has no marked step and the auditor reviewed the
+procedure, there is nothing to say yes to: nothing is shown or asked and
+the screen says
+.BR "refusing to continue: nothing_to_confirm" .
+When a first approval on this screen leaves the plan waiting for its
+second approval, the result is
+.B "Approved (stage 1)."
+and
+.BR "This plan needs a second approval. Go back, press m, and choose Second approval."
+.IP
 Then, under
 .BR "This server" :
 .RS
@@ -5720,6 +5858,110 @@ takes them, then all again, and the first line becomes
 .BI "State: " state " (f chooses another)" ;
 Enter opens the plan of the line chosen.
 .IP
+.B "Plans prepared for you to run"
+(when the last read lists a hand\-off; see
+.BR HAND\-OFFS )
+shows, under that title, the hand\-offs as
+.B "pezate status"
+lists them, one to a line, from the last read, with no new request;
+its keys are
+.BR "Up/Down Choose  Enter Open  q Back  ? Help" .
+Enter opens the Menu about the one chosen: its first line is
+.BI "Plan " "plan_id   " hand_off\fR,
+then what
+.B "pezate status"
+.I plan_id
+says of it (state, reasons, when it was stored and until when), without
+its line on the command; nothing is fetched to show it, as each fetch
+is an event in the executor's audit log.
+Its entries are
+.B "Write it out as files"
+and
+.B Reject
+while it is
+.BR stored ,
+and
+.BR "Show the planner's record" ,
+as above.
+.IP
+.B Reject
+discards the stored hand\-off with the request of
+.B "pezate reject \-\-reason"
+(see
+.BR reject ).
+First one new
+.B status
+must list the same plan id among its hand\-offs as
+.BR stored ;
+otherwise nothing is asked or sent and the screen says
+.BI "This plan is no longer waiting for you (now " state "). Nothing was sent."
+or, when it is no longer listed,
+.BR "This procedure is no longer listed. Go back." .
+Then the terminal is given back and it prints
+.BI "Plan: " plan_id\fR,
+then
+.BR "After this, pezate no longer writes this plan out. Files already written stay where they are." ,
+and asks for the reason and
+.B "Reject this plan? [y/N]"
+as for a plan (only the SHA\-256 of the reason is kept).
+After a yes, one more
+.B status
+must still list it as
+.BR stored ;
+otherwise the same line is printed and nothing is sent.
+.IP
+.IP
+.B "Write it out as files"
+writes the hand\-off as
+.B "pezate hand\-off"
+.I plan_id
+.BI \-\-out " dir"
+does, with the same functions: the same request, the same files, names
+and modes, and the same refusals of a folder (see
+.BR hand\-off ).
+The terminal is given back.
+When the dashboard runs as root (its effective or its real user id is
+0), nothing is asked or written and it prints
+.B "Not available as root. Open the dashboard from your own account to write the files."
+Otherwise it prints
+.B "pezate does not run this plan and makes no restore point for it. This writes its steps into a new folder, for you to read and run by hand."
+and asks
+.BR "Write into which folder? Give the full path of a folder that exists, is yours, and only you can write to (empty = go back):" ,
+after what was typed before the question is dropped.
+An empty answer or the end of input prints
+.B "Not written."
+and goes back with nothing written.
+An answer that does not start with
+.B /
+(such as one starting with
+.BR ~ )
+prints
+.B "Give the full path, starting with /."
+and the question comes again.
+The checks of the folder that need nothing fetched run next; a folder
+they refuse is said with its text and code, such as
+.BR "This plan was already written there. Nothing was replaced. Choose another folder, or remove the old one yourself. (hand_off_dest_exists)" ,
+and the question comes again.
+Then the full path of the folder to be created,
+.IR dir / plan_id ,
+is printed on its own line, indented by four spaces, and under it
+.BR "Create the folder above and write the files there? [y/N]" .
+Only
+.BR y ,
+.B Y
+or
+.B yes
+goes on; any other answer prints
+.B "Not written."
+and nothing is fetched or written.
+On a yes the hand\-off is fetched once and written, as with the
+command; the result is
+.B "Written. Nothing was run. Read run.sh and each step before you run them; pezate cannot undo what they do."
+over the text
+.B "pezate hand\-off"
+prints, or a refusal with its code.
+Nothing on the screen runs what was written.
+.IP
 .B "Programs found by the scan"
 shows what
 .B "pezate integrity"
@@ -5742,9 +5984,10 @@ The Menu ends with the line
 On a page the Menu opened,
 .BR q ,
 Esc or Backspace goes back to the Menu.
-The questions of an approval, a rejection, a rollback, a keep, a
-pause, a resume and a check, and the lines of a pause and a resume,
-are in the display language.
+The questions of an approval, a second approval, a rejection, a
+rollback, a keep, a pause, a resume, a check and a write\-out, and the
+lines of a pause, a resume and a write\-out, are in the display
+language.
 After an entry that asked in line form, the line
 .B "Press Enter to go back to the dashboard."
 is printed and Enter brings back the full screen, except after a signed
