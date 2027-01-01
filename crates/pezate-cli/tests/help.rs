@@ -12,6 +12,9 @@ fn pezate(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_pezate"))
         .args(args)
         .env_clear()
+        // English whatever language file the person running the tests
+        // has.
+        .env("LC_ALL", "C")
         .output()
         .unwrap()
 }

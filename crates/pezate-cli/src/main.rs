@@ -1540,6 +1540,7 @@ fn audit(rest: Vec<String>) -> ExitCode {
 /// the entry of the first-time setup ([`pezate_cli::setup`]). Returns
 /// only when it does not execute sudo.
 fn setup_entry(typed_setup: bool) -> ExitCode {
+    use pezate_cli::language;
     use pezate_cli::setup::{self as s, Entry};
     let paths = s::Paths::production();
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
@@ -1552,7 +1553,27 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
             ExitCode::from(2)
         }
         Entry::AlreadyDone => {
-            println!("{}", s::ALREADY_DONE_LINE);
+            // On a terminal, as a person: choose the display language
+            // again. It writes the person's own language file and runs
+            // nothing as root. Root has no language file, and without a
+            // terminal there is nobody to ask: the line alone, as before.
+            if terminal && !rustix::process::geteuid().is_root() {
+                pezate_cli::prompt::discard_pending_input(&mut pezate_cli::prompt::Stdin);
+                let places = language::Places::of_process();
+                let mut out = std::io::stdout();
+                // The page where the terminal can show one, the line menu
+                // otherwise, as for the setup itself.
+                let term = std::env::var("TERM").ok();
+                let chosen = match s::language_on_terminal(term.as_deref()) {
+                    Some(chosen) => chosen,
+                    None => s::choose_language(std::io::stdin().lock(), &mut out),
+                };
+                s::rechoose_chosen(chosen, &mut out, &mut std::io::stderr(), |lang| {
+                    language::save(&places, lang).map(|_| ())
+                });
+            } else {
+                println!("{}", s::ALREADY_DONE_LINE);
+            }
             ExitCode::from(s::EXIT_SETUP_ALREADY_DONE)
         }
         Entry::NotATerminal => {
@@ -1577,6 +1598,13 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
             let root = rustix::process::geteuid().is_root();
             let shown = s::lang_of(lang);
             if !root {
+                // The chosen language, kept for the commands after the
+                // setup: written now, as the person, so that it stays
+                // even when the setup stops later. A failure does not
+                // stop the setup.
+                if let Err(code) = language::save(&language::Places::of_process(), shown) {
+                    eprintln!("{}", s::not_saved_line_in(shown, code));
+                }
                 let columns = rustix::termios::tcgetwinsize(std::io::stdout())
                     .ok()
                     .map(|w| usize::from(w.ws_col))
@@ -1724,6 +1752,17 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
     }
 }
 
+/// The display language of this run ([`pezate_cli::language`]):
+/// `LC_ALL` of `C` or `POSIX`, then the caller's language file (never
+/// as root), then the locale, then English.
+fn display_language() -> pezate_i18n::Lang {
+    use pezate_cli::language;
+    language::resolve(
+        &language::Places::of_process(),
+        &language::Locale::of_process(),
+    )
+}
+
 /// `setup` after an option (`pezate --socket x setup`): the command
 /// must come first and `setup` takes no options, so this is a wrong
 /// command line (exit 2), not an unknown command.
@@ -1775,7 +1814,7 @@ fn main() -> ExitCode {
         Some("help") if all.len() == 0 => {
             let mut out = std::io::stdout().lock();
             if out
-                .write_all(pezate_cli::help::text(USAGE).as_bytes())
+                .write_all(pezate_cli::help::text_in(display_language(), USAGE).as_bytes())
                 .and_then(|()| out.flush())
                 .is_err()
             {

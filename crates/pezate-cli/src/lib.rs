@@ -22,6 +22,7 @@ pub mod help;
 pub mod home_dir;
 pub mod install_message;
 pub mod integrity;
+pub mod language;
 pub mod list;
 pub mod prompt;
 pub mod refusal;

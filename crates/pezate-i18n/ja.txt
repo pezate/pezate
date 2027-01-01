@@ -11,6 +11,8 @@ entry.notice_1 = 初回のセットアップは root で、権限のない別々
 entry.notice_2 = スキップするには、/etc/pezate/pezate.toml を編集して次を実行します: sudo pezate-config-apply
 entry.notice_3 = sudo を使えない場合は、管理者に pezate を実行してもらってください。
 entry.not_started = pezate: セットアップを始められませんでした: {code}。手で設定するには、/etc/pezate/pezate.toml を編集して次を実行します: sudo pezate-config-apply
+entry.not_saved = pezate: 表示の言語を保存できませんでした: {code}
+entry.already_done = pezate: 設定はすでにあります。変えるには、/etc/pezate/pezate.toml を編集して次を実行します: sudo pezate-config-apply
 
 front.title = pezate のセットアップ
 front.step_service = AI サービス
@@ -308,3 +310,14 @@ screen.help_stop = Esc か Ctrl-C で、1 回の確認の後にセットアッ�
 screen.help_back = 前の答えを変えるには、セットアップをやめて、もう一度 pezate を実行します。
 screen.help_secret = API キーは表示されません。星印としても表示されません。貼り付けた文字は文字として扱われ、キー操作としては扱われません。
 screen.help_plain = セットアップを行の形で使うには (たとえばスクリーンリーダーで)、中止してから次を実行します: TERM=dumb pezate setup
+
+help.set_up = セットアップ:
+help.run = ふだんのユーザーで、端末から pezate（または pezate setup）を実行します。
+help.language = pezate が表示する言語を変えるには、もう一度 pezate setup を実行します。
+help.by_hand_1 = 代わりに手で設定するには: /etc/pezate/pezate.toml を
+help.by_hand_2 = sudoedit で編集し、sudo pezate-config-apply を実行します。pezate.toml(5)
+help.by_hand_3 = と pezate-config-apply(8) を見てください。
+help.upgrade = 更新:
+help.remove = 削除:
+help.remove_then = 次に、インストールのスクリプトが足したリポジトリのファイルを消します:
+help.more = 詳しくは: man pezate と、ソースまたはリリースのページにある INSTALL.md。

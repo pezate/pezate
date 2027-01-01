@@ -7,8 +7,10 @@
 //! Until the setup is done, plain `pezate` starts it. As the person's own
 //! uid this command does only these things: look at the done mark
 //! ([`MARKER`], with lstat, never opened), check that standard input and
-//! output are terminals, show the language menu, show the fixed notice in
-//! the chosen language, and execute sudo once:
+//! output are terminals, show the language menu, write the chosen
+//! language's name to the person's own language file
+//! ([`crate::language`]; never as root), show the fixed notice in the
+//! chosen language, and execute sudo once:
 //!
 //! ```text
 //! /usr/bin/sudo -k -- /usr/libexec/pezate/pezate-setup-root <lang>
@@ -24,6 +26,11 @@
 //! closes descriptors above 2 by default) and sudoers(5) (`env_reset`;
 //! the environment is emptied here anyway, so a host whose sudoers keeps
 //! more variables still passes none of this user's).
+//!
+//! Once the setup is done, `pezate setup` on a terminal is the way to
+//! choose the display language again ([`rechoose`]): it shows the same
+//! menu, writes the name, and says in that language that a configuration
+//! exists. It runs nothing as root and changes nothing else.
 //!
 //! Everything that decides or builds something is a plain function here;
 //! the one call that replaces the process is behind [`Exec`]
@@ -116,6 +123,61 @@ pub fn not_started_line_in(lang: Lang, code: &str) -> String {
     pezate_i18n::subst(tr(lang, NOT_STARTED), &[("code", code)])
 }
 
+/// The template of [`not_saved_line_in`].
+pub const NOT_SAVED: &str = "pezate: the display language was not saved: {code}";
+
+/// The line on standard error when the chosen language could not be
+/// written to the language file, in `lang`: `code` is one of
+/// [`crate::language::SAVE_CODES`]. The setup goes on all the same; the
+/// next commands follow the locale.
+pub fn not_saved_line_in(lang: Lang, code: &str) -> String {
+    pezate_i18n::subst(tr(lang, NOT_SAVED), &[("code", code)])
+}
+
+/// [`ALREADY_DONE_LINE`] in `lang`, for `pezate setup` after a language
+/// was chosen again.
+pub fn already_done_line_in(lang: Lang) -> &'static str {
+    tr(lang, ALREADY_DONE_LINE)
+}
+
+/// `pezate setup` with the done mark, on a terminal and not as root:
+/// choose the display language again. Shows the language menu on `out`;
+/// gives the chosen language to `save` (which writes the language
+/// file); when that fails, says so on `err` in the chosen language with
+/// the code; then prints [`ALREADY_DONE_LINE`] in the chosen language on
+/// `out`. When no language is chosen, nothing is saved and the line is
+/// English. The caller exits with [`EXIT_SETUP_ALREADY_DONE`] either
+/// way, as `pezate setup` with the done mark always does.
+pub fn rechoose(
+    input: impl BufRead,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    save: impl FnOnce(Lang) -> Result<(), &'static str>,
+) {
+    let chosen = choose_language(input, out);
+    rechoose_chosen(chosen, out, err, save);
+}
+
+/// [`rechoose`] after the language was chosen (`chosen`, `None` when
+/// none was): on the language page ([`language_on_terminal`]) or the
+/// line menu ([`choose_language`]), as the setup itself chooses.
+pub fn rechoose_chosen(
+    chosen: Option<&'static str>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    save: impl FnOnce(Lang) -> Result<(), &'static str>,
+) {
+    let Some(tag) = chosen else {
+        let _ = writeln!(out, "{ALREADY_DONE_LINE}");
+        return;
+    };
+    let lang = lang_of(tag);
+    if let Err(code) = save(lang) {
+        let _ = writeln!(err, "{}", not_saved_line_in(lang, code));
+    }
+    let _ = writeln!(out, "{}", already_done_line_in(lang));
+}
+
 /// The fixed texts the six tables translate under `entry.`, with their
 /// English text. `entry.self_name` is each language's own name, which
 /// [`LANG_NAMES`] shows in brackets. The lines before a language is
@@ -127,6 +189,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("entry.notice_2", NOTICE[1]),
     ("entry.notice_3", NOTICE[2]),
     ("entry.not_started", NOT_STARTED),
+    ("entry.not_saved", NOT_SAVED),
+    ("entry.already_done", ALREADY_DONE_LINE),
 ];
 
 /// The ASCII texts each translation keeps as they are (checked by the
@@ -241,7 +305,8 @@ pub enum Entry {
     /// exit 2.
     Usage,
     /// `pezate setup` with the mark: [`ALREADY_DONE_LINE`], exit
-    /// [`EXIT_SETUP_ALREADY_DONE`].
+    /// [`EXIT_SETUP_ALREADY_DONE`]. On a terminal and not as root, the
+    /// language menu comes first ([`rechoose`]).
     AlreadyDone,
     /// No mark, no terminal: [`NOT_A_TERMINAL_LINE`], exit
     /// [`EXIT_SETUP_NEEDED`].
@@ -1120,5 +1185,116 @@ mod tests {
         assert_eq!(language_on_terminal(None), None);
         assert_eq!(language_on_terminal(Some("dumb")), None);
         assert_eq!(language_on_terminal(Some("bad term")), None);
+    }
+
+    /// The `entry.` keys only the Japanese table translates for now; the
+    /// other five tables carry their English text.
+    const ENGLISH_BUT_JA: [&str; 2] = [NOT_SAVED, ALREADY_DONE_LINE];
+
+    /// The line when the language could not be saved keeps its code and
+    /// its start in every language, and is translated in Japanese (in
+    /// the other five it is English for now, [`ENGLISH_BUT_JA`]).
+    #[test]
+    fn the_not_saved_line_follows_the_language() {
+        assert_eq!(
+            not_saved_line_in(Lang::En, "language_write_failed"),
+            "pezate: the display language was not saved: language_write_failed"
+        );
+        assert_eq!(
+            not_saved_line_in(Lang::Other, "x"),
+            not_saved_line_in(Lang::En, "x")
+        );
+        assert_eq!(already_done_line_in(Lang::En), ALREADY_DONE_LINE);
+        assert_eq!(already_done_line_in(Lang::Other), ALREADY_DONE_LINE);
+        for tag in ["zh", "fr", "de", "es", "ja", "ko"] {
+            let lang = lang_of(tag);
+            for code in crate::language::SAVE_CODES {
+                let l = not_saved_line_in(lang, code);
+                assert!(l.starts_with("pezate: ") && l.contains(code), "{l}");
+                if lang == Lang::Ja {
+                    assert_ne!(l, not_saved_line_in(Lang::En, code), "{tag}");
+                } else {
+                    assert!(ENGLISH_BUT_JA.contains(&NOT_SAVED));
+                    assert_eq!(l, not_saved_line_in(Lang::En, code), "{tag}");
+                }
+            }
+            let done = already_done_line_in(lang);
+            if lang == Lang::Ja {
+                assert_ne!(done, ALREADY_DONE_LINE, "{tag}");
+            } else {
+                assert!(ENGLISH_BUT_JA.contains(&ALREADY_DONE_LINE));
+                assert_eq!(done, ALREADY_DONE_LINE, "{tag}");
+            }
+            assert!(done.starts_with("pezate: "), "{done}");
+            assert!(done.contains("/etc/pezate/pezate.toml"), "{done}");
+            assert!(done.ends_with("sudo pezate-config-apply"), "{done}");
+        }
+    }
+
+    /// What `rechoose` saved and wrote, for the answers `input` and a
+    /// `save` that answers `result`.
+    fn rechosen(input: &str, result: Result<(), &'static str>) -> (Option<Lang>, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut saved = None;
+        rechoose(input.as_bytes(), &mut out, &mut err, |l| {
+            saved = Some(l);
+            result
+        });
+        (
+            saved,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    /// Choosing again: the menu, the name saved, then the line in the
+    /// chosen language. Nothing else is run.
+    #[test]
+    fn choosing_the_language_again() {
+        let (saved, out, err) = rechosen("6\n", Ok(()));
+        assert_eq!(saved, Some(Lang::Ja));
+        assert!(
+            out.starts_with(&format!("== {STEP_LANGUAGE} ==\n\n{LANGUAGE_HEADING}\n")),
+            "{out}"
+        );
+        assert!(out.ends_with(&format!("{}\n", already_done_line_in(Lang::Ja))));
+        assert!(!out.contains(ALREADY_DONE_LINE));
+        assert!(err.is_empty());
+        // English and "other" show the English line; "other" is saved as
+        // chosen and written as en by the language module.
+        let (saved, out, _) = rechosen("\n", Ok(()));
+        assert_eq!(saved, Some(Lang::En));
+        assert!(out.ends_with(&format!("{ALREADY_DONE_LINE}\n")));
+        let (saved, out, _) = rechosen("8\n", Ok(()));
+        assert_eq!(saved, Some(Lang::Other));
+        assert!(out.ends_with(&format!("{ALREADY_DONE_LINE}\n")));
+        assert_eq!(crate::language::name_of(Lang::Other), "en");
+    }
+
+    /// No language chosen: nothing is saved and the line is English.
+    #[test]
+    fn choosing_no_language_saves_nothing() {
+        for input in ["", "x\ny\nz\n", "9\n"] {
+            let (saved, out, err) = rechosen(input, Ok(()));
+            assert_eq!(saved, None, "{input:?}");
+            assert!(out.ends_with(&format!("{ALREADY_DONE_LINE}\n")), "{out}");
+            assert!(err.is_empty());
+        }
+    }
+
+    /// A language that could not be saved is told on standard error in
+    /// the chosen language, and the line still follows.
+    #[test]
+    fn a_failed_save_is_told_and_the_line_still_follows() {
+        let (saved, out, err) = rechosen("3\n", Err("language_dir_untrusted"));
+        assert_eq!(saved, Some(Lang::Fr));
+        assert_eq!(
+            err,
+            format!(
+                "{}\n",
+                not_saved_line_in(Lang::Fr, "language_dir_untrusted")
+            )
+        );
+        assert!(out.ends_with(&format!("{}\n", already_done_line_in(Lang::Fr))));
     }
 }

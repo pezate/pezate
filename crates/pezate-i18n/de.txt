@@ -11,6 +11,8 @@ entry.notice_1 = Die Ersteinrichtung läuft als root, in getrennten Teilen ohne 
 entry.notice_2 = Zum Überspringen /etc/pezate/pezate.toml bearbeiten und ausführen: sudo pezate-config-apply
 entry.notice_3 = Wenn Sie sudo nicht verwenden dürfen, bitten Sie einen Administrator, pezate auszuführen.
 entry.not_started = pezate: die Einrichtung wurde nicht gestartet: {code}; zum Einrichten von Hand /etc/pezate/pezate.toml bearbeiten und ausführen: sudo pezate-config-apply
+entry.not_saved = pezate: the display language was not saved: {code}
+entry.already_done = pezate: a configuration already exists; to change it, edit /etc/pezate/pezate.toml and run: sudo pezate-config-apply
 
 front.title = pezate-Einrichtung
 front.step_service = KI-Dienst
@@ -308,3 +310,14 @@ screen.help_stop = Esc or Ctrl-C stops the setup after one question; nothing is 
 screen.help_back = To change an earlier answer, stop the setup and run pezate again.
 screen.help_secret = The API key is never shown, not even as stars. Pasted text is taken as text, never as keys.
 screen.help_plain = To use the setup in plain lines (for example with a screen reader), stop and run: TERM=dumb pezate setup
+
+help.set_up = Set up:
+help.run = Run pezate (or pezate setup) in a terminal as your normal user.
+help.language = To change the language pezate shows, run pezate setup again.
+help.by_hand_1 = To configure by hand instead: edit /etc/pezate/pezate.toml with
+help.by_hand_2 = sudoedit, then run sudo pezate-config-apply. See pezate.toml(5)
+help.by_hand_3 = and pezate-config-apply(8).
+help.upgrade = Upgrade:
+help.remove = Remove:
+help.remove_then = then remove the repository files the install script added:
+help.more = More: man pezate, and INSTALL.md in the source or on the release page.
