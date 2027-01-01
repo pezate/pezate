@@ -86,7 +86,8 @@
 #   other-user:made, keygen:aside, keygen:restored | keygen:not-restored
 #   <r>:keyplace-unchanged | keyplace-changed   (~/.config and the key
 #   files elsewhere in the home: kind, mode, owner, size, inode, mtime,
-#   link target and SHA-256)
+#   link target and SHA-256; not the display language file, and of
+#   ~/.config/pezate itself not its size and time)
 #   <r>:stat:<home | config | keydir | private | public>=...
 #   <r>:group-pezate-admin=present | absent, <r>:signers-d-entries=<n> |
 #   absent
@@ -137,13 +138,19 @@ sk_pair() {
         -f "$1" < /dev/null > /dev/null 2>&1) || infra "cannot make a test key pair"
 }
 
-# The key place and the spare keys as one hash.
+# The key place and the spare keys as one hash. The display language
+# file (~/.config/pezate/language, rewritten by the entry point each time
+# a language is chosen, in the same directory) is left out, and so is
+# the time of that directory, which its rename(2) moves; the key files
+# and everything else below ~/.config keep every field.
 sk_state() {
     {
         find "$ST_HOME/.config" "$ST_HOME/pzt-keys" -xdev \
+            ! -path "$(sk_dir)/language" ! -path "$(sk_dir)" \
             -printf '%y %m %U:%G %s %i %T@ %P %l\n' 2> /dev/null | sort
+        find "$(sk_dir)" -xdev -maxdepth 0 -printf '%y %m %U:%G %i %P\n' 2> /dev/null
         find "$ST_HOME/.config" "$ST_HOME/pzt-keys" -xdev -type f \
-            -exec sha256sum {} + 2> /dev/null | sort
+            ! -path "$(sk_dir)/language" -exec sha256sum {} + 2> /dev/null | sort
     } | sha256sum | cut -c1-64
 }
 

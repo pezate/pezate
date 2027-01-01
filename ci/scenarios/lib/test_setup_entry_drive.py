@@ -42,8 +42,14 @@ class Marks(unittest.TestCase):
         self.assertEqual(d.asked_count(ask + b"y\r\n", d.loose(d.CONSENT_PROMPT)), 1)
         self.assertEqual(d.key_count(wrapped(d.KEY_PROMPT.rstrip()) + b" "), 1)
         # A Japanese question broken between two characters.
+        # The cut is the first place after the sixth character with no
+        # space on either side, so that a change of the text cannot move
+        # it next to a space (where the break would replace the space).
         ja = d.KEY_PROMPT_JA.decode()
-        self.assertEqual(d.key_count((ja[:20] + "\r\n" + ja[20:]).encode()), 1)
+        cut = next(i for i in range(6, len(ja))
+                   if ja[i - 1] != " " and ja[i] != " " and ord(ja[i - 1]) > 127
+                   and ord(ja[i]) > 127)
+        self.assertEqual(d.key_count((ja[:cut] + "\r\n" + ja[cut:]).encode()), 1)
         self.assertTrue(d.shown(b"x\n\n" + wrapped(d.CHANGE_LATER).replace(b"\r", b"")
                                 + b"\n", d.CHANGE_LATER))
         self.assertFalse(d.shown(d.CHANGE_LATER[:40] + b"\n", d.CHANGE_LATER))
@@ -157,7 +163,7 @@ class Marks(unittest.TestCase):
     def test_key_prompt_text(self):
         # The front's KEY_PROMPT (texts.rs): Enter alone stops the setup.
         self.assertEqual(d.KEY_PROMPT,
-                         b"AI API key (not shown while you type; press Enter alone to stop "
+                         b"AI API key (shown as * while you type; press Enter alone to stop "
                          b"and configure pezate by hand instead): ")
         self.assertEqual(d.NO_KEY_LINE,
                          b"No key was given: the AI is not used and nothing was sent.")
@@ -300,12 +306,25 @@ class Marks(unittest.TestCase):
                   "r:hand-line"]:
             self.assertIn(x, m)
         out = (b"pezate-setup-root: setup stopped: the AI service gave no usable proposal "
-               + b"(ai_unauthorized). The AI service refused the API key (HTTP 401); check "
-               + b"that the key is right and is for this service." + tail)
+               + b"(ai_unauthorized). The AI service refused the API key (HTTP 401). The key "
+               + b"may be incomplete, mistyped or revoked, or it may belong to another "
+               + b"service. Nothing was written. Check the key, then start the setup again."
+               + tail)
         m = marks(out, rc=29)
         for x in ["r:root-stop=ai_refused", "r:root-ai-code=ai_unauthorized",
-                  "r:root-ai-http=401"]:
+                  "r:root-ai-http=401", "r:root-unauthorized-line=401"]:
             self.assertIn(x, m)
+        self.assertNotIn("r:root-unauthorized-line=403", m)
+        # Wrapped as the launcher wraps it, still the same sentence.
+        line = d.ROOT_UNAUTHORIZED.replace(b"{status}", b"403")
+        m = marks(b"pezate-setup-root: setup stopped: the AI service gave no usable proposal "
+                  + b"(ai_unauthorized). " + line[:40] + b"\r\n  " + line[41:] + tail, rc=29)
+        self.assertIn("r:root-unauthorized-line=403", m)
+        # The older sentence, without "Nothing was written.", is not it.
+        m = marks(b"pezate-setup-root: setup stopped: the AI service gave no usable proposal "
+                  + b"(ai_unauthorized). The AI service refused the API key (HTTP 401); check "
+                  + b"that the key is right and is for this service." + tail, rc=29)
+        self.assertFalse([x for x in m if "root-unauthorized-line" in x])
         self.assertNotIn("r:root-stop=the", m)
         # An answer that was not a proposal: the real code, not ai_refused.
         out = (b"pezate-setup-root: setup stopped: the AI service gave no usable proposal "
@@ -665,8 +684,8 @@ class Marks(unittest.TestCase):
         # question alone (approver.rs KEY_READY_PROMPT, texts.rs
         # step_prompt).
         head, ask = d.split_question(d.KEY_READY_PROMPT)
-        self.assertEqual(ask, b"Press Enter to continue: ")
-        self.assertTrue(head.endswith(b"approve."))
+        self.assertEqual(ask, b"Press Enter to start ssh-keygen: ")
+        self.assertTrue(head.endswith(b"what you type."))
         out = (b"pezate setup: creating your approval key with ssh-keygen as you\r\n\r\n"
                + wrapped(head) + b"\r\n\r\n" + ask
                + b"\r\nEnter passphrase (empty for no passphrase): ")
@@ -689,6 +708,21 @@ class Marks(unittest.TestCase):
             self.assertEqual(count(screen), 1, lang)
             # The old form, all on one line, is not the question.
             self.assertEqual(count(t["root.key_ready"] + b"\r\n"), 0, lang)
+            # The English question is counted once in every table's run,
+            # also where the table still holds the English text.
+            en = (wrapped(d.split_question(d.KEY_READY_PROMPT)[0]) + b"\r\n\r\n"
+                  + d.split_question(d.KEY_READY_PROMPT)[1] + b"\r\n")
+            self.assertEqual(count(en), 1, lang)
+            # Shown as two paragraphs, the text is still on the screen.
+            one = {"root.key_ready": t["root.key_ready"]}
+            self.assertIn("r:lang-line=root.key_ready",
+                          d.lang_marks("r", screen, one, {}, None), lang)
+            self.assertNotIn("r:lang-line=root.key_ready",
+                             d.lang_marks("r", head + b"\r\n", one, {}, None), lang)
+            # Two questions on the screen are two, whatever the language.
+            self.assertEqual(count(screen + en), 2, lang)
+            if lang == "ja":
+                self.assertNotEqual(t["root.key_ready"], d.KEY_READY_PROMPT)
 
     def test_wrapped_key_step_lines(self):
         lines = dict(d.KEY_LINES)
@@ -708,7 +742,8 @@ class Marks(unittest.TestCase):
     def test_key_retry_and_no_passphrase_lines(self):
         retry = (b"pezate setup: the key you just made has no passphrase, and pezate does not "
                  b"accept an approval key without one, so the key was deleted. ssh-keygen asks "
-                 b"again now (try %d of 3): type a passphrase that is not empty.\r\n")
+                 b"again now (try %d of 3): type a passphrase that is not empty. Nothing appears "
+                 b"while you type.\r\n")
         lines = dict(d.KEY_LINES)
         out = ((retry % 2) + (retry % 3) + lines["key-no-passphrase-stop-line"]
                + b" Run pezate again\r\n")

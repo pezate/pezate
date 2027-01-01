@@ -72,6 +72,11 @@
 #              setup_ai_ask_refused: the front's refusal line and fixed
 #              sentence, the launcher stops (ai_refused, 29), nothing
 #              written, no key made
+#   through-U  as pzt-through: the stand-in answers RFSD ai_unauthorized
+#              status=401 (what the AI part sends when the service
+#              answers HTTP 401): the launcher's sentence that the key
+#              was refused and nothing was written, 29, /etc/pezate and
+#              the person's home (the key place) unchanged, no key made
 #   through-C  as pzt-through: the stand-in answers a malformed frame
 #              (PROP with a length over the limit, and no payload): the
 #              front's line for an AI part with no answer, ai_failed, 29,
@@ -161,7 +166,10 @@
 #   <r>:registered-fp=<fp>, <r>:group-added=<name>,
 #   signers.d: <r>:sample-dir-samples=<n>, sample-dir-absent-samples=<n>,
 #   sample-dir-names=<n>, sample-dir-seen=<name> for each name seen
+#   <r>:root-unauthorized-line=<401 | 403> (the launcher's sentence on a
+#   refused key, word for word),
 #   From this file: <r>:etc-unchanged | etc-changed,
+#   through-U:home-unchanged | home-changed (st_home_hash),
 #   <r>:exec-invocation=changed | same (the InvocationID of
 #   pezated-exec.service after the round against before it; its start
 #   rate limit is flushed before each round), <r>:exec-state=<state>,
@@ -170,8 +178,11 @@
 #   <r>:setup-any-procs-after=<n> (any user's pezate-setup-* processes),
 #   <r>:ssh-keygen-procs-after=<n>, <r>:standin-procs-after=<n>,
 #   <r>:net-watch, <r>:net-packets=<n>, <r>:net-tcp443-packets=<n>,
-#   <r>:stat:<home | config | keydir | private | public>=
-#   <kind>:<owner>:<group>:<mode> | absent   (the person's key place)
+#   <r>:stat:<home | config | keydir | language | private | public>=
+#   <kind>:<owner>:<group>:<mode> | absent   (the person's key place;
+#   language is the display language file the entry point keeps in the
+#   same directory once a language was chosen, so the directory exists
+#   after the first round even when no key was made)
 #   through-K: K:keyplace=other-pair | made-pair | other (the .pub at the
 #   key place after the round: the pair renamed in, the pair the key
 #   step made, or neither), K:config-made=yes | no
@@ -392,11 +403,12 @@ st_user_remove() {
 
 # st_home_marks <label>: the person's approval key place.
 st_home_marks() {
-    for w in home config keydir private public; do
+    for w in home config keydir language private public; do
         case $w in
             home) p=$ST_HOME ;;
             config) p=$ST_HOME/.config ;;
             keydir) p=$ST_HOME/.config/pezate ;;
+            language) p=$ST_HOME/.config/pezate/language ;;
             private) p=$ST_HOME/.config/pezate/approval_ed25519 ;;
             public) p=$ST_HOME/.config/pezate/approval_ed25519.pub ;;
         esac
@@ -406,6 +418,17 @@ st_home_marks() {
             st_mark "$1:stat:$w=absent"
         fi
     done
+}
+
+# st_home_hash: everything below the person's home as one hash (kind,
+# mode, owner, size and sha256, as setup_state_hash; directories without
+# their size). Nothing of it is printed.
+st_home_hash() {
+    {
+        find "$ST_HOME" -xdev -type d -printf '%y %m %U:%G %p\n' 2> /dev/null | sort
+        find "$ST_HOME" -xdev ! -type d -printf '%y %m %U:%G %s %p\n' 2> /dev/null | sort
+        find "$ST_HOME" -xdev -type f -exec sha256sum {} + 2> /dev/null | sort
+    } | sha256sum | cut -c1-64
 }
 
 # st_approve <label> <user>: pezate approve pp-1 as <user>, no --key, no
@@ -830,6 +853,19 @@ phase_setup_through() {
     printf 'setup_ai_ask_refused' | st_reply RFSD
     st_round through-B "$ST_USER"
     st_home_marks through-B
+    # Round U: the AI part's refusal of the key by the service (HTTP 401,
+    # as pezate-setup-ai reports it: ai_unauthorized status=401). The
+    # launcher says nothing was written; /etc/pezate (setup_state_hash,
+    # in st_round) and the person's home are compared before and after.
+    printf 'ai_unauthorized status=401' | st_reply RFSD
+    uh0=$(st_home_hash)
+    st_round through-U "$ST_USER"
+    st_home_marks through-U
+    if [ "$(st_home_hash)" = "$uh0" ]; then
+        st_mark through-U:home-unchanged
+    else
+        st_mark through-U:home-changed
+    fi
     # Round C: a frame the front refuses (a length over its limit).
     printf 'PROP\000\001\000\001' | st_reply RAW
     st_round through-C "$ST_USER"

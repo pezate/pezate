@@ -202,6 +202,12 @@ RESTORE = (b"\x1b7\x1b[?1049l\x1b7\x1b[?6l\x1b[r\x1b8\x0f\x1b(B\x1b[0m\x1b]104\x
 # it could not be checked) and the HTTP status's digits.
 ROOT_AI_STOP = re.compile(rb"pezate-setup-root: setup stopped: the AI service gave no usable "
                           rb"proposal \(([a-z0-9_]+)\)\. ([^\r\n]*)")
+# The reason the launcher gives for the AI part's refusal of the key
+# (ai_unauthorized, HTTP 401 or 403; pezate-setup-root, aistop.rs
+# reason), after ROOT_AI_STOP's code, with {status} for the status.
+ROOT_UNAUTHORIZED = (b"The AI service refused the API key (HTTP {status}). The key may be "
+                     b"incomplete, mistyped or revoked, or it may belong to another service. "
+                     b"Nothing was written. Check the key, then start the setup again.")
 # The launcher's line after every stop before the hand-off to the root
 # writer (pezate-setup-root, last_lines.rs, NOTHING_SAVED_LINE).
 NOTHING_SAVED = (b"pezate did not change anything in /etc/pezate during this setup, so there "
@@ -218,9 +224,11 @@ KEY_KEPT = (b"Your approval key stays in ~/.config/pezate; the next run checks i
 # Answered with Enter alone, once it has been on the screen for the
 # answer delay. Shown wrapped, its explanation a paragraph above the
 # question (KEY_READY).
-KEY_READY_PROMPT = (b"Next, ssh-keygen creates your approval key. It asks for a passphrase "
-                    b"twice; the passphrase cannot be empty, and you type it each time you "
-                    b"approve. Press Enter to continue: ")
+KEY_READY_PROMPT = (b"Do not type the passphrase yet. After you press Enter, ssh-keygen "
+                    b"starts and asks for it 3 times: twice to make the key and once to check "
+                    b"it. Nothing appears while you type, not even *; ssh-keygen works that "
+                    b"way, and it does receive what you type. Press Enter to start "
+                    b"ssh-keygen: ")
 
 
 def split_question(t):
@@ -272,7 +280,7 @@ SERVICE_BAD = b"That number is not accepted: type 1, 2 or 3."
 # After the model, whatever service was chosen.
 CHANGE_LATER = (b"To change these later, edit [ai] in /etc/pezate/pezate.toml and "
                 b"/etc/pezate/ai.d/api-key, then run sudo pezate-config-apply.")
-KEY_PROMPT = (b"AI API key (not shown while you type; press Enter alone to stop and "
+KEY_PROMPT = (b"AI API key (shown as * while you type; press Enter alone to stop and "
               b"configure pezate by hand instead): ")
 ENDPOINT_PROMPT = (b"AI endpoint (the https:// base URL of an OpenAI-compatible Chat "
                    b"Completions API): ")
@@ -282,12 +290,14 @@ MODEL_PROMPT = b"Model name: "
 # the run that chooses 6 (Japanese) can answer them; the host-side tests
 # keep them equal to the table.
 SERVICE_PROMPT_JA = b"\xe7\x95\xaa\xe5\x8f\xb7: "
-KEY_PROMPT_JA = (b"AI \xe3\x81\xae API \xe3\x82\xad\xe3\x83\xbc\xef\xbc\x88\xe5\x85\xa5"
-                 b"\xe5\x8a\x9b\xe4\xb8\xad\xe3\x81\xaf\xe8\xa1\xa8\xe7\xa4\xba\xe3\x81\x97"
-                 b"\xe3\x81\xbe\xe3\x81\x9b\xe3\x82\x93\xe3\x80\x82Enter \xe3\x81\xa0\xe3\x81"
-                 b"\x91\xe3\x82\x92\xe6\x8a\xbc\xe3\x81\x99\xe3\x81\xa8\xe6\xad\xa2\xe3\x82"
-                 b"\x81\xe3\x81\xa6\xe3\x80\x81pezate \xe3\x82\x92\xe6\x89\x8b\xe3\x81\xa7"
-                 b"\xe8\xa8\xad\xe5\xae\x9a\xe3\x81\x97\xe3\x81\xbe\xe3\x81\x99\xef\xbc\x89: ")
+KEY_PROMPT_JA = (b"AI \xe3\x81\xae API \xe3\x82\xad\xe3\x83\xbc\xef\xbc\x88\xe5\x85"
+                 b"\xa5\xe5\x8a\x9b\xe3\x81\x97\xe3\x81\x9f\xe6\x96\x87\xe5\xad\x97"
+                 b"\xe3\x81\xaf * \xe3\x81\xa7\xe8\xa1\xa8\xe7\xa4\xba\xe3\x81\x97"
+                 b"\xe3\x81\xbe\xe3\x81\x99\xe3\x80\x82Enter \xe3\x81\xa0\xe3\x81"
+                 b"\x91\xe3\x82\x92\xe6\x8a\xbc\xe3\x81\x99\xe3\x81\xa8\xe6\xad\xa2"
+                 b"\xe3\x82\x81\xe3\x81\xa6\xe3\x80\x81pezate \xe3\x82\x92\xe6\x89"
+                 b"\x8b\xe3\x81\xa7\xe8\xa8\xad\xe5\xae\x9a\xe3\x81\x97\xe3\x81\xbe"
+                 b"\xe3\x81\x99\xef\xbc\x89: ")
 # The protection level, after the model (flow.rs protection_level): the
 # choices numbered from 1, lowest level first, then the question; or one
 # line on the level the current file declares, and no question.
@@ -425,9 +435,10 @@ KEY_STEP_HEADING = b"pezate setup: approval key step"
 KEY_LINES = (
     ("key-create-line", b"pezate setup: creating your approval key with ssh-keygen as you "
                         b"(not as root), in ~/.config/pezate/approval_ed25519."),
-    ("key-passphrase-line", b"A passphrase is required: pezate refuses an approval key "
-                            b"without one, and you type it at every approval."),
-    ("key-recheck-line", b"pezate setup: checking the new key with ssh-keygen -y as you;"),
+    ("key-passphrase-line", b"Choose a passphrase for this key. You type it at every "
+                            b"approval, and pezate refuses an empty one."),
+    ("key-recheck-line", b"pezate setup: the key was made. To check it, ssh-keygen -y asks "
+                         b"you for the same passphrase once more."),
     ("key-check-line", b"pezate setup: checking your approval key "
                        b"~/.config/pezate/approval_ed25519 with ssh-keygen -y as you"),
     ("key-no-ssh-keygen-line", b"pezate-setup-root: /usr/bin/ssh-keygen is missing, is not a "
@@ -913,6 +924,9 @@ def marks(run, out, rc, answers_sent, passwords_sent, seen, fd7, sudo_new, tio_b
         m.append("%s:root-ai-code=%s" % (run, clean(ai_st.group(1))))
         http = re.search(rb"HTTP ([0-9]{3})", ai_st.group(2))
         m.append("%s:root-ai-http=%s" % (run, http.group(1).decode() if http else "none"))
+        for status in (b"401", b"403"):
+            if loose(ROOT_UNAUTHORIZED.replace(b"{status}", status)).search(text):
+                m.append("%s:root-unauthorized-line=%s" % (run, status.decode()))
     else:
         m.append("%s:root-stop=%s" % (run, clean(st.group(1)) if st else "none"))
     m.extend(front_marks(run, text, lines))
@@ -1261,12 +1275,27 @@ def lang_pattern(text):
                                       for x in PLACEHOLDER.split(text)))
 
 
+def question_ends(b, prompt):
+    """The set of offsets in <b> where the question <prompt> (bytes or a
+    pattern) ends."""
+    if isinstance(prompt, bytes):
+        ends, i = set(), b.find(prompt)
+        while i >= 0:
+            ends.add(i + len(prompt))
+            i = b.find(prompt, i + len(prompt))
+        return ends
+    return {x.end() for x in prompt.finditer(b)}
+
+
 def lang_counters(table):
     """{word: function of the screen} counting each question in English
     and in the table's language."""
     def either(en, tr, pattern=loose):
+        # A table may still hold the English text of a question (until it
+        # is translated): a question is counted once where it ends, not
+        # once for each language that has the same text.
         tr = pattern(tr)
-        return lambda b: asked_count(b, en) + len(tr.findall(b))
+        return lambda b: len(question_ends(b, en) | question_ends(b, tr))
     out = {}
     en = {"endpoint": loose(ENDPOINT_PROMPT), "model": MODEL_PROMPT,
           "consent": loose(CONSENT_PROMPT),
@@ -1314,7 +1343,12 @@ def lang_marks(run, out, table, words, ai_texts):
     prefixed = 0
     for key in sorted(table):
         found = False
-        for x in lang_pattern(table[key]).finditer(text):
+        # A question that explains before it asks (split_question) is
+        # shown as two paragraphs; it is also found in that form.
+        pats = [lang_pattern(table[key])]
+        if split_question(table[key]) and not PLACEHOLDER.search(table[key]):
+            pats.append(question_pattern(table[key]))
+        for x in (y for p in pats for y in p.finditer(text)):
             found = True
             start = text.rfind(b"\n", 0, x.start()) + 1
             if text[start:].startswith(b"AI>"):

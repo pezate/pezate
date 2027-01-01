@@ -242,7 +242,8 @@ static int read_request(void)
 }
 
 /* The real part's refusal form: code [a-z0-9_]{1,64}, then any of
- * " field=<[a-z0-9_.-]+>" and " item=<digits>". */
+ * " field=<[a-z0-9_.-]+>", " item=<digits>" and " status=<3 digits>"
+ * (an HTTP status other than 200, as the real part reports it). */
 static int refusal_ok(const unsigned char *p, size_t n)
 {
     size_t i = 0;
@@ -267,6 +268,13 @@ static int refusal_ok(const unsigned char *p, size_t n)
         } else if (n - i > 5 && memcmp(p + i, "item=", 5) == 0) {
             field = 0;
             i += 5;
+        } else if (n - i >= 10 && memcmp(p + i, "status=", 7) == 0) {
+            i += 7;
+            if (p[i] < '0' || p[i] > '9' || p[i + 1] < '0' || p[i + 1] > '9' ||
+                p[i + 2] < '0' || p[i + 2] > '9' || (n - i > 3 && p[i + 3] != ' '))
+                return 0;
+            i += 3;
+            continue;
         } else {
             return 0;
         }
