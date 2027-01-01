@@ -795,6 +795,8 @@ fn the_texts_are_in_the_tables() {
         super::super::KEYED,
         super::super::menu::KEYED,
         super::super::signed::KEYED,
+        super::super::HELP_LINES,
+        super::super::HELP_APPROVE,
     ]
     .concat();
     let verbatim = [

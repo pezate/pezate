@@ -1063,10 +1063,9 @@ fn a_wider_screen_has_the_legend_and_everything_fits() {
 
 #[test]
 fn the_texts_are_english_and_ascii() {
-    // No translation layer on this line: every fixed text is in the
-    // source as it is shown.
+    // The English texts are in the source as they are shown.
     assert!(include_str!("dashboard.rs").is_ascii());
-    for line in HELP_LINES {
+    for (_, line) in HELP_LINES.iter().chain(HELP_APPROVE) {
         assert!(line.is_ascii(), "{line}");
     }
 }
@@ -1728,3 +1727,6 @@ fn a_and_x_decide_only_a_pending_plan_when_approvals_are_offered() {
 
 #[path = "dashboard_menu_tests.rs"]
 mod menu_tests;
+
+#[path = "dashboard_ja_tests.rs"]
+mod ja_tests;

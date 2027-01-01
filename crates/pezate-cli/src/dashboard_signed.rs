@@ -218,6 +218,9 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.keep_ask", KEEP_ASK),
     ("dash.not_rolled_back", NOT_ROLLED_BACK),
     ("dash.not_kept", NOT_KEPT),
+    ("dash.ev_rollback", EV_ROLLBACK),
+    ("dash.ev_rollback_refused", EV_ROLLBACK_REFUSED),
+    ("dash.ev_kept", EV_KEPT),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -504,16 +507,19 @@ fn page(cols: usize, rows: usize, title: &str, lines: &[String], bottom: &str) -
     out
 }
 
-fn too_small(cols: usize) -> Vec<Text> {
-    Text::own(super::TOO_SMALL).wrap(cols.max(2))
+fn too_small(cols: usize, lang: Lang) -> Vec<Text> {
+    Text::own(super::t(lang, super::TOO_SMALL)).wrap(cols.max(2))
 }
 
 fn big(size: pezate_term::Size) -> bool {
     size.cols >= MIN_SIZE.cols && size.rows >= MIN_SIZE.rows
 }
 
-fn plan_title(plan_id: &str) -> String {
-    pezate_i18n::subst(super::T_PLAN, &[("plan_id", &ident(plan_id))])
+fn plan_title(plan_id: &str, lang: Lang) -> String {
+    pezate_i18n::subst(
+        super::t(lang, super::T_PLAN),
+        &[("plan_id", &ident(plan_id))],
+    )
 }
 
 /// Split `text` into its lines.
@@ -555,7 +561,7 @@ fn choose_reason<D: Device>(
     loop {
         let (cols, rows) = (usize::from(size.cols), usize::from(size.rows));
         if big(size) {
-            let mut lines = vec![plan_title(plan_id), String::new()];
+            let mut lines = vec![plan_title(plan_id, lang), String::new()];
             let texts = std::iter::once(GO_BACK).chain(REASONS.iter().map(|(_, x)| *x));
             for (i, x) in texts.enumerate() {
                 let mark = if i == at { "(*)" } else { "( )" };
@@ -571,7 +577,7 @@ fn choose_reason<D: Device>(
             let cursor = u16::try_from(3 + at).ok().map(|r| (r, 2));
             term.paint(&rows_out, cursor)?;
         } else {
-            term.paint(&too_small(cols), None)?;
+            term.paint(&too_small(cols, lang), None)?;
         }
         match term.next_event(None)? {
             Event::Key(k) if is_back(&k) => return Ok(None),
@@ -635,7 +641,7 @@ fn read_to_end<D: Device>(
                     continue;
                 }
             } else {
-                term.paint(&too_small(cols), None)?;
+                term.paint(&too_small(cols, lang), None)?;
             }
             let k = match term.next_event(None)? {
                 Event::Key(k) => k,
@@ -746,7 +752,7 @@ fn signed<D: Device, S: Signer>(
         Kind::Rollback => t(lang, KEYS_ROLLBACK),
         Kind::Keep => t(lang, KEYS_KEEP),
     };
-    let read = match read_to_end(&mut term, &review, &plan_title(plan_id), keys, lang)? {
+    let read = match read_to_end(&mut term, &review, &plan_title(plan_id, lang), keys, lang)? {
         Read::Back => return not_sent(term, Outcome::Back),
         Read::Go(read) => read,
     };
@@ -918,7 +924,7 @@ fn wait<D: Device>(
     let sent = now();
     let mut end: Option<Vec<String>> = None;
     let mut rolled = Rolled::NoAnswer;
-    let title = plan_title(plan_id);
+    let title = plan_title(plan_id, lang);
     loop {
         if end.is_none() {
             end = match rx.try_recv() {
@@ -939,7 +945,7 @@ fn wait<D: Device>(
         let at = now();
         let elapsed = at.saturating_duration_since(sent);
         if !big(size) {
-            term.paint(&too_small(cols), None)?;
+            term.paint(&too_small(cols, lang), None)?;
         } else if let Some(lines) = &end {
             term.paint(&page(cols, rows, &title, lines, t(lang, KEYS_END)), None)?;
         } else {

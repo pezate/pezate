@@ -92,7 +92,18 @@
 //! reads; they are kept in memory and are gone when it ends.
 //!
 //! The executor's answers of this version have no count of CVEs and no
-//! restore method: the screen shows neither. The texts are English.
+//! restore method: the screen shows neither.
+//!
+//! The fixed texts (frame titles, headings, sentences, the help, the
+//! lines of keys) are shown in the display language `pezate` gives
+//! ([`run_with`]), from the tables of `pezate-i18n` ([`KEYED`], [`t`]);
+//! a language with no text shows English. The values stay as they are
+//! in every language: ids, hashes, package and unit names, paths,
+//! codes, state names, times, commands and the labels `OK`, `WARN` and
+//! `STOP`; so do the key letters, the text of `pezate status` in an
+//! open plan (in the Server pane only its executor, protection level,
+//! pause and rejection lines are translated), the executor's errors,
+//! and the line form (`--plain`).
 //!
 //! Terminal behaviour is pezate-term's (ECMA-48, the xterm control
 //! sequences document, termios(3), console_codes(4)).
@@ -144,11 +155,122 @@ pub const SMALL_LINE: &str = "The terminal is {cols} columns by {rows} rows; the
 pub const NO_SIZE_LINE: &str = "The terminal did not report its size; the live view needs at least 80 columns by 24 rows. Run stty cols 80 rows 24 (or your real size), then pezate dashboard again.";
 
 /// The key and English text of the lines of this module that the tables
-/// of `pezate-i18n` carry (under `dash.`, with those of [`approve::KEYED`]).
-pub const KEYED: &[(&str, &str)] = &[("dash.small", SMALL_LINE), ("dash.no_size", NO_SIZE_LINE)];
+/// of `pezate-i18n` carry (under `dash.`, with those of [`approve::KEYED`]),
+/// but the lines of the help ([`HELP_LINES`], [`HELP_APPROVE`]). The
+/// values in them (ids, codes, state names, times, the labels `OK`,
+/// `WARN` and `STOP`, commands) stay as they are in every language.
+pub const KEYED: &[(&str, &str)] = &[
+    ("dash.small", SMALL_LINE),
+    ("dash.no_size", NO_SIZE_LINE),
+    ("dash.too_small", TOO_SMALL),
+    ("dash.t_server", T_SERVER),
+    ("dash.t_flow", T_FLOW),
+    ("dash.t_waiting", T_WAITING),
+    ("dash.t_waiting_unread", T_WAITING_UNREAD),
+    ("dash.t_apply", T_APPLY),
+    ("dash.t_events", T_EVENTS),
+    ("dash.t_help", T_HELP),
+    ("dash.t_plan", T_PLAN),
+    ("dash.more", MORE),
+    ("dash.not_current", NOT_CURRENT),
+    ("dash.keys_main", KEYS_MAIN),
+    ("dash.keys_back", KEYS_BACK),
+    ("dash.updated", UPDATED),
+    ("dash.legend", LEGEND),
+    ("dash.not_read", NOT_READ),
+    ("dash.last_good", LAST_GOOD),
+    ("dash.never_good", NEVER_GOOD),
+    ("dash.from_that_read", FROM_THAT_READ),
+    ("dash.details", DETAILS),
+    ("dash.notes", NOTES),
+    ("dash.note_not_narrowed", NOTE_NOT_NARROWED),
+    ("dash.note_sending", NOTE_SENDING),
+    ("dash.no_data", NO_DATA),
+    ("dash.warnings", WARNINGS),
+    ("dash.chain", CHAIN),
+    ("dash.collector", COLLECTOR),
+    ("dash.planner", PLANNER),
+    ("dash.executor", EXECUTOR),
+    ("dash.scanner", SCANNER),
+    ("dash.newest_plan", NEWEST_PLAN),
+    ("dash.no_plan_yet", NO_PLAN_YET),
+    ("dash.next", NEXT),
+    ("dash.next_fetch", NEXT_FETCH),
+    ("dash.next_scan", NEXT_SCAN),
+    ("dash.counts", COUNTS),
+    ("dash.h_packages", H_PACKAGES),
+    ("dash.h_expires", H_EXPIRES),
+    ("dash.h_state", H_STATE),
+    ("dash.no_waiting", NO_WAITING),
+    ("dash.first_fill", FIRST_FILL),
+    ("dash.no_applying", NO_APPLYING),
+    ("dash.no_events", NO_EVENTS),
+    ("dash.ev_new", EV_NEW),
+    ("dash.ev_state", EV_STATE),
+    ("dash.ev_gone", EV_GONE),
+    ("dash.ev_warn_on", EV_WARN_ON),
+    ("dash.ev_warn_off", EV_WARN_OFF),
+    ("dash.ev_lost", EV_LOST),
+    ("dash.ev_back", EV_BACK),
+    ("dash.packages", PACKAGES),
+    ("dash.open_approve", OPEN_APPROVE),
+    ("dash.open_second", OPEN_SECOND),
+    ("dash.open_reject", OPEN_REJECT),
+    ("dash.open_changed", OPEN_CHANGED),
+    ("dash.open_gone", OPEN_GONE),
+    ("dash.unit_running_since", h::UNIT_RUNNING_SINCE),
+    ("dash.unit_never_ran", h::UNIT_NEVER_RAN),
+    ("dash.unit_now", h::UNIT_NOW),
+    ("dash.unit_unknown", h::UNIT_UNKNOWN),
+    ("dash.unit_failed", h::UNIT_FAILED),
+    // The head of `pezate status` in the Server pane: the more exact
+    // texts first, as the first text whose form fits is used.
+    ("dash.head_paused_itself", HEAD_PAUSED_ITSELF),
+    ("dash.head_paused", HEAD_PAUSED),
+    ("dash.head_rejected", HEAD_REJECTED),
+    ("dash.head_executor", HEAD_EXECUTOR),
+    ("dash.head_level_none", HEAD_LEVEL_NONE),
+    ("dash.head_level", HEAD_LEVEL),
+];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
-pub const VERBATIM: &[&str] = &["pezate dashboard", "stty cols 80 rows 24", "80", "24"];
+pub const VERBATIM: &[&str] = &[
+    "pezate dashboard",
+    "stty cols 80 rows 24",
+    "80",
+    "24",
+    "pezate status",
+    "OK  WARN  STOP",
+    "->",
+    "yes",
+    "reset",
+    "ssh-keygen",
+    "--plain",
+];
+
+/// `english` (a text of [`KEYED`], [`HELP_LINES`] or [`HELP_APPROVE`])
+/// in `lang`; `english` itself when it is none of them.
+pub fn t(lang: Lang, english: &'static str) -> &'static str {
+    match KEYED
+        .iter()
+        .chain(HELP_LINES)
+        .chain(HELP_APPROVE)
+        .find(|(_, en)| *en == english)
+    {
+        Some((key, _)) => pezate_i18n::tr(lang, key, english),
+        None => english,
+    }
+}
+
+/// An event of the approval, the rejection, the rollback or the keep
+/// screens ([`approve::KEYED`], [`signed::KEYED`]) in `lang`.
+fn event_text(lang: Lang, english: &'static str) -> &'static str {
+    let a = approve::t(lang, english);
+    if a != english {
+        return a;
+    }
+    pezate_i18n::tr_en(lang, signed::KEYED, english)
+}
 
 /// The line the line form starts and ends with on a terminal of `size`
 /// too small for the screen, in `lang`: [`SMALL_LINE`] with the size, or
@@ -163,7 +285,8 @@ pub fn small_line(lang: pezate_i18n::Lang, size: Option<Size>) -> String {
         None => pezate_i18n::tr_en(lang, KEYED, NO_SIZE_LINE).to_string(),
     }
 }
-/// The one line drawn while the terminal is too small.
+/// The one line drawn while the terminal is too small (in English; the
+/// screens show it with [`t`]).
 pub const TOO_SMALL: &str = "The terminal is too small: the live view needs at least 80x24.";
 
 const E_UNKNOWN_OPTION: &str = "unknown option";
@@ -233,36 +356,95 @@ const OPEN_GONE: &str = "This procedure is no longer listed. Go back.";
 const L_PLANS: &str = "Plans";
 const L_WAITING: &str = "Waiting for approval";
 const L_TYPE: &str = "To approve one, type the line under it:";
-const HELP_LINES: &[&str] = &[
-    "Keys:",
-    "  q, Ctrl+C  Quit",
-    "  r  Read again now",
-    "  Tab, Shift+Tab  Next or previous pane",
-    "  Up, Down, PgUp, PgDn, Home, End  Move in the pane",
-    "  Enter  Open the procedure chosen in Waiting for approval or in Apply and rollback",
-    "  m  Menu: what can be done with the chosen plan and with this server",
-    "  ?  This help",
-    "In All plans, f chooses the state of the plans listed.",
-    "Labels: OK  WARN  STOP  - no data (no value read yet)",
-    "The pane in use has > before its title.",
-    HELP_READ_ONLY,
-    "It does not need root and never asks for it.",
-    "Do not approve on a shared terminal or in a recorded session.",
-    "For a screen reader, or to print the state once, use: pezate dashboard --plain",
-    "If the terminal stays in a strange mode after pezate was stopped from outside, type: reset",
+/// The head of `pezate status` while the executor paused itself
+/// ([`h::paused_since_line`] with [`h::PAUSED_BY_EXECUTOR`]).
+const HEAD_PAUSED_ITSELF: &str = "Paused since {time} by the executor";
+/// The head of `pezate status` while paused ([`h::paused_since_line`]).
+const HEAD_PAUSED: &str = "Paused since {time} by {who}";
+/// [`h::approved_rejected_line`].
+const HEAD_REJECTED: &str = "Approved plan {plan} was rejected by {who} at {time}";
+/// The executor's line of `pezate status`.
+const HEAD_EXECUTOR: &str = "Executor: {mode}";
+/// The protection level's line of `pezate status`, not reported.
+const HEAD_LEVEL_NONE: &str = "Protection level: not reported by the executor";
+/// The protection level's line of `pezate status`.
+const HEAD_LEVEL: &str = "Protection level: {value}";
+/// The lines of the help, each with its key.
+pub const HELP_LINES: &[(&str, &str)] = &[
+    ("dash.help_keys", "Keys:"),
+    ("dash.help_quit", "  q, Ctrl+C  Quit"),
+    ("dash.help_read", "  r  Read again now"),
+    ("dash.help_tab", "  Tab, Shift+Tab  Next or previous pane"),
+    (
+        "dash.help_move",
+        "  Up, Down, PgUp, PgDn, Home, End  Move in the pane",
+    ),
+    (
+        "dash.help_enter",
+        "  Enter  Open the procedure chosen in Waiting for approval or in Apply and rollback",
+    ),
+    (
+        "dash.help_menu",
+        "  m  Menu: what can be done with the chosen plan and with this server",
+    ),
+    ("dash.help_help", "  ?  This help"),
+    (
+        "dash.help_filter",
+        "In All plans, f chooses the state of the plans listed.",
+    ),
+    (
+        "dash.help_labels",
+        "Labels: OK  WARN  STOP  - no data (no value read yet)",
+    ),
+    ("dash.help_mark", "The pane in use has > before its title."),
+    ("dash.help_read_only", HELP_READ_ONLY),
+    (
+        "dash.help_no_root",
+        "It does not need root and never asks for it.",
+    ),
+    (
+        "dash.help_shared",
+        "Do not approve on a shared terminal or in a recorded session.",
+    ),
+    (
+        "dash.help_plain",
+        "For a screen reader, or to print the state once, use: pezate dashboard --plain",
+    ),
+    (
+        "dash.help_reset",
+        "If the terminal stays in a strange mode after pezate was stopped from outside, type: reset",
+    ),
 ];
 
 /// The line of the help when approvals are not offered.
 const HELP_READ_ONLY: &str = "This screen only reads. Approving, rejecting and everything that needs root or a signature is done with the line it shows, typed after you leave the screen.";
 /// The lines of the help in its place when they are.
-const HELP_APPROVE: &[&str] = &[
-    HELP_CONFIRM,
-    "In an open plan that waits for its first approval: a reads it in full here, x rejects it.",
-    "The approve key works only after the last line of the plan was shown (End and G go there).",
-    "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it. Nothing appears while you type.",
-    "Roll back this plan and Keep it as it is are in the Menu (m): read to the end, a, then y in line form and ssh-keygen, in the same way.",
-    "Closing the screen that waits for a rollback does not stop it; the executor goes on.",
-    "The second stage is done with the line shown, typed after you leave the screen.",
+pub const HELP_APPROVE: &[(&str, &str)] = &[
+    ("dash.help_confirm", HELP_CONFIRM),
+    (
+        "dash.help_a_x",
+        "In an open plan that waits for its first approval: a reads it in full here, x rejects it.",
+    ),
+    (
+        "dash.help_last_line",
+        "The approve key works only after the last line of the plan was shown (End and G go there).",
+    ),
+    (
+        "dash.help_passphrase",
+        "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it. Nothing appears while you type.",
+    ),
+    (
+        "dash.help_rollback_keep",
+        "Roll back this plan and Keep it as it is are in the Menu (m): read to the end, a, then y in line form and ssh-keygen, in the same way.",
+    ),
+    (
+        "dash.help_wait",
+        "Closing the screen that waits for a rollback does not stop it; the executor goes on.",
+    ),
+    (
+        "dash.help_second",
+        "The second stage is done with the line shown, typed after you leave the screen.",
+    ),
 ];
 
 /// The first line of [`HELP_APPROVE`].
@@ -457,6 +639,7 @@ pub struct Model {
     events: VecDeque<Seen>,
     seen_active: BTreeSet<String>,
     names: BTreeMap<u32, Option<String>>,
+    lang: Lang,
 }
 
 /// Whether a procedure in `s` is applied or rolled back now, or stopped
@@ -536,29 +719,37 @@ fn unit_value(
     u: Option<&units::UnitLast>,
     idle: Option<&units::FetchIdle>,
     now: Option<i64>,
+    lang: Lang,
 ) -> (Label, String) {
     let Some(u) = u else {
-        return (Label::None, h::UNIT_UNKNOWN.to_string());
+        return (Label::None, t(lang, h::UNIT_UNKNOWN).to_string());
     };
     if u.running() {
         let since = u
             .started
             .map_or_else(|| "-".to_string(), |t| short_time(t, now));
-        return (Label::Ok, format!("{} {since}", h::UNIT_RUNNING_SINCE));
+        return (
+            Label::Ok,
+            format!("{} {since}", t(lang, h::UNIT_RUNNING_SINCE)),
+        );
     }
     let result = ident(u.result);
     let ok = u.result == units::SUCCESS;
-    let Some(t) = u.exited else {
+    let Some(exited) = u.exited else {
         return if ok {
-            (Label::None, h::UNIT_NEVER_RAN.to_string())
+            (Label::None, t(lang, h::UNIT_NEVER_RAN).to_string())
         } else {
             (
                 Label::Stop,
-                format!("{}; {}: {result}", h::UNIT_NEVER_RAN, h::UNIT_NOW),
+                format!(
+                    "{}; {}: {result}",
+                    t(lang, h::UNIT_NEVER_RAN),
+                    t(lang, h::UNIT_NOW)
+                ),
             )
         };
     };
-    let at = short_time(t, now);
+    let at = short_time(exited, now);
     let text = match (idle, ok) {
         (Some(units::FetchIdle::NothingDue), _) => format!("{at} {}", h::UNIT_NOTHING_DUE),
         (Some(units::FetchIdle::BackingOff(Some(code))), _) => {
@@ -567,9 +758,9 @@ fn unit_value(
         (Some(units::FetchIdle::BackingOff(None)), _) => format!("{at} {}", h::UNIT_BACKING_OFF),
         (None, true) => format!("{at} {result}"),
         (None, false) if u.result == units::START_LIMIT_HIT => {
-            format!("{at}; {}: {result}", h::UNIT_NOW)
+            format!("{at}; {}: {result}", t(lang, h::UNIT_NOW))
         }
-        (None, false) => format!("{at} {} ({result})", h::UNIT_FAILED),
+        (None, false) => format!("{at} {} ({result})", t(lang, h::UNIT_FAILED)),
     };
     (if ok { Label::Ok } else { Label::Stop }, text)
 }
@@ -591,7 +782,19 @@ impl Model {
             events: VecDeque::new(),
             seen_active: BTreeSet::new(),
             names: BTreeMap::new(),
+            lang: Lang::En,
         }
+    }
+
+    /// Show the panes' texts, and make the events from now on, in
+    /// `lang`.
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+
+    /// `english`, a text of [`KEYED`], in the language of the panes.
+    fn t(&self, english: &'static str) -> &'static str {
+        t(self.lang, english)
     }
 
     /// Take a new read: the changes since the last good read become
@@ -609,7 +812,7 @@ impl Model {
                     self.names.entry(uid).or_insert_with(|| src.name_of(uid));
                 }
                 if self.failure.take().is_some() {
-                    self.push(now, None, EV_BACK.to_string());
+                    self.push(now, None, self.t(EV_BACK).to_string());
                 }
                 if let Some((old_s, old_plans)) = self.good.take() {
                     self.diff(now, &old_s, &old_plans, &s, &plans);
@@ -624,7 +827,7 @@ impl Model {
             }
             Err(e) => {
                 if self.failure.is_none() && self.good.is_some() {
-                    self.push(now, None, EV_LOST.to_string());
+                    self.push(now, None, self.t(EV_LOST).to_string());
                 }
                 self.failure = Some(e);
             }
@@ -657,11 +860,14 @@ impl Model {
             let to = st::shown_state(p, now);
             let to_name = ident(&st::state_name(to));
             match before.get(p.plan_id.as_str()) {
-                None => seen.push((p.plan_id.clone(), fill(EV_NEW, &[("state", &to_name)]))),
+                None => seen.push((
+                    p.plan_id.clone(),
+                    fill(self.t(EV_NEW), &[("state", &to_name)]),
+                )),
                 Some(from) if *from != to => seen.push((
                     p.plan_id.clone(),
                     fill(
-                        EV_STATE,
+                        self.t(EV_STATE),
                         &[("from", &ident(&st::state_name(*from))), ("to", &to_name)],
                     ),
                 )),
@@ -670,7 +876,7 @@ impl Model {
         }
         let after: BTreeSet<&str> = new.iter().map(|p| p.plan_id.as_str()).collect();
         for id in before.keys().filter(|id| !after.contains(*id)) {
-            seen.push((id.to_string(), EV_GONE.to_string()));
+            seen.push((id.to_string(), self.t(EV_GONE).to_string()));
         }
         for (id, text) in seen {
             self.push(now, Some(&id), text);
@@ -678,11 +884,11 @@ impl Model {
         let was: BTreeSet<&String> = old_s.warnings.iter().collect();
         let is: BTreeSet<&String> = s.warnings.iter().collect();
         for w in is.difference(&was) {
-            let text = fill(EV_WARN_ON, &[("code", &ident(w))]);
+            let text = fill(self.t(EV_WARN_ON), &[("code", &ident(w))]);
             self.push(now, None, text);
         }
         for w in was.difference(&is) {
-            let text = fill(EV_WARN_OFF, &[("code", &ident(w))]);
+            let text = fill(self.t(EV_WARN_OFF), &[("code", &ident(w))]);
             self.push(now, None, text);
         }
     }
@@ -743,27 +949,37 @@ impl Model {
         let mut out = Vec::new();
         let mut indent = "";
         if let Some(e) = &self.failure {
-            out.push(Text::own(&format!("{} {}", Label::Stop.text(), NOT_READ)));
+            out.push(Text::own(&format!(
+                "{} {}",
+                Label::Stop.text(),
+                self.t(NOT_READ)
+            )));
             for l in e.lines() {
                 out.push(Text::own(&format!("  {l}")));
             }
             out.push(Text::own(&match self.good_at {
-                Some(t) => fill(LAST_GOOD, &[("time", &ident(&pezate_ipc::utc::format(t)))]),
-                None => NEVER_GOOD.to_string(),
+                Some(t) => fill(
+                    self.t(LAST_GOOD),
+                    &[("time", &ident(&pezate_ipc::utc::format(t)))],
+                ),
+                None => self.t(NEVER_GOOD).to_string(),
             }));
             if self.good.is_some() {
-                out.push(Text::own(FROM_THAT_READ));
+                out.push(Text::own(self.t(FROM_THAT_READ)));
                 indent = "  ";
             }
         }
         let Some((s, _)) = &self.good else {
             if self.failure.is_none() {
-                out.push(Text::own(NO_DATA));
+                out.push(Text::own(self.t(NO_DATA)));
             }
             return out;
         };
         let names = |uid: u32| self.names.get(&uid).cloned().flatten();
         for l in st::head_lines(s, &names).lines() {
+            // The values (times, user names, codes, state names) are
+            // copied as they are.
+            let l = pezate_i18n::tr_line_flat(self.lang, KEYED, l);
             out.push(Text::own(&format!("{indent}{l}")));
         }
         let mut codes: Vec<(Label, &String)> =
@@ -774,13 +990,13 @@ impl Model {
         out.push(Text::own(&format!(
             "{indent}{} {}",
             label.text(),
-            fill(WARNINGS, &[("n", &codes.len().to_string())])
+            fill(self.t(WARNINGS), &[("n", &codes.len().to_string())])
         )));
         for (l, w) in codes.iter().take(3) {
             out.push(Text::own(&format!("{indent}  {} {}", l.text(), ident(w))));
         }
         if !codes.is_empty() {
-            out.push(Text::own(&format!("{indent}{DETAILS}")));
+            out.push(Text::own(&format!("{indent}{}", self.t(DETAILS))));
         }
         out
     }
@@ -793,7 +1009,7 @@ impl Model {
     pub fn flow_lines(&self) -> Vec<Text> {
         let local = &self.local;
         let now = local.now;
-        let mut out = vec![Text::own(CHAIN)];
+        let mut out = vec![Text::own(self.t(CHAIN))];
         let mut codes = false;
         // The collector: the fetcher's last run, then the collector's
         // warnings.
@@ -805,6 +1021,7 @@ impl Model {
             local.units.fetch.as_ref(),
             local.units.fetch_idle.as_ref(),
             now,
+            self.lang,
         );
         let label = match label {
             Label::Stop => Label::Stop,
@@ -814,7 +1031,7 @@ impl Model {
         out.push(Text::own(&format!(
             "{} {}  {value}",
             label.text(),
-            COLLECTOR
+            self.t(COLLECTOR)
         )));
         for w in cw {
             codes = true;
@@ -829,7 +1046,7 @@ impl Model {
         let notes: Vec<&str> = NOTE_WARNINGS
             .iter()
             .filter(|(c, _)| local.planner.iter().any(|w| w.code == *c))
-            .map(|(_, name)| *name)
+            .map(|(_, name)| self.t(name))
             .collect();
         let pw: Vec<&planner::Warning> = local
             .planner
@@ -847,14 +1064,14 @@ impl Model {
             (Some(_), true) => Label::Ok,
         };
         let newest = match (newest, &self.good) {
-            (Some(t), _) => fill(NEWEST_PLAN, &[("time", &short_time(t, now))]),
-            (None, Some(_)) => NO_PLAN_YET.to_string(),
-            (None, None) => fill(NEWEST_PLAN, &[("time", "-")]),
+            (Some(t), _) => fill(self.t(NEWEST_PLAN), &[("time", &short_time(t, now))]),
+            (None, Some(_)) => self.t(NO_PLAN_YET).to_string(),
+            (None, None) => fill(self.t(NEWEST_PLAN), &[("time", "-")]),
         };
         out.push(Text::own(&format!(
             "{} {}  {newest}",
             label.text(),
-            PLANNER
+            self.t(PLANNER)
         )));
         for w in pw {
             codes = true;
@@ -882,30 +1099,37 @@ impl Model {
                     .to_string(),
             ),
         };
-        let counts = fill(COUNTS, &[("n", &n), ("m", &m)]);
+        let counts = fill(self.t(COUNTS), &[("n", &n), ("m", &m)]);
         out.push(Text::own(&format!(
             "{} {}  {counts}",
             label.text(),
-            EXECUTOR
+            self.t(EXECUTOR)
         )));
         // The scanner, and when the timers start the next runs.
-        let (label, value) = unit_value(local.units.scan.as_ref(), None, now);
-        out.push(Text::own(&format!("{} {}  {value}", label.text(), SCANNER)));
+        let (label, value) = unit_value(local.units.scan.as_ref(), None, now, self.lang);
+        out.push(Text::own(&format!(
+            "{} {}  {value}",
+            label.text(),
+            self.t(SCANNER)
+        )));
         let next: Vec<String> = [
             (NEXT_FETCH, local.units.next_fetch),
             (NEXT_SCAN, local.units.next_scan),
         ]
         .into_iter()
-        .filter_map(|(t, at)| Some(fill(t, &[("time", &short_time(at?, now))])))
+        .filter_map(|(t, at)| Some(fill(self.t(t), &[("time", &short_time(at?, now))])))
         .collect();
         if !next.is_empty() {
-            out.push(Text::own(&format!("{NEXT} {}", next.join("  "))));
+            out.push(Text::own(&format!("{} {}", self.t(NEXT), next.join("  "))));
         }
         if codes {
-            out.push(Text::own(DETAILS));
+            out.push(Text::own(self.t(DETAILS)));
         }
         if !notes.is_empty() {
-            out.push(Text::own(&fill(NOTES, &[("names", &notes.join("; "))])));
+            out.push(Text::own(&fill(
+                self.t(NOTES),
+                &[("names", &notes.join("; "))],
+            )));
         }
         out
     }
@@ -922,13 +1146,13 @@ impl Model {
     pub fn waiting_rows(&self, width: usize) -> (Vec<Text>, Vec<Vec<Text>>) {
         let now = self.local.now;
         if self.good.is_none() {
-            return (Vec::new(), vec![vec![Text::own(NO_DATA)]]);
+            return (Vec::new(), vec![vec![Text::own(self.t(NO_DATA))]]);
         }
         let waiting = self.waiting();
         if waiting.is_empty() {
-            let mut rows = vec![Text::own(NO_WAITING)];
+            let mut rows = Text::own(self.t(NO_WAITING)).wrap(width);
             if self.first_fill() {
-                rows.extend(Text::own(FIRST_FILL).wrap(width));
+                rows.extend(Text::own(self.t(FIRST_FILL)).wrap(width));
             }
             return (Vec::new(), vec![rows]);
         }
@@ -946,7 +1170,7 @@ impl Model {
                 ]
             })
             .collect();
-        let one = [H_ID, H_PACKAGES, H_EXPIRES, H_STATE].map(str::to_string);
+        let one = [H_ID, H_PACKAGES, H_EXPIRES, H_STATE].map(|h| self.t(h).to_string());
         let one_rows: Vec<Vec<String>> = cells.iter().map(|c| c.to_vec()).collect();
         let (header, lines) = columns(&one, &one_rows);
         if lines
@@ -959,7 +1183,7 @@ impl Model {
                 lines.iter().map(|l| vec![Text::own(l)]).collect(),
             );
         }
-        let two = [H_ID, H_STATE, H_EXPIRES].map(str::to_string);
+        let two = [H_ID, H_STATE, H_EXPIRES].map(|h| self.t(h).to_string());
         let two_rows: Vec<Vec<String>> = cells
             .iter()
             .map(|[id, _, expires, state]| vec![id.clone(), state.clone(), expires.clone()])
@@ -1008,11 +1232,11 @@ impl Model {
         const BAR: usize = 12;
         let now = self.local.now;
         if self.good.is_none() {
-            return vec![Text::own(NO_DATA)];
+            return vec![Text::own(self.t(NO_DATA))];
         }
         let applying = self.applying();
         if applying.is_empty() {
-            return vec![Text::own(NO_APPLYING)];
+            return vec![Text::own(self.t(NO_APPLYING))];
         }
         applying
             .iter()
@@ -1054,7 +1278,7 @@ impl Model {
     /// procedure and what changed.
     pub fn event_lines(&self) -> Vec<Text> {
         if self.events.is_empty() {
-            return vec![Text::own(NO_EVENTS)];
+            return vec![Text::own(self.t(NO_EVENTS))];
         }
         self.events
             .iter()
@@ -1073,7 +1297,7 @@ impl Model {
     /// type.
     fn open_lines(&self, id: &str) -> Vec<Text> {
         let Some(p) = self.plan(id) else {
-            return vec![Text::own(OPEN_GONE)];
+            return vec![Text::own(self.t(OPEN_GONE))];
         };
         let summary = self
             .plans()
@@ -1081,23 +1305,23 @@ impl Model {
             .find(|l| l.plan_id == p.plan_id)
             .and_then(|l| l.summary.as_deref())
             .map_or_else(|| "-".to_string(), ident);
-        let mut out = vec![Text::own(&fill(PACKAGES, &[("summary", &summary)]))];
+        let mut out = vec![Text::own(&fill(self.t(PACKAGES), &[("summary", &summary)]))];
         out.extend(st::human_one_at(p, self.local.now).lines().map(Text::own));
         let id = ident(&p.plan_id);
         match st::shown_state(p, self.local.now) {
             State::Pending => {
                 out.push(Text::own(""));
-                out.push(Text::own(OPEN_APPROVE));
+                out.push(Text::own(self.t(OPEN_APPROVE)));
                 out.push(Text::own(&format!("    pezate approve {id}")));
             }
             State::AwaitingSecond => {
                 out.push(Text::own(""));
-                out.push(Text::own(OPEN_SECOND));
+                out.push(Text::own(self.t(OPEN_SECOND)));
                 out.push(Text::own(&format!("    pezate approve --dangerous {id}")));
             }
             _ => return out,
         }
-        out.push(Text::own(OPEN_REJECT));
+        out.push(Text::own(self.t(OPEN_REJECT)));
         out.push(Text::own(&format!(
             "    pezate reject {id} --reason <text>"
         )));
@@ -1420,6 +1644,7 @@ impl App {
     /// Show the texts of the Menu and of its pages in `lang`.
     pub fn set_lang(&mut self, lang: Lang) {
         self.lang = lang;
+        self.model.set_lang(lang);
     }
 
     /// The procedure chosen in the Apply and rollback pane.
@@ -1614,7 +1839,8 @@ impl App {
                 self.screen = Screen::Main;
                 if let Some(e) = event {
                     let at = self.model.local.now;
-                    self.model.push(at, Some(id), e.to_string());
+                    self.model
+                        .push(at, Some(id), event_text(self.lang, e).to_string());
                 }
             }
         }
@@ -1851,6 +2077,7 @@ impl App {
     /// said so on its first line, and its content stays as it was.
     pub fn check_open(&mut self) {
         let now = self.model.local.now;
+        let lang = self.lang;
         if let Screen::Open {
             id, state, banner, ..
         } = &mut self.screen
@@ -1860,8 +2087,11 @@ impl App {
                 return;
             }
             *banner = Some(match current {
-                Some(s) => fill(OPEN_CHANGED, &[("state", &ident(&st::state_name(s)))]),
-                None => OPEN_GONE.to_string(),
+                Some(s) => fill(
+                    t(lang, OPEN_CHANGED),
+                    &[("state", &ident(&st::state_name(s)))],
+                ),
+                None => t(lang, OPEN_GONE).to_string(),
             });
         }
     }
@@ -1881,12 +2111,12 @@ impl App {
                 top,
                 ..
             } => {
-                let title = fill(T_PLAN, &[("plan_id", &ident(&id))]);
+                let title = fill(t(self.lang, T_PLAN), &[("plan_id", &ident(&id))]);
                 let lines: Vec<Text> = banner.iter().map(|b| Text::own(b)).chain(lines).collect();
                 let keys = if self.can_decide().is_some() {
-                    approve::KEYS_OPEN
+                    approve::t(self.lang, approve::KEYS_OPEN)
                 } else {
-                    KEYS_BACK
+                    t(self.lang, KEYS_BACK)
                 };
                 let (out, top) = self.render_page(cols, rows, &title, &lines, top, keys);
                 if let Screen::Open { top: t, .. } = &mut self.screen {
@@ -1895,8 +2125,9 @@ impl App {
                 (out, None)
             }
             Screen::Notice { id, lines, top } => {
-                let title = fill(T_PLAN, &[("plan_id", &ident(&id))]);
-                let (out, top) = self.render_page(cols, rows, &title, &lines, top, KEYS_BACK);
+                let title = fill(t(self.lang, T_PLAN), &[("plan_id", &ident(&id))]);
+                let keys = t(self.lang, KEYS_BACK);
+                let (out, top) = self.render_page(cols, rows, &title, &lines, top, keys);
                 if let Screen::Notice { top: t, .. } = &mut self.screen {
                     *t = top;
                 }
@@ -1904,7 +2135,8 @@ impl App {
             }
             Screen::Help { top } => {
                 let lines: Vec<Text> = self.help_lines().iter().map(|l| Text::own(l)).collect();
-                let (out, top) = self.render_page(cols, rows, T_HELP, &lines, top, KEYS_BACK);
+                let (title, keys) = (t(self.lang, T_HELP), t(self.lang, KEYS_BACK));
+                let (out, top) = self.render_page(cols, rows, title, &lines, top, keys);
                 self.screen = Screen::Help { top };
                 (out, None)
             }
@@ -1965,7 +2197,7 @@ impl App {
         v.top = top;
         let more = top + h < content.len();
         let title = if more {
-            format!("{} ({})", v.title, MORE)
+            format!("{} ({})", v.title, t(self.lang, MORE))
         } else {
             v.title.clone()
         };
@@ -1983,7 +2215,7 @@ impl App {
         }
         out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
         let keys = match v.kind {
-            ViewKind::Text => KEYS_BACK,
+            ViewKind::Text => t(self.lang, KEYS_BACK),
             ViewKind::AllPlans(_) => menu::t(self.lang, menu::KEYS_LIST),
             ViewKind::Pick => menu::t(self.lang, menu::KEYS_MENU),
         };
@@ -1995,22 +2227,20 @@ impl App {
     /// The lines of the help: with approvals offered, the line that says
     /// this screen only reads gives way to the lines on `a` and `x`.
     fn help_lines(&self) -> Vec<&'static str> {
-        if !self.approvals {
-            return HELP_LINES.to_vec();
-        }
+        let lang = self.lang;
         let mut out = Vec::with_capacity(HELP_LINES.len() + HELP_APPROVE.len());
-        for l in HELP_LINES {
-            if *l == HELP_READ_ONLY {
-                out.extend_from_slice(HELP_APPROVE);
+        for (_, l) in HELP_LINES {
+            if *l == HELP_READ_ONLY && self.approvals {
+                out.extend(HELP_APPROVE.iter().map(|(_, a)| t(lang, a)));
             } else {
-                out.push(l);
+                out.push(t(lang, l));
             }
         }
         out
     }
 
     fn too_small(&self, cols: usize, rows: usize) -> Vec<Text> {
-        let lines = Text::own(TOO_SMALL).wrap(cols.max(2));
+        let lines = Text::own(t(self.lang, TOO_SMALL)).wrap(cols.max(2));
         let start = rows.saturating_sub(lines.len()) / 2;
         let mut out = vec![Text::own(""); start];
         for l in lines.into_iter().take(rows.saturating_sub(start)) {
@@ -2036,7 +2266,7 @@ impl App {
         let top = top.min(content.len().saturating_sub(h));
         let more = top + h < content.len();
         let title = if more {
-            format!("{title} ({})", MORE)
+            format!("{title} ({})", t(self.lang, MORE))
         } else {
             title.to_string()
         };
@@ -2051,10 +2281,10 @@ impl App {
 
     fn key_line(&self, cols: usize, keys: &str, updated: Option<i64>) -> Text {
         let mut right = String::new();
-        if let Some(t) = updated {
-            right = fill(UPDATED, &[("time", &clock(t))]);
+        if let Some(at) = updated {
+            right = fill(t(self.lang, UPDATED), &[("time", &clock(at))]);
         }
-        let legend = LEGEND;
+        let legend = t(self.lang, LEGEND);
         let keys_w = pezate_i18n::width(keys) + 1;
         if cols > usize::from(MIN_SIZE.cols)
             && keys_w + pezate_i18n::width(legend) + pezate_i18n::width(&right) + 4 <= cols
@@ -2090,6 +2320,7 @@ impl App {
         let right = cols - 7 - left;
         let stale = self.model.failure.is_some();
         let focus = self.focus;
+        let lang = self.lang;
         let title = |pane: Pane, text: String, more: bool| {
             let mut t = String::new();
             if focus == pane {
@@ -2097,10 +2328,10 @@ impl App {
             }
             t.push_str(&text);
             if stale && pane != Pane::Events {
-                t.push_str(&format!(" ({})", NOT_CURRENT));
+                t.push_str(&format!(" ({})", self::t(lang, NOT_CURRENT)));
             }
             if more {
-                t.push_str(&format!(" ({})", MORE));
+                t.push_str(&format!(" ({})", self::t(lang, MORE)));
             }
             t
         };
@@ -2115,11 +2346,15 @@ impl App {
         out.push(Text::own(&format!(
             "+{}+{}+",
             border_part(
-                &title(Pane::Server, T_SERVER.into(), st_top + sf < server.len()),
+                &title(
+                    Pane::Server,
+                    t(lang, T_SERVER).into(),
+                    st_top + sf < server.len()
+                ),
                 left + 2
             ),
             border_part(
-                &title(Pane::Flow, T_FLOW.into(), fl_top + sf < flow.len()),
+                &title(Pane::Flow, t(lang, T_FLOW).into(), fl_top + sf < flow.len()),
                 right + 2
             ),
         )));
@@ -2169,9 +2404,12 @@ impl App {
         top = top.min(content.len().saturating_sub(body_h));
         self.tops[Pane::Waiting as usize] = top;
         let wtitle = if self.model.good.is_some() {
-            fill(T_WAITING, &[("n", &self.model.waiting().len().to_string())])
+            fill(
+                t(lang, T_WAITING),
+                &[("n", &self.model.waiting().len().to_string())],
+            )
         } else {
-            T_WAITING_UNREAD.to_string()
+            t(lang, T_WAITING_UNREAD).to_string()
         };
         out.push(Text::own(&format!(
             "+{}+",
@@ -2231,7 +2469,11 @@ impl App {
         out.push(Text::own(&format!(
             "+{}+",
             border_part(
-                &title(Pane::Apply, T_APPLY.into(), top + ah < content.len()),
+                &title(
+                    Pane::Apply,
+                    t(lang, T_APPLY).into(),
+                    top + ah < content.len()
+                ),
                 cols - 2
             )
         )));
@@ -2248,7 +2490,11 @@ impl App {
         out.push(Text::own(&format!(
             "+{}+",
             border_part(
-                &title(Pane::Events, T_EVENTS.into(), top + eh < content.len()),
+                &title(
+                    Pane::Events,
+                    t(lang, T_EVENTS).into(),
+                    top + eh < content.len()
+                ),
                 cols - 2
             )
         )));
@@ -2256,7 +2502,7 @@ impl App {
             out.push(Text::own(&format!("| {} |", padded(&r, full))));
         }
         out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
-        out.push(self.key_line(cols, KEYS_MAIN, updated));
+        out.push(self.key_line(cols, t(lang, KEYS_MAIN), updated));
         (out, cursor)
     }
 
@@ -2312,6 +2558,7 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + sig
 ) -> io::Result<D> {
     let mut term = Term::enter(dev)?;
     let mut model = Model::new();
+    model.set_lang(lang);
     model.update(first, &*src);
     let mut app = App::new(model);
     app.set_lang(lang);

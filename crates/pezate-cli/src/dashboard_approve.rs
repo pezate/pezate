@@ -126,9 +126,9 @@ pub const EV_REJECTED: &str = "rejected on this screen";
 
 /// The key and English text of the fixed lines of this module that the
 /// tables of `pezate-i18n` carry (under `dash.`). The approval and the
-/// rejection show them in the display language they are given; the key
-/// line of an open plan and the events stay English, as the rest of
-/// `pezate dashboard` does.
+/// rejection show them in the display language they are given, and so
+/// do the key line of an open plan and the events. The line of the plan
+/// ([`PLAN_LINE`]) and the executor's code ([`REASON_BAD`]) stay English.
 pub const KEYED: &[(&str, &str)] = &[
     ("dash.read_to_end", READ_TO_END),
     ("dash.keys_read", KEYS_READ),
@@ -146,6 +146,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.keys_open", KEYS_OPEN),
     ("dash.ev_approved", EV_APPROVED),
     ("dash.ev_rejected", EV_REJECTED),
+    ("dash.not_approved", NOT_APPROVED),
+    ("dash.rejected_done", REJECTED),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -385,8 +387,8 @@ fn one_row(text: &str, cols: usize) -> Text {
 }
 
 /// The screen for a terminal smaller than [`MIN_SIZE`].
-fn too_small(cols: usize) -> Vec<Text> {
-    Text::own(super::TOO_SMALL).wrap(cols.max(2))
+fn too_small(cols: usize, lang: Lang) -> Vec<Text> {
+    Text::own(super::t(lang, super::TOO_SMALL)).wrap(cols.max(2))
 }
 
 fn is_back(k: &Key) -> bool {
@@ -394,7 +396,7 @@ fn is_back(k: &Key) -> bool {
 }
 
 /// `english` (a text of [`KEYED`]) in `lang`.
-pub(super) fn t(lang: Lang, english: &'static str) -> &'static str {
+pub fn t(lang: Lang, english: &'static str) -> &'static str {
     pezate_i18n::tr_en(lang, KEYED, english)
 }
 
@@ -472,7 +474,7 @@ pub fn approve<D: Device, A: Decider>(
         return Ok((term, too_long()));
     };
     let title = pezate_i18n::subst(
-        super::T_PLAN,
+        super::t(lang, super::T_PLAN),
         &[("plan_id", &pezate_render::ident(plan_id))],
     );
     let mut screen = dec.screen(&p).to_string();
@@ -516,7 +518,7 @@ pub fn approve<D: Device, A: Decider>(
                         continue;
                     }
                 } else {
-                    term.paint(&too_small(cols), None)?;
+                    term.paint(&too_small(cols, lang), None)?;
                 }
             }
             paint = true;
@@ -666,7 +668,7 @@ fn confirm_and_sign<D: Device, A: Decider>(
                         Err(e) => write_lines(&mut lent, &e)?,
                     }
                 }
-                _ => write_lines(&mut lent, NOT_APPROVED)?,
+                _ => write_lines(&mut lent, t(lang, NOT_APPROVED))?,
             }
         }
     }
@@ -735,7 +737,7 @@ pub fn reject<D: Device, A: Decider>(
                 }
                 None => match dec.reject(plan_id, reason) {
                     Ok(()) => {
-                        write_lines(&mut lent, REJECTED)?;
+                        write_lines(&mut lent, t(lang, REJECTED))?;
                         event = Some(EV_REJECTED);
                     }
                     Err(e) => write_lines(&mut lent, &e)?,
