@@ -18,6 +18,13 @@
 # - A fake AI part on the other end of the AI socket records every frame
 #   until the front shuts its side down, then answers with one frame
 #   (PROP with a proposal, or RFSD with a refusal code).
+# - After the facts were sent, when the person goes back from the page
+#   of the changes, the front closes its end of the AI socket and
+#   writes AINW (empty) on the control socket. The launcher's side
+#   (class Launcher below) then answers AISK (empty) with exactly one
+#   descriptor (SCM_RIGHTS): the front's end of a new AI socket, with a
+#   new fake AI part on the other end. Without that answer the front
+#   ends with ai_failed after 30 seconds.
 # - At the end the front writes BNDL (the bundle) or STOP (a reason
 #   code) on the control socket and exits.
 #
@@ -155,13 +162,106 @@ class FakeAi(threading.Thread):
         return [t for t, _ in self.frames]
 
 
+class Launcher(threading.Thread):
+    """The launcher's side of the control socket once the front runs:
+    reads every frame the front writes (kept in <frames>, in order) and
+    answers each AINW as <renew> says:
+
+    - "answer": AISK with the front's end of a new socket pair, a new
+      FakeAi on the other end (its answer the next of <answers>, or the
+      last one when they run out);
+    - "silent": nothing (the front gives up by itself);
+    - "pipe": AISK with one descriptor that is not a socket (a pipe);
+    - "nofd": AISK with no descriptor.
+
+    For each AINW it notes whether the front had already closed its end
+    of the AI socket then (<closed_first>)."""
+
+    def __init__(self, front, renew, answers):
+        super().__init__(daemon=True)
+        self.front = front
+        self.renew = renew
+        self.answers = list(answers)
+        self.frames = []
+        self.closed_first = []
+        self.buf = b""
+        self.stopped = threading.Event()
+
+    def tags(self):
+        return [t for t, _ in self.frames]
+
+    def run(self):
+        sock = self.front.ctl
+        try:
+            while not self.stopped.is_set():
+                try:
+                    chunk = sock.recv(65536)
+                except socket.timeout:
+                    continue
+                if not chunk:
+                    break
+                self.buf += chunk
+                while len(self.buf) >= 8:
+                    n = struct.unpack(">I", self.buf[4:8])[0]
+                    if len(self.buf) < 8 + n:
+                        break
+                    f = (self.buf[:4], self.buf[8:8 + n])
+                    self.buf = self.buf[8 + n:]
+                    self.frames.append(f)
+                    if f[0] == b"AINW":
+                        self.again()
+        except OSError:
+            pass
+
+    def old_closed(self):
+        """Whether the front's end of the current AI socket is closed."""
+        try:
+            return self.front.ai.sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
+    def again(self):
+        self.front.ai.done.wait(2)
+        self.closed_first.append(self.old_closed())
+        sock = self.front.ctl
+        if self.renew == "silent":
+            return
+        if self.renew == "nofd":
+            sock.sendall(frame(b"AISK", b""))
+            return
+        if self.renew == "pipe":
+            r, w = os.pipe()
+            try:
+                socket.send_fds(sock, [frame(b"AISK", b"")], [r])
+            finally:
+                os.close(r)
+                os.close(w)
+            return
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        ai = FakeAi(parent, answer, self.front.ai_delay)
+        ai.start()
+        self.front.ais.append(ai)
+        self.front.ai = ai
+        try:
+            socket.send_fds(sock, [frame(b"AISK", b"")], [child.fileno()])
+        finally:
+            child.close()
+
+
 class Front(d.Pty):
     """pezate-setup-front on a pseudo-terminal of cols x rows, started
-    as its launcher starts it. term: the value of TERM (None: unset)."""
+    as its launcher starts it. term: the value of TERM (None: unset).
+    answer: the first AI part's answer; later: the answers of the AI
+    parts started after each AINW, in order; renew: how AINW is
+    answered (class Launcher). ais: every fake AI part, in order; ai:
+    the current one."""
 
     def __init__(self, binary, lang="en", cols=80, rows=24, term="xterm-256color",
                  facts=None, config=None, answer=None, ai_delay=0.0, limit=20.0,
-                 user=None):
+                 user=None, later=None, renew="answer"):
         super().__init__([binary], cols, rows, None, limit)
         self.user = user
         self.lang = lang
@@ -170,6 +270,9 @@ class Front(d.Pty):
         self.config = config
         self.answer = answer if answer is not None else (b"PROP", proposal_bytes())
         self.ai_delay = ai_delay
+        self.later = list(later) if later else [self.answer]
+        self.renew = renew
+        self.ais = []
         self.ctl_frames = []
 
     def start(self):
@@ -225,29 +328,21 @@ class Front(d.Pty):
             self.ctl.sendall(frame(b"CONF", self.config))
         self.ai = FakeAi(ai_parent, self.answer, self.ai_delay)
         self.ai.start()
+        self.ais.append(self.ai)
         self.err_path = err_path
+        # From here on the control socket is read by the launcher's side.
+        self.ctl.settimeout(0.5)
+        self.launcher = Launcher(self, self.renew, self.later)
+        self.launcher.start()
         return self
 
     def result(self):
         """The front's last frame on the control socket, after it ended:
-        (tag, payload) of BNDL or STOP, or None."""
-        self.ctl.setblocking(False)
-        data = b""
-        try:
-            while True:
-                chunk = self.ctl.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
-        except (BlockingIOError, OSError):
-            pass
-        frames = []
-        while len(data) >= 8:
-            n = struct.unpack(">I", data[4:8])[0]
-            frames.append((data[:4], data[8:8 + n]))
-            data = data[8 + n:]
-        self.ctl_frames = frames
-        return frames[-1] if frames else None
+        (tag, payload) of BNDL or STOP, or None. ctl_frames: every frame
+        it wrote there after DMPS."""
+        self.launcher.join(5)
+        self.ctl_frames = list(self.launcher.frames)
+        return self.ctl_frames[-1] if self.ctl_frames else None
 
     def stderr(self):
         try:
@@ -257,15 +352,17 @@ class Front(d.Pty):
             return b""
 
     def close(self):
+        if hasattr(self, "launcher"):
+            self.launcher.stopped.set()
         for s in ("ctl",):
             if hasattr(self, s):
                 try:
                     getattr(self, s).close()
                 except OSError:
                     pass
-        if hasattr(self, "ai"):
+        for ai in getattr(self, "ais", []):
             try:
-                self.ai.sock.close()
+                ai.sock.close()
             except OSError:
                 pass
         super().close()
