@@ -620,9 +620,10 @@ the sha256 of both its binaries recorded, and tested to link none of the executo
 the setup proposal (pezate-setup-proposal).
 pezate-setup-inspect is not a root-run crate: it never runs as root,
 so it is built with the rest of the workspace.
-pezate-setup-front, pezate-setup-ai and pezate-setup-draw are not
-root-run crates either, for the same reason, and no root-run crate links
-them.
+pezate-setup-front and pezate-setup-ai are not root-run crates either,
+for the same reason, and no root-run crate links them.
+pezate-setup-draw is not a root-run crate either, for the same reason,
+and no root-run crate links it.
 
 
 Test package

@@ -5725,6 +5725,47 @@ fn setup_front_is_shipped_0755_and_not_root_run() {
     assert!(readme.contains("pezate-setup-front and pezate-setup-ai are not root-run crates"));
 }
 
+/// The setup's draw-only part is shipped like the front and the AI
+/// part: by the one LIBEXEC_BINS loop, root:root 0755, at the path
+/// pezate-setup-root starts it from (through pezate-setup-lower). It runs
+/// as pezate-setup, never as root, so it is not a root-run crate, and its
+/// one binary is the only one of its crate.
+#[test]
+fn setup_draw_is_shipped_0755_and_not_root_run() {
+    const BUILD: &str = include_str!("../../../packaging/build-test-deb.sh");
+    const BIN: &str = "pezate-setup-draw";
+    let code = sh_code(BUILD);
+    let libexec: Vec<&str> = code
+        .iter()
+        .find_map(|l| l.strip_prefix("LIBEXEC_BINS=\""))
+        .and_then(|l| l.strip_suffix('"'))
+        .expect("LIBEXEC_BINS")
+        .split_whitespace()
+        .collect();
+    assert_eq!(libexec.iter().filter(|b| **b == BIN).count(), 1);
+    // Named only in LIBEXEC_BINS, so the loop installs it.
+    assert_eq!(
+        code.iter().filter(|l| l.contains(BIN)).count(),
+        1,
+        "{BIN} has a special case in build-test-deb.sh"
+    );
+    let lp = code
+        .iter()
+        .position(|l| *l == "for b in $LIBEXEC_BINS; do")
+        .expect("the LIBEXEC_BINS install loop");
+    assert_eq!(code[lp + 1], r#"f 0755 "$rel/$b" "/usr/libexec/pezate/$b""#);
+    assert!(!INSTALL.contains(BIN), "install.sh installs {BIN} itself");
+    // The path the launcher starts is the path the package installs.
+    assert!(SETUP_LIB.contains(&format!("draw: \"/usr/libexec/pezate/{BIN}\"")));
+    // Not root-run: built with the workspace, not in its own cargo run.
+    assert!(!root_crates().contains(&BIN));
+    let meta = cargo_metadata(&["--no-deps"]);
+    assert_eq!(bin_names(&meta, BIN), [BIN]);
+    let readme = README.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(readme.contains("/usr/libexec/pezate/pezate-setup-draw Started by pezate-setup-lower (from pezate-setup-root) only, as the user pezate-setup"));
+    assert!(readme.contains("pezate-setup-draw is not a root-run crate"));
+}
+
 /// No test double is shipped: no binary the package installs (the
 /// LIBEXEC_BINS loop and the other binary lines of build-test-deb.sh) has
 /// "fake", "mock", "test", "stub" or "standin" in its name (the scenario
