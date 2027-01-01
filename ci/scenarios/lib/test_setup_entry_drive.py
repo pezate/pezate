@@ -14,6 +14,19 @@ def marks(out, rc=0, answers=0, passwords=0, seen=(), fd7=None, sudo=b""):
     return d.marks("r", out, rc, answers, passwords, set(seen), fd7 or {}, sudo, None, None)
 
 
+def levels(which, first=1):
+    """The protection level's choices for the levels <which> (0 to 3),
+    numbered from <first>, as flow.rs shows them on a line terminal: the
+    number and the name, then what the level is wrapped at 72 columns
+    and indented by five, an empty line after each."""
+    out = b""
+    for i, n in enumerate(which, first):
+        name, what, applies = d.LEVEL_WHAT[n]
+        body = wrapped(what + b" " + applies, width=67).replace(b"\r\n", b"\r\n     ")
+        out += b"  %d) " % i + name + b"\r\n     " + body + b"\r\n\r\n"
+    return out
+
+
 def wrapped(s, width=72):
     """<s> wrapped at spaces to <width> columns, as the setup's screens
     show a paragraph (ASCII only)."""
@@ -80,6 +93,90 @@ class Marks(unittest.TestCase):
                   "r:notice-absent", "r:no-sudo", "r:launcher-not-run", "r:root-code=none",
                   "r:sudo-log-lines=0"]:
             self.assertIn(x, m)
+
+    def test_after_setup_plain_is_the_dashboard(self):
+        """Plain pezate after the setup on a terminal with no size: the
+        dashboard's line form, its line before and after the state, the
+        executor's refusal for a caller outside pezate-admin; no usage."""
+        out = (d.DASH_NO_SIZE + b"\r\nPreview release: x\r\nExecutor: not reached\r\n"
+               + d.DASH_NO_SIZE + b"\r\n" + d.EXEC_REFUSED
+               + b"; is this user in the pezate-admin group? (log in again after adding it)\r\n")
+        m = marks(out, rc=1)
+        for x in ["r:rc=1", "r:dash-no-size-lines=2", "r:exec-refused-line",
+                  "r:no-language-menu", "r:no-sudo", "r:launcher-not-run"]:
+            self.assertIn(x, m)
+        for x in ["r:no-command-line", "r:usage-line", "r:dash-keys-line",
+                  "r:alt-screen-entered"]:
+            self.assertNotIn(x, m)
+        # The line inside another line is not counted.
+        m = marks(b"x " + d.DASH_NO_SIZE + b"\r\n", rc=1)
+        self.assertIn("r:dash-no-size-lines=0", m)
+
+    def test_live_dashboard_marks(self):
+        out = (b"\x1b[?1049h\x1b[?1l\x1b>\x1b[H\x1b[2J\x1b[24;1H " + d.DASH_KEYS
+               + b"    Updated 12:00:00\x1b[r\x1b[?1049l\x1b[?25h")
+        m = marks(out, rc=0)
+        for x in ["r:rc=0", "r:alt-screen-entered", "r:alt-screen-left", "r:dash-keys-line",
+                  "r:dash-no-size-lines=0"]:
+            self.assertIn(x, m)
+        # Left before it was entered is not a leave.
+        m = marks(b"\x1b[?1049l" + b"\x1b[?1049h " + d.DASH_KEYS, rc="timeout")
+        self.assertIn("r:alt-screen-entered", m)
+        self.assertNotIn("r:alt-screen-left", m)
+
+    def test_language_chosen_again(self):
+        out = (d.HEADING + b"\r\n  1) English\r\n" + d.LANG_PROMPT + b"1\r\n"
+               + b"pezate: the display language was not saved: language_write_failed\r\n"
+               + d.ALREADY_DONE + b"\r\n")
+        m = marks(out, rc=6, answers=1)
+        for x in ["r:rc=6", "r:language-menu", "r:language-prompts=1", "r:answers-sent=1",
+                  "r:not-saved-line=language_write_failed", "r:already-done-line",
+                  "r:notice-absent", "r:no-sudo"]:
+            self.assertIn(x, m)
+        m = marks(d.HEADING + b"\r\n" + d.LANG_PROMPT + b"1\r\n" + d.ALREADY_DONE + b"\r\n",
+                  rc=6, answers=1)
+        self.assertFalse(any(x.startswith("r:not-saved-line=") for x in m))
+
+    def test_winsize_and_press_options(self):
+        self.assertEqual(d.parse_winsize("80x24"), (80, 24))
+        for bad in ["80", "x24", "80x", "0x24", "80x0", "1000x24", "80x24x1", "a x b"]:
+            with self.assertRaises(ValueError):
+                d.parse_winsize(bad)
+        self.assertEqual(d.parse_press("q Quit=q"), (b"q Quit", b"q"))
+        self.assertEqual(d.parse_press("a=b=c"), (b"a=b", b"c"))
+        for bad in ["q", "=q", "q Quit="]:
+            with self.assertRaises(ValueError):
+                d.parse_press(bad)
+
+    def test_winsize_is_set_on_the_terminal(self):
+        import fcntl
+        import pty
+        import struct
+        import termios
+        master, slave = pty.openpty()
+        try:
+            d.set_winsize(slave, (80, 24))
+            rows, cols, _, _ = struct.unpack(
+                "HHHH", fcntl.ioctl(slave, termios.TIOCGWINSZ, b"\0" * 8))
+            self.assertEqual((cols, rows), (80, 24))
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def test_presses_in_turn_after_the_delay(self):
+        p = d.Presses([(b"q Quit", b"q"), (b"Bye", b"x")], 0.5)
+        self.assertIsNone(p.due(b"nothing yet", 0.0))
+        self.assertIsNone(p.due(b"nothing yet q Quit", 1.0))
+        self.assertIsNone(p.due(b"nothing yet q Quit", 1.4))
+        self.assertEqual(p.due(b"nothing yet q Quit", 1.5), b"q")
+        self.assertEqual(p.sent, 1)
+        # The next text only counts after what was shown before the keys.
+        self.assertIsNone(p.due(b"nothing yet q Quit", 3.0))
+        self.assertIsNone(p.due(b"nothing yet q QuitBye", 3.0))
+        self.assertEqual(p.due(b"nothing yet q QuitBye", 3.5), b"x")
+        self.assertIsNone(p.due(b"nothing yet q QuitBye q Quit", 9.0))
+        self.assertEqual(p.sent, 2)
+        self.assertIsNone(d.Presses([], 0.5).due(b"q Quit", 1.0))
 
     def test_codes_and_fixed_lines(self):
         m = marks(d.NOT_A_TERMINAL + b"\n", rc=5)
@@ -568,10 +665,7 @@ class Marks(unittest.TestCase):
 
     def test_level_question(self):
         out = (d.MODEL_PROMPT + b"m-1\r\n\r\n" + d.LEVEL_HEADER + b"\r\n" + d.LEVEL_NOT_AI
-               + b"\r\n  1) Protect-0: a test machine. pezate applies changes here.\r\n"
-               + b"  2) Protect-1: your own machine. pezate applies changes here.\r\n"
-               + b"  3) Protect-2: x. pezate does not apply changes here in this version\r\n"
-               + b"  4) Protect-3: y. pezate does not apply changes here in this version\r\n"
+               + b"\r\n" + levels([0, 1, 2, 3])
                + b"Type the number of the level [1-4]: \r\n" + d.LEVEL_BAD + b"\r\n"
                + b"Type the number of the level [1-4]: 1\r\n\r\n" + d.CONSENT_HEADER
                + b"\r\n")
@@ -579,23 +673,50 @@ class Marks(unittest.TestCase):
         for x in ["r:level-prompts=2", "r:level-range=1-4", "r:level-after-model",
                   "r:level-before-consent", "r:level-choice=1:Protect-0",
                   "r:level-choice=4:Protect-3", "r:level-bad-lines=1", "r:level-header",
-                  "r:level-not-ai-line"]:
+                  "r:level-not-ai-line", "r:level-what=Protect-0", "r:level-what=Protect-3"]:
             self.assertIn(x, m)
         self.assertEqual(len([x for x in m if x.startswith("r:level-choice=")]), 4)
+        self.assertEqual(len([x for x in m if x.startswith("r:level-what=")]), 4)
         for x in ["r:level-no-snapper-line", "r:level-not-btrfs-line", "r:level-invalid-line"]:
             self.assertNotIn(x, m)
         self.assertFalse(any(x.startswith("r:level-kept=") for x in m))
         self.assertEqual(d.asked_count(out, d.LEVEL_PROMPT), 2)
         self.assertEqual(d.asked_count(out, d.MODEL_PROMPT), 1)
-        out = (b"  1) Protect-0: a test machine. pezate applies changes here.\r\n     "
-               + d.LEVEL_NOT_BTRFS + b"\r\n  2) Protect-2: x\r\n  3) Protect-3: y\r\n"
+        out = (b"  1) Protect-0\r\n     " + d.LEVEL_WHAT[0][1] + b" " + d.LEVEL_APPLIES
+               + b"\r\n     " + d.LEVEL_NOT_BTRFS + b"\r\n\r\n" + levels([2, 3], first=2)
                + b"Type the number of the level [1-3]: 1\r\n")
         m = marks(out, rc=29)
         for x in ["r:level-prompts=1", "r:level-range=1-3", "r:level-not-btrfs-line",
-                  "r:level-choice=2:Protect-2"]:
+                  "r:level-choice=1:Protect-0", "r:level-choice=2:Protect-2",
+                  "r:level-what=Protect-2"]:
             self.assertIn(x, m)
-        m = marks(b"  3) Protect-3: y\r\n" + d.LEVEL_NO_SNAPPER + b"\r\n", rc=29)
+        m = marks(levels([3]) + d.LEVEL_NO_SNAPPER + b"\r\n", rc=29)
         self.assertIn("r:level-no-snapper-line", m)
+
+    def test_level_choice_form(self):
+        """The choice line is the number and the name alone, what the
+        level is under it; the form before (name, colon, text on the same
+        line) is not taken, nor a choice with nothing under it, nor the
+        text of another level under a name."""
+        old = (b"  1) Protect-0: a test machine, where a problem affects nobody. pezate "
+               b"applies changes here.\r\n")
+        m = marks(old, rc=29)
+        self.assertFalse(any(x.startswith("r:level-choice=") for x in m))
+        self.assertFalse(any(x.startswith("r:level-what=") for x in m))
+        m = marks(b"  1) Protect-0\r\n\r\n  2) Protect-1\r\n", rc=29)
+        self.assertFalse(any(x.startswith("r:level-choice=") for x in m))
+        swapped = (b"  1) Protect-0\r\n     " + d.LEVEL_WHAT[1][1] + b" " + d.LEVEL_APPLIES
+                   + b"\r\n")
+        m = marks(swapped, rc=29)
+        self.assertIn("r:level-choice=1:Protect-0", m)
+        self.assertFalse(any(x.startswith("r:level-what=") for x in m))
+        # Wrapped at 72 columns with the indentation of five, as flow.rs
+        # writes it; the wrapped line alone is not the whole text.
+        m = marks(levels([2]), rc=29)
+        self.assertIn("r:level-what=Protect-2", m)
+        cut = levels([2]).split(b"\r\n")
+        m = marks(b"\r\n".join(cut[:2]) + b"\r\n", rc=29)
+        self.assertNotIn("r:level-what=Protect-2", m)
 
     def test_level_declared_and_invalid(self):
         out = (d.MODEL_PROMPT + b"m-1\r\nProtection level: Protect-1, as declared in "

@@ -90,7 +90,15 @@
 #   /dev/tty: the launcher refuses it as not its controlling terminal
 #   (front_failed, 28; the front does not start)
 #   after pezate-config-apply made the mark:
-#   done-plain  pezate; done-setup  pezate setup; done-setup-no-tty
+#   done-plain  pezate on a terminal that reports no size: pezate
+#   dashboard's line form (pzt-entry may not open the executor's socket,
+#   so it ends as pezate status does); done-dash-root  pezate as root on
+#   an 80x24 terminal: the live view, q ends it; done-setup  pezate
+#   setup, the language chosen again (1; pzt-entry's home is /, so the
+#   language file cannot be written: the not-saved line with
+#   language_write_failed, as ~/.config cannot be made in /);
+#   done-setup-home  the same as pzt-entryh, a user with its own home:
+#   only ~/.config/pezate/language is written there; done-setup-no-tty
 #   /etc/pezate 0750 root:root (pzt-entry cannot lstat the mark):
 #   closed-plain  pezate; closed-setup  pezate setup, Enter, the password
 #
@@ -155,8 +163,16 @@
 #   exact-bytes-keys=as-consent | other, exact-bytes-not-json,
 #   <run>:consent-matches-exact | consent-differs-from-exact   (each
 #   consent line as the front would make it from the exact bytes)
+#   <run>:dash-no-size-lines=<n>, <run>:dash-keys-line,
+#   <run>:alt-screen-entered, <run>:alt-screen-left,
+#   <run>:exec-refused-line, <run>:not-saved-line=<code>,
+#   <run>:pressed=<n>, <run>:level-what=<Protect-n>   (the description
+#   under the choice line)
 #   From this file:
 #   <run>:etc-unchanged | <run>:etc-changed
+#   <run>:home-changes=<n>, <run>:home-changed=<path below the home>
+#   (done-dash-root: /root; done-setup-home: pzt-entryh's home),
+#   <run>:language-file=<contents | absent>   (done-setup-home)
 #   <run>:setup-procs-after=<n>   pezate-setup processes after the run
 #   marker:made | marker:apply-failed, marker:kind=<stat %F:%a:%U>
 #   closed:made, closed:user-cannot-stat | closed:user-can-stat,
@@ -172,6 +188,8 @@
 
 SE_PHASE=after_setup_entry
 SE_USER=pzt-entry
+# done-setup-home: a user with a home of its own.
+SE_HUSER=pzt-entryh
 SE_PW=/run/pzt-k45-password
 SE_SUDOERS=/etc/sudoers.d/pzt-k45
 SE_SUDOLOG=/var/log/pzt-k45-sudo.log
@@ -194,6 +212,27 @@ SE_KEY=""
 SE_KEYS=""
 
 se_mark() { observe phase "$SE_PHASE" path-present "$1"; }
+
+# se_home_state <dir>: every name below <dir> with its type, mode, owner
+# and inode; files also with their size and modification time (a
+# directory's time changes whenever a name in it does, so it is left
+# out).
+se_home_state() {
+    find "$1" -xdev \( -type d -printf '%P|d|%m|%U|%i\n' \) -o \
+        \( ! -type d -printf '%P|%y|%m|%U|%i|%s|%T@\n' \) 2> /dev/null | LC_ALL=C sort
+}
+
+# se_home_marks <run> <dir> <before file>: the names below <dir> that
+# are new, gone or changed since <before file>.
+se_home_marks() {
+    se_home_state "$2" > "$OUT/setup-entry-$1.home-after"
+    LC_ALL=C comm -3 "$3" "$OUT/setup-entry-$1.home-after" | sed 's/^[[:space:]]*//' |
+        cut -d'|' -f1 | LC_ALL=C sort -u > "$OUT/setup-entry-$1.home-changed"
+    se_mark "$1:home-changes=$(grep -c . "$OUT/setup-entry-$1.home-changed" || true)"
+    while read -r hp; do
+        [ -z "$hp" ] || se_mark "$1:home-changed=$hp"
+    done < "$OUT/setup-entry-$1.home-changed"
+}
 
 # se_run <run> <driver options> -- <argv>: one run and its markers.
 se_run() {
@@ -412,6 +451,8 @@ se_cleanup() {
     rm -f -- "$SE_SUDOLOG"
     rm -rf -- "/run/sudo/ts/$SE_USER"
     userdel "$SE_USER" > /dev/null 2>&1 || true
+    pkill -KILL -u "$SE_HUSER" 2> /dev/null || true
+    userdel -r "$SE_HUSER" > /dev/null 2>&1 || true
 }
 
 phase_setup_entry() {
@@ -519,7 +560,24 @@ phase_setup_entry() {
         infra "pezate-config-apply did not make the done mark (setup-entry-config-apply.txt)"
     fi
     se_run done-plain --user "$SE_USER" --timeout 30 -- "$SE_PEZATE"
-    se_run done-setup --user "$SE_USER" --timeout 30 -- "$SE_PEZATE" setup
+    se_home_state /root > "$OUT/setup-entry-done-dash-root.home-before"
+    se_run done-dash-root --user root --winsize 80x24 --press "q Quit=q" --timeout 30 -- "$SE_PEZATE"
+    se_home_marks done-dash-root /root "$OUT/setup-entry-done-dash-root.home-before"
+    se_run done-setup --user "$SE_USER" --answer 1 --timeout 30 -- "$SE_PEZATE" setup
+    useradd -m -s /bin/sh -U "$SE_HUSER" || infra "cannot add the test user with a home"
+    se_hhome=$(getent passwd "$SE_HUSER" | cut -d: -f6)
+    [ -n "$se_hhome" ] && [ -d "$se_hhome" ] || infra "the test user with a home has no home"
+    se_home_state "$se_hhome" > "$OUT/setup-entry-done-setup-home.home-before"
+    se_run done-setup-home --user "$SE_HUSER" --answer 1 --timeout 30 -- "$SE_PEZATE" setup
+    se_home_marks done-setup-home "$se_hhome" "$OUT/setup-entry-done-setup-home.home-before"
+    if [ -f "$se_hhome/.config/pezate/language" ]; then
+        se_mark "done-setup-home:language-file=$(tr -c 'a-z\n' _ < "$se_hhome/.config/pezate/language" | head -n 1)"
+        se_mark "done-setup-home:language-file-kind=$(stat -c '%F:%a:%U' -- "$se_hhome/.config/pezate/language" | tr ' ' '-')"
+    else
+        se_mark done-setup-home:language-file=absent
+    fi
+    pkill -KILL -u "$SE_HUSER" 2> /dev/null || true
+    userdel -r "$SE_HUSER" > /dev/null 2>&1 || true
     se_run done-setup-no-tty --user "$SE_USER" --stdio null --timeout 30 -- "$SE_PEZATE" setup
 
     # Round 2: /etc/pezate 0750 root:root, the mark there.

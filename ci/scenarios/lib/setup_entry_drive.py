@@ -21,6 +21,7 @@
 #       [--swap-pair-before-select <n>:<from-dir>:<to-dir>]
 #       [--passphrase-empty <n>] [--key-dir <dir>]
 #       [--lang-table <file>] [--ai-text-file <file>]
+#       [--winsize <cols>x<rows>] [--press <text>=<keys>]...
 #       [--timeout <s>] -- <program> [<arg>...]
 #
 # pty: a pseudo-terminal (pty(7), Python's pty.fork) is the controlling
@@ -68,6 +69,11 @@
 # person) is answered with the value of that environment variable, taken
 # out of this process's environment first; a synthetic test value, never
 # written to the output (replaced by <passphrase>), at most 10 times.
+# --winsize (pty only): the pseudo-terminal's size, set in the child
+# before the program starts (without it the terminal reports 0x0, no
+# size). --press (pty only): once the text is on the screen, and
+# --answer-delay seconds later, the keys are typed as they are, no line
+# feed; each --press in turn (marker <run>:pressed=<n>).
 # --passphrase-empty <n> (k60, k61; with --passphrase-env): for each of
 # the first <n> new keys (ssh-keygen's question "... (empty for no
 # passphrase): " and the "again" question after it) Enter alone is typed
@@ -180,6 +186,27 @@ ACCOUNT_LINE = re.compile(rb"pezate-setup-root: line ([0-9]+) of (/etc/passwd|/e
                           rb"(does not have the passwd\(5\) or group\(5\) form|repeats the "
                           rb"name or the id of the system user or group pezate-setup)")
 NO_COMMAND = b"pezate: no command"
+# After the setup, plain pezate on a terminal is pezate dashboard (crate
+# pezate-cli, main.rs setup_entry): on a terminal that reports no size
+# the line form, said before the state and again after it
+# (dashboard.rs NO_SIZE_LINE); with a size of at least 80x24 the live
+# view on the alternate screen (pezate-term TERMINAL_ENTER and
+# TERMINAL_RESET) with its key line (dashboard.rs KEYS_MAIN), which q
+# ends.
+DASH_NO_SIZE = (b"The terminal did not report its size; the live view needs at least 80 "
+                b"columns by 24 rows. Run stty cols 80 rows 24 (or your real size), then "
+                b"pezate dashboard again.")
+DASH_KEYS = b"q Quit  r Refresh  Enter Open  Tab Next pane  ? Help"
+ALT_ENTER = b"\x1b[?1049h"
+ALT_LEAVE = b"\x1b[?1049l"
+# pezate status's refusal when the caller may not open the executor's
+# admin socket (main.rs, the line after "pezate: ").
+EXEC_REFUSED = (b"pezate: cannot connect to the executor: permission denied on "
+                b"/run/pezate-exec/admin/admin.sock")
+# pezate setup after the setup, as a person on a terminal: the language
+# is chosen again and written to the person's own language file; when
+# that cannot be done this line says why (setup.rs NOT_SAVED, English).
+NOT_SAVED = re.compile(rb"^pezate: the display language was not saved: ([a-z_]+)$", re.M)
 SETUP_NO_ARGS = b"pezate: setup takes no arguments"
 # The launcher's fixed terminal reset that clears the screen (crate
 # pezate-setup-root, TERMINAL_RESET and terminal_clear; the same bytes
@@ -305,7 +332,21 @@ LEVEL_PROMPT = re.compile(rb"Type the number of the level \[1-([0-9])\]: ")
 LEVEL_HEADER = (b"Protection level of this server. pezate applies changes in this version only "
                 b"on Protect-0 and Protect-1.")
 LEVEL_NOT_AI = b"You choose it; the AI model does not, and it is not sent to the AI model."
-LEVEL_CHOICE = re.compile(rb"^  ([0-9])\) (Protect-[0-3]): ", re.M)
+# Each choice: its number and public name alone on a line, then what
+# it is, indented by five, on the next (flow.rs protection_level).
+LEVEL_CHOICE = re.compile(rb"^  ([0-9])\) (Protect-[0-3])\n     \S", re.M)
+# What each level is (texts.rs LEVEL_PL0_WHAT to LEVEL_PL3_WHAT), then
+# whether pezate applies changes at it (LEVEL_APPLIES,
+# LEVEL_DOES_NOT_APPLY), under its choice line.
+LEVEL_APPLIES = b"pezate applies changes here."
+LEVEL_DOES_NOT_APPLY = (b"pezate does not apply changes here in this version: it collects "
+                        b"advisories and reports only.")
+LEVEL_WHAT = [
+    (b"Protect-0", b"a test machine, where a problem affects nobody.", LEVEL_APPLIES),
+    (b"Protect-1", b"your own machine, where a problem affects only you.", LEVEL_APPLIES),
+    (b"Protect-2", b"other people depend on this server.", LEVEL_DOES_NOT_APPLY),
+    (b"Protect-3", b"critical or regulated.", LEVEL_DOES_NOT_APPLY),
+]
 LEVEL_BAD = b"Type one of the numbers shown."
 LEVEL_NOT_BTRFS = (b"/ is not btrfs: rollback would use the experimental diff backup (you are "
                    b"asked about it on the last screen).")
@@ -710,6 +751,11 @@ def level_marks(run, text, lines):
             seen.append(c)
     for c in seen:
         m.append("%s:level-choice=%s" % (run, c))
+    for name, what, applies in LEVEL_WHAT:
+        under = re.compile(rb"^  [0-9]\) " + re.escape(name) + rb"\n     "
+                           + loose(what + b" " + applies).pattern + rb" *$", re.M)
+        if under.search(text):
+            m.append("%s:level-what=%s" % (run, name.decode()))
     m.append("%s:level-bad-lines=%d" % (run, lines.count(LEVEL_BAD)))
     for word, line in (("level-header", LEVEL_HEADER), ("level-not-ai-line", LEVEL_NOT_AI),
                        ("level-invalid-line", LEVEL_INVALID)):
@@ -870,6 +916,18 @@ def marks(run, out, rc, answers_sent, passwords_sent, seen, fd7, sudo_new, tio_b
         m.append(run + ":already-done-line")
     if any(x.startswith(b"usage:") for x in lines):
         m.append(run + ":usage-line")
+    m.append("%s:dash-no-size-lines=%d" % (run, lines.count(DASH_NO_SIZE)))
+    if DASH_KEYS in out:
+        m.append(run + ":dash-keys-line")
+    enter = out.find(ALT_ENTER)
+    if enter >= 0:
+        m.append(run + ":alt-screen-entered")
+        if out.find(ALT_LEAVE, enter) >= 0:
+            m.append(run + ":alt-screen-left")
+    if any(x.startswith(EXEC_REFUSED) for x in lines):
+        m.append(run + ":exec-refused-line")
+    for code in NOT_SAVED.findall(text):
+        m.append("%s:not-saved-line=%s" % (run, clean(code)))
     e = re.search(rb"pezate: the setup did not start: ([a-z_]+);", text)
     m.append("%s:entry-code=%s" % (run, clean(e.group(1)) if e else "none"))
     r = re.search(rb"pezate-setup-root: refused: ([a-z_]+)", text)
@@ -1072,6 +1130,8 @@ def child_setup(a, env, stdout_path):
     """In the child, before exec. Never returns."""
     try:
         os.chdir("/")
+        if a.winsize:
+            set_winsize(0, a.winsize)
         if a.stdio_devtty:
             fd = os.open("/dev/tty", os.O_RDWR)
             for n in (0, 1, 2):
@@ -1105,6 +1165,64 @@ def child_setup(a, env, stdout_path):
         except OSError:
             pass
     os._exit(127)
+
+
+def parse_winsize(v):
+    """--winsize <cols>x<rows>: (cols, rows), each 1 to 999."""
+    c, sep, r = v.partition("x")
+    if not sep or not c.isdigit() or not r.isdigit():
+        raise ValueError("--winsize is <cols>x<rows>")
+    cols, rows = int(c), int(r)
+    if not (0 < cols < 1000 and 0 < rows < 1000):
+        raise ValueError("--winsize out of range")
+    return cols, rows
+
+
+def set_winsize(fd, size):
+    """The terminal's size (TIOCSWINSZ), before the program starts, so
+    that its first look at the size sees it."""
+    import fcntl
+    import struct
+    cols, rows = size
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def parse_press(v):
+    """--press <text>=<keys>: (text, keys) as bytes. The keys are typed
+    (no line feed) once the text is on the screen; the text is split at
+    the last =, so it may hold one."""
+    text, sep, keys = v.rpartition("=")
+    if not sep or not text or not keys:
+        raise ValueError("--press is <text>=<keys>")
+    return text.encode(), keys.encode()
+
+
+class Presses:
+    """The --press list: each (text, keys) in turn, the keys due once the
+    text is in what the terminal showed after the last keys typed, and
+    <delay> seconds have passed since it was first seen there."""
+
+    def __init__(self, presses, delay):
+        self.left = list(presses)
+        self.delay = delay
+        self.sent = 0
+        self.start = 0
+        self.since = None
+
+    def due(self, shown, now):
+        """The keys to type now (bytes), or None. <shown>: all the
+        terminal's bytes so far."""
+        if not self.left or self.left[0][0] not in shown[self.start:]:
+            return None
+        if self.since is None:
+            self.since = now
+        if now - self.since < self.delay:
+            return None
+        keys = self.left.pop(0)[1]
+        self.sent += 1
+        self.start = len(shown)
+        self.since = None
+        return keys
 
 
 def build_env(a):
@@ -1448,6 +1566,7 @@ def run(a):
     phrase_st = {"new": 0, "empty_again": False}
     empties_sent = 0
     keyfiles = []
+    presses = Presses(a.press, a.answer_delay)
     rc = None
     tio_before = tio_after = None
     deadline = time.monotonic() + a.timeout
@@ -1536,6 +1655,11 @@ def run(a):
                 os.write(master, answers.pop(0) + b"\n")
                 sent[word] += 1
                 del since[word]
+            # Keys typed once a text is on the screen, each in turn, the
+            # answer delay after it came.
+            typed = presses.due(b, now)
+            if typed is not None:
+                os.write(master, typed)
             # sudo's question, at the end of what was written so far.
             if password and passwords_sent < 3 and PASSWORD_PROMPT.search(b[pw_from:]):
                 os.write(master, password + b"\n")
@@ -1606,6 +1730,8 @@ def run(a):
             m.append("%s:echo-at-passphrase=%s" % (a.run, e))
         out = out.replace(passphrase, b"<passphrase>")
         passphrase = None
+    if a.press:
+        m.append("%s:pressed=%d" % (a.run, presses.sent))
     if swap or swap_select:
         m.append("%s:swap-pair=%s" % (a.run, swap_state))
     if sampler:
@@ -1658,6 +1784,8 @@ def main(argv):
     r.add_argument("--key-dir")
     r.add_argument("--lang-table")
     r.add_argument("--ai-text-file")
+    r.add_argument("--winsize", type=parse_winsize)
+    r.add_argument("--press", type=parse_press, action="append", default=[])
     r.add_argument("argv", nargs="+")
     a = p.parse_args(argv)
     try:

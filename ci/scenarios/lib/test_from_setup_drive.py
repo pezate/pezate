@@ -121,5 +121,56 @@ class RestartMarks(unittest.TestCase):
         self.assertNotIn("r:final-screen-last", m)
 
 
+
+def event(name, mask=d.IN_CREATE):
+    """One inotify(7) event for <name>, its name padded with NULs as the
+    kernel pads it."""
+    raw = name.encode() + b"\0" * (16 - len(name) % 16)
+    return d.IN_EVENT.pack(1, mask, 0, len(raw)) + raw
+
+
+class BlockWhen(unittest.TestCase):
+    """--block-temp-when: which new names in the directory say that the
+    tool has started writing the path."""
+
+    def test_temp_or_name_of_the_tool(self):
+        self.assertEqual(d.write_seen(event(".api-key.tmp-42"), "api-key", 42), "temp")
+        self.assertEqual(d.write_seen(event("api-key", d.IN_MOVED_TO), "api-key", 42), "name")
+        self.assertEqual(d.write_seen(event("x") + event(".api-key.tmp-42"), "api-key", 42),
+                         "temp")
+
+    def test_other_names_and_events(self):
+        for data in [b"", event(".api-key.tmp-43"), event(".api-key.tmp-4"),
+                     event("api-key.tmp-42"), event(".other.tmp-42"), event("api-key2"),
+                     event("api-key", 0x200), event(".api-key.tmp-42", 0x4)]:
+            self.assertIsNone(d.write_seen(data, "api-key", 42), data)
+        # A cut event is not read past its end.
+        self.assertIsNone(d.write_seen(event(".api-key.tmp-42")[:10], "api-key", 42))
+
+    def test_watch_sees_a_write_in_the_directory(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            w = d.Writes(os.path.join(t, "api-key"))
+            try:
+                self.assertIsNone(w.seen(7))
+                open(os.path.join(t, "other"), "w").close()
+                self.assertIsNone(w.seen(7))
+                open(os.path.join(t, ".api-key.tmp-7"), "w").close()
+                self.assertEqual(w.seen(7), "temp")
+            finally:
+                w.close()
+
+    def test_place_temp(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "polkit-applied")
+            got = d.place_temp(p, 9)
+            self.assertEqual(got, os.path.join(t, ".polkit-applied.tmp-9"))
+            self.assertEqual(os.stat(got).st_mode & 0o777, 0o600)
+            self.assertIsNone(d.place_temp(p, 9))
+
+
 if __name__ == "__main__":
     unittest.main()

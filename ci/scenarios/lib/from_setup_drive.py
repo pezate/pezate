@@ -14,7 +14,8 @@
 #       [--extra-field] [--pad <bytes>]
 #   from_setup_drive.py run <run> <prefix> <bundle.json>
 #       [--answers a,b,...] [--restart <a>] [--no-tty] [--key <k>]
-#       [--done-line <text>] [--block-temp <path>] [--fd3 frame|closed]
+#       [--done-line <text>] [--block-temp <path>
+#       [--block-temp-when <path>]] [--fd3 frame|closed]
 #
 # `bundle` writes one JSON object with exactly the keys the tool reads
 # (base_sha256, config_toml, language and, with --key, ai_key);
@@ -44,7 +45,21 @@
 # the tool (the child of the pty); the tool's own create of it then
 # fails with EEXIST (temp_file_exists). The file is removed again when
 # the tool has exited. Markers <run>:blocked-temp or
-# <run>:blocked-temp-failed.
+# <run>:blocked-temp-failed. Placed there, it is under /etc/pezate
+# before the tool's last check of everything under /etc/pezate (item 11
+# of from_setup.rs), which refuses it (since_review) before anything is
+# written.
+#
+# --block-temp-when <other>: the temporary name is placed instead once
+# the tool starts writing <other> (its temporary name ".<name>.tmp-<pid>"
+# or <name> itself made in its directory, seen with inotify(7)): after
+# the last check, while the tool writes, so that it is the tool's own
+# write of <path> that meets it. The tool is stopped (SIGSTOP) from the
+# moment that is seen until the name is in place, then continued
+# (SIGCONT), so that it cannot reach <path> first. When <other> is never
+# written, nothing is placed (<run>:blocked-temp-failed) and
+# <run>:block-trigger=none; else <run>:block-trigger=<name seen>
+# (temp or name).
 #
 # The tool reads the launcher's frame from fd 3 when one is open (a
 # pipe). It is run here in the launcher's place, so every descriptor
@@ -66,6 +81,7 @@ import os
 import re
 import select
 import signal
+import struct
 import sys
 import time
 
@@ -309,8 +325,77 @@ def pick_answer(asked_text, answers, restart):
     return (answers.pop(0) if answers else "EOF"), "list"
 
 
-def drive_pty(bundle, prefix, answers, block=None, fd3="frame", restart=None):
+IN_CLOEXEC = 0o2000000
+IN_NONBLOCK = 0o4000
+IN_CREATE = 0x100
+IN_MOVED_TO = 0x80
+IN_EVENT = struct.Struct("iIII")
+
+
+class Writes:
+    """inotify(7) on the directory of one path: whether the tool has
+    started writing it (its temporary name or the name itself made)."""
+
+    def __init__(self, path):
+        import ctypes
+        self.libc = ctypes.CDLL(None, use_errno=True)
+        self.dir = os.path.dirname(path)
+        self.name = os.path.basename(path)
+        self.fd = self.libc.inotify_init1(IN_CLOEXEC | IN_NONBLOCK)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify_init1")
+        if self.libc.inotify_add_watch(self.fd, self.dir.encode(), IN_CREATE | IN_MOVED_TO) < 0:
+            os.close(self.fd)
+            raise OSError(ctypes.get_errno(), "inotify_add_watch")
+
+    def seen(self, pid):
+        """'temp' or 'name' when a new name in the directory is the
+        tool's temporary name for the path or the path itself, else
+        None. Reads what is there without waiting."""
+        try:
+            data = os.read(self.fd, 65536)
+        except BlockingIOError:
+            return None
+        return write_seen(data, self.name, pid)
+
+    def close(self):
+        os.close(self.fd)
+
+
+def write_seen(data, name, pid):
+    """From inotify events <data> (bytes): 'temp' when one names the
+    temporary name ".<name>.tmp-<pid>", 'name' when one names <name>,
+    else None (the first of either)."""
+    temp = (".%s.tmp-%d" % (name, pid)).encode()
+    off = 0
+    while off + IN_EVENT.size <= len(data):
+        _, mask, _, n = IN_EVENT.unpack_from(data, off)
+        raw = data[off + IN_EVENT.size:off + IN_EVENT.size + n].split(b"\0", 1)[0]
+        off += IN_EVENT.size + n
+        if not mask & (IN_CREATE | IN_MOVED_TO):
+            continue
+        if raw == temp:
+            return "temp"
+        if raw == name.encode():
+            return "name"
+    return None
+
+
+def place_temp(block, pid):
+    """Create the temporary name of <block> for the tool <pid> (O_EXCL,
+    0600, empty): its path, or None when it could not be made."""
+    t = os.path.join(os.path.dirname(block), ".%s.tmp-%d" % (os.path.basename(block), pid))
+    try:
+        os.close(os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+        return t
+    except OSError:
+        return None
+
+
+def drive_pty(bundle, prefix, answers, block=None, fd3="frame", restart=None, when=None):
     import pty
+    writes = Writes(when) if block and when else None
+    trigger = None
     pid, fd = pty.fork()
     if pid == 0:
         try:
@@ -331,8 +416,19 @@ def drive_pty(bundle, prefix, answers, block=None, fd3="frame", restart=None):
             timed_out = True
             os.kill(pid, signal.SIGKILL)
             break
-        r, _, _ = select.select([fd], [], [], 0.5)
-        if not r:
+        watched = [fd] if writes is None or trigger else [fd, writes.fd]
+        r, _, _ = select.select(watched, [], [], 0.5)
+        if writes is not None and not trigger and writes.fd in r:
+            seen = writes.seen(pid)
+            if seen:
+                trigger = seen
+                os.kill(pid, signal.SIGSTOP)
+                try:
+                    blocked = place_temp(block, pid)
+                    block_failed = blocked is None
+                finally:
+                    os.kill(pid, signal.SIGCONT)
+        if fd not in r:
             continue
         try:
             data = os.read(fd, 4096)
@@ -354,15 +450,10 @@ def drive_pty(bundle, prefix, answers, block=None, fd3="frame", restart=None):
             a, src = pick_answer(buf[pos:], answers, restart)
             sent.append((src, a))
             pos = len(buf)
-            if src == "list" and block and not answers and blocked is None and not block_failed:
-                t = os.path.join(os.path.dirname(block),
-                                 ".%s.tmp-%d" % (os.path.basename(block), pid))
-                try:
-                    os.close(os.open(t, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                     0o600))
-                    blocked = t
-                except OSError:
-                    block_failed = True
+            if (src == "list" and block and not when and not answers and blocked is None
+                    and not block_failed):
+                blocked = place_temp(block, pid)
+                block_failed = blocked is None
             time.sleep(ANSWER_DELAY)
             os.write(fd, b"\x04" if a == "EOF" else a.encode() + b"\n")
     if status is None:
@@ -371,6 +462,8 @@ def drive_pty(bundle, prefix, answers, block=None, fd3="frame", restart=None):
         os.close(fd)
     except OSError:
         pass
+    if writes is not None:
+        writes.close()
     with open(prefix + ".tty", "wb") as f:
         f.write(buf)
     block_mark = None
@@ -382,6 +475,8 @@ def drive_pty(bundle, prefix, answers, block=None, fd3="frame", restart=None):
         block_mark = "blocked-temp"
     elif block:
         block_mark = "blocked-temp-failed"
+    if when:
+        block_mark = [block_mark, "block-trigger=%s" % (trigger or "none")]
     return os.waitstatus_to_exitcode(status), buf, asked, timed_out, block_mark, sent
 
 
@@ -426,7 +521,8 @@ def run(a):
     else:
         rc, tty, asked, timed_out, block_mark, sent = drive_pty(bundle, a.prefix, answers,
                                                                 a.block_temp, a.fd3,
-                                                                a.restart)
+                                                                a.restart,
+                                                                a.block_temp_when)
     with open(a.prefix + ".out", "rb") as f:
         out = f.read()
     with open(a.prefix + ".err", "rb") as f:
@@ -441,8 +537,8 @@ def run(a):
     m.append("%s:fd3-given=%s" % (r, a.fd3))
     if timed_out:
         m.append(r + ":timeout")
-    if block_mark:
-        m.append(r + ":" + block_mark)
+    for bm in ([block_mark] if isinstance(block_mark, str) else block_mark or []):
+        m.append(r + ":" + bm)
     line = None
     for ln in e.splitlines():
         if ln.startswith("pezate-config-apply: refused: "):
@@ -618,6 +714,7 @@ def main():
     r.add_argument("--key")
     r.add_argument("--done-line", default="")
     r.add_argument("--block-temp")
+    r.add_argument("--block-temp-when")
     r.add_argument("--fd3", choices=("frame", "closed"), default="frame")
     a = ap.parse_args()
     if a.cmd == "bundle":

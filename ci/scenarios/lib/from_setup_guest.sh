@@ -86,6 +86,7 @@
 #     the line that the AI key was not put back to the previous one (and
 #     it is the last line)
 #   <run>:blocked-temp | <run>:blocked-temp-failed   with --block-temp
+#   <run>:block-trigger=temp | name | none   with --block-temp-when
 # and from this file:
 #   <run>:etc-unchanged | <run>:etc-changed   (/etc/pezate and the
 #     rules directory)
@@ -233,9 +234,14 @@
 #     /etc/pezate immutable: the key and the rules are written, then the
 #     marker fails
 #   fail-marker-full   the marked proposal with a key, a previous key, and
-#     the marker's temporary name taken just before the last answer
-#     (--block-temp): everything up to the rules is written, then the
-#     marker fails with temp_file_exists
+#     the marker's temporary name taken once the tool starts writing the
+#     key, after its last check (--block-temp with --block-temp-when
+#     /etc/pezate/ai.d/api-key): everything up to the rules is written,
+#     then the marker fails with temp_file_exists
+#   review-temp   the same, the marker's temporary name taken just before
+#     the last answer (--block-temp alone): a new name under /etc/pezate
+#     before the last check, which refuses it
+#     (config_changed_since_setup, since_review); nothing is written
 #   fail-key   the marked proposal with a key, no previous key,
 #     /etc/pezate/ai.d immutable: the key fails first, before its rename,
 #     so nothing was written (restored=none)
@@ -447,7 +453,7 @@ PY
 # those bytes: fail-marker (FS_RECORD_BOUND) is bound to empty-yes's
 # setup_applied record instead, whose config hash must be the same.
 FS_RENDER_PAIRS="fail-rules:marked-yes fail-fresh:ref-fresh fail-marker:empty-yes
-fail-marker-full:marked-yes fail-key:marked-yes fail-key-prev:marked-yes
+fail-marker-full:marked-yes review-temp:marked-yes fail-key:marked-yes fail-key-prev:marked-yes
 fail-key-undo:marked-yes fail-undo:marked-yes"
 FS_RECORD_BOUND="fail-marker"
 
@@ -913,6 +919,12 @@ fs_fail_runs() {
     fs_key_place "$FS_KEY3"
     fs_bundle fail-marker-full "$FS_M" --key "$FS_KEY"
     fs_run fail-marker-full fail-marker-full "$FS_M" --answers y,y,y,y --key "$FS_KEY" \
+        --block-temp /etc/pezate/polkit-applied --block-temp-when /etc/pezate/ai.d/api-key
+    fs_reset
+
+    fs_key_place "$FS_KEY3"
+    fs_bundle review-temp "$FS_M" --key "$FS_KEY"
+    fs_run review-temp review-temp "$FS_M" --answers y,y,y,y --key "$FS_KEY" \
         --block-temp /etc/pezate/polkit-applied
     fs_reset
 
