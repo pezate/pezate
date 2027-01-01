@@ -1569,7 +1569,7 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
                     None => s::choose_language(std::io::stdin().lock(), &mut out),
                 };
                 s::rechoose_chosen(chosen, &mut out, &mut std::io::stderr(), |lang| {
-                    language::save(&places, lang).map(|_| ())
+                    language::save_as_person(&places, lang)
                 });
             } else {
                 println!("{}", s::ALREADY_DONE_LINE);
@@ -1601,8 +1601,10 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
                 // The chosen language, kept for the commands after the
                 // setup: written now, as the person, so that it stays
                 // even when the setup stops later. A failure does not
-                // stop the setup.
-                if let Err(code) = language::save(&language::Places::of_process(), shown) {
+                // stop the setup; a caller whose real uid is root is
+                // told that nothing was saved.
+                if let Err(code) = language::save_as_person(&language::Places::of_process(), shown)
+                {
                     eprintln!("{}", s::not_saved_line_in(shown, code));
                 }
                 let columns = rustix::termios::tcgetwinsize(std::io::stdout())

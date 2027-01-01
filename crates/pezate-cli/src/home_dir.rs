@@ -67,6 +67,17 @@ pub enum Refusal {
 /// `path`, read up to [`MAX_PASSWD`] bytes. `None` when the file cannot
 /// be read, has no well-formed entry for `uid`, or its directory is not
 /// an absolute path.
+///
+/// The file is opened once, as any program reads `/etc/passwd`, and not
+/// looked at first through an `O_PATH` descriptor the way the language
+/// file is ([`crate::language`]). That is accepted here: in use the
+/// path is the constant [`PASSWD`], never a value from the command line
+/// or the environment, and both `/etc` and the file belong to root, so
+/// only root could put a link, a FIFO or a device node there, and root
+/// needs no such trick. Looking first would mean opening the checked
+/// file through `/proc/self/fd`, and a host or a chroot without `/proc`
+/// would then find no home directory and so no default approval key;
+/// for the language file the same miss only falls back to the locale.
 pub fn pw_dir(path: &Path, uid: u32) -> Option<PathBuf> {
     let f = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();

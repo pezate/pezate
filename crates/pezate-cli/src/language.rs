@@ -35,13 +35,24 @@
 //! line feed (three bytes), mode 0600, owned by the person.
 //!
 //! Reading: the directories are walked without following a link
-//! ([`crate::home_dir`]); the file is opened below the last one with
-//! `openat2(2)` and `RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS |
-//! RESOLVE_BENEATH`, and `O_RDONLY | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW |
-//! O_CLOEXEC` (open(2)), so a link is refused and a FIFO cannot block
-//! the command. fstat(2) must show a regular file owned by the caller,
-//! not writable by group or others, of at most [`MAX_FILE`] bytes. The
-//! whole content must be a name, or a name and one line feed, exactly.
+//! ([`crate::home_dir`]). Below the last one the name is first opened
+//! with `openat2(2)`, `RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS |
+//! RESOLVE_BENEATH` and `O_PATH | O_NOFOLLOW | O_CLOEXEC`: a descriptor
+//! that only names what is there and opens nothing (open(2), `O_PATH`:
+//! "the file itself is not opened"), so a link is refused, and a FIFO
+//! or a device node at the name is never opened, not even once.
+//! fstat(2) on that descriptor must show a regular file owned by the
+//! caller, not writable by group or others, of at most [`MAX_FILE`]
+//! bytes. Only then is that same file opened for reading, through
+//! `/proc/self/fd/<n>` with `O_RDONLY | O_NONBLOCK | O_NOCTTY |
+//! O_CLOEXEC`: the entry is a magic link, a direct reference to the
+//! descriptor's file and not a path that is looked up again
+//! (symlink(7), proc_pid_fd(5)), so nothing put at the name in between
+//! is opened. The descriptor read from must be the file that was
+//! checked (the same device and inode, and the same checks again).
+//! Where `/proc` is not mounted the file is not read, and the locale
+//! decides. The whole content must be a name, or a name and one line
+//! feed, exactly.
 //!
 //! As root (`sudo pezate status`, a root shell) no file in any home
 //! directory is opened at all: not the caller's, not the one `SUDO_UID`
@@ -57,10 +68,22 @@
 //! new name itself and never writes through it; then the directory is
 //! synced. A failure leaves the old file as it was, removes the
 //! temporary file, and is reported with a fixed code; the setup goes on.
+//!
+//! When the same person saves twice at once, the later save may report
+//! a failure even though it has written the file: both use the one
+//! temporary name, so one save can remove or rename the other's
+//! temporary file. The language file then holds one of the two choices,
+//! whole.
+//!
+//! A caller whose real uid is root but whose effective uid is not
+//! counts as root here ([`Places::of_process`]) and writes nothing; the
+//! setup entry, which decides by the effective uid, is told so with a
+//! code of its own ([`save_as_person`], [`REAL_UID_ROOT`]) and prints
+//! it, instead of going on as if the choice had been kept.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -101,8 +124,13 @@ pub const DIR_UNTRUSTED: &str = "language_dir_untrusted";
 /// [`save`] failed: a directory or the file could not be made, written,
 /// synced or renamed.
 pub const WRITE_FAILED: &str = "language_write_failed";
-/// The codes of [`save`].
-pub const SAVE_CODES: &[&str] = &[DIR_UNTRUSTED, WRITE_FAILED];
+/// [`save_as_person`] wrote nothing: the caller counts as root. The
+/// setup entry calls it only when the effective uid is not root, so the
+/// real uid is root (a set-user-ID start, or a program that changed its
+/// effective uid alone). No file is read for such a caller either.
+pub const REAL_UID_ROOT: &str = "language_real_uid_root";
+/// The codes of [`save`] and of [`save_as_person`].
+pub const SAVE_CODES: &[&str] = &[DIR_UNTRUSTED, WRITE_FAILED, REAL_UID_ROOT];
 
 /// Where to look, and as whom. In use: [`Places::of_process`]; tests put
 /// the passwd file and the home in a temporary directory and name their
@@ -211,16 +239,26 @@ pub fn read(places: &Places<'_>) -> Option<Lang> {
     }
     let home = home_dir::pw_dir(places.passwd, places.uid)?;
     let dir = home_dir::walk(&home, DIR, places.owner()).ok()?;
-    let fd = pezate_safe_open::openat2(
+    // What is at the name, without opening it: a FIFO or a device node
+    // there is looked at and never opened.
+    let named = pezate_safe_open::openat2(
         &dir,
         FILE,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
         NO_LINKS,
     )
     .ok()?;
+    let seen = rustix::fs::fstat(&named).ok()?;
+    if !file_ok(seen.st_mode, seen.st_uid, seen.st_size, places.uid) {
+        return None;
+    }
+    // The file just checked, opened for reading.
+    let fd = reopen_to_read(&named).ok()?;
     let st = rustix::fs::fstat(&fd).ok()?;
-    if !file_ok(st.st_mode, st.st_uid, st.st_size, places.uid) {
+    if (st.st_dev, st.st_ino) != (seen.st_dev, seen.st_ino)
+        || !file_ok(st.st_mode, st.st_uid, st.st_size, places.uid)
+    {
         return None;
     }
     let mut bytes = Vec::new();
@@ -229,6 +267,25 @@ pub fn read(places: &Places<'_>) -> Option<Lang> {
         .read_to_end(&mut bytes)
         .ok()?;
     parse(&bytes)
+}
+
+/// Where the kernel lists this process's descriptors
+/// (proc_pid_fd(5)).
+const PROC_SELF_FD: &str = "/proc/self/fd";
+
+/// Open for reading the file that the `O_PATH` descriptor `named`
+/// refers to: `/proc/self/fd/<n>` is a magic link to that file itself
+/// (symlink(7): "direct references to the kernel's own representation
+/// of a file handle"), so no name is looked up again. `O_NOFOLLOW` is
+/// left out on purpose: it is this one link that must be followed. The
+/// caller has checked on `named` that the file is a regular file, and
+/// checks again that the descriptor returned is that file.
+fn reopen_to_read(named: &OwnedFd) -> Result<OwnedFd, Errno> {
+    rustix::fs::open(
+        format!("{PROC_SELF_FD}/{}", named.as_raw_fd()),
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
 }
 
 /// The check of the language file on the values fstat gave: a regular
@@ -273,10 +330,23 @@ pub enum Saved {
     NotAsRoot,
 }
 
+/// [`save`] for the setup entry, which calls it only when the effective
+/// uid is not root and expects the choice to be kept: a caller that
+/// counts as root all the same (its real uid is root) is an error with
+/// the code [`REAL_UID_ROOT`], so that the entry says that the language
+/// was not saved instead of saying nothing.
+pub fn save_as_person(places: &Places<'_>, lang: Lang) -> Result<(), &'static str> {
+    match save(places, lang)? {
+        Saved::Written => Ok(()),
+        Saved::NotAsRoot => Err(REAL_UID_ROOT),
+    }
+}
+
 /// Write the caller's language file for `lang`, as the module
-/// documentation says. Called by the setup entry only. On an error the
-/// code is one of [`SAVE_CODES`], an earlier language file is unchanged
-/// and no temporary file made here is left.
+/// documentation says. Called by the setup entry only, through
+/// [`save_as_person`]. On an error the code is [`DIR_UNTRUSTED`] or
+/// [`WRITE_FAILED`], an earlier language file is unchanged and no
+/// temporary file made here is left.
 pub fn save(places: &Places<'_>, lang: Lang) -> Result<Saved, &'static str> {
     if places.as_root() {
         return Ok(Saved::NotAsRoot);
@@ -324,6 +394,27 @@ pub fn save(places: &Places<'_>, lang: Lang) -> Result<Saved, &'static str> {
 /// link. When the name is taken by a regular file of `uid` (left by an
 /// earlier run that was cut short) that file is removed and the create
 /// tried once more; anything else at the name is left alone.
+///
+/// The look (fstatat(2) with `AT_SYMLINK_NOFOLLOW`) and the removal
+/// (unlinkat(2)) both name [`TEMP`] below the descriptor `dir`, never a
+/// path walked again, but they are two calls, and no call removes a
+/// name only if it still refers to the file that was looked at. What
+/// can happen in between does no harm:
+///
+/// * Only the person and root can change what the name refers to:
+///   `dir` was checked on its descriptor to be owned by one of them and
+///   closed to writes by group and others ([`crate::home_dir`]). In
+///   practice it is the same person's other save, running at once.
+/// * unlinkat(2) without `AT_REMOVEDIR` removes one name in `dir`. It
+///   follows no link (a link put there is removed itself, its target is
+///   untouched) and fails on a directory. So the most it removes is
+///   another thing called `language.new` in this directory: the other
+///   save's temporary file, which then fails with [`WRITE_FAILED`] or
+///   finds its own file renamed (the module documentation).
+/// * Nothing is ever written through the name: the file written is the
+///   one the second create made new (`O_CREAT | O_EXCL | O_NOFOLLOW`
+///   fails on anything that is already there, a link included), and the
+///   bytes go to its descriptor.
 fn create_temp(dir: &OwnedFd, uid: u32) -> Result<OwnedFd, Errno> {
     let create = || {
         pezate_safe_open::openat2(

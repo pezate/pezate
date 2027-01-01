@@ -784,7 +784,7 @@ fn a_write_that_cannot_be_done_fails_with_its_code() {
     fs::set_permissions(t.dir(), fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(t.content(), b"fr\n");
     assert!(!t.temp().exists());
-    assert_eq!(SAVE_CODES, [DIR_UNTRUSTED, WRITE_FAILED]);
+    assert_eq!(SAVE_CODES, [DIR_UNTRUSTED, WRITE_FAILED, REAL_UID_ROOT]);
     for code in SAVE_CODES {
         assert!(code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
     }
@@ -802,4 +802,102 @@ fn root_never_writes_a_language_file() {
     assert_eq!(t.save_as(0, t.other(), Lang::Ja), Ok(Saved::NotAsRoot));
     assert!(!t.home().join(".config").exists());
     assert_eq!(fs::read_dir(t.home()).unwrap().count(), 0);
+}
+
+/// The setup entry's save: a caller that counts as root (in use, one
+/// whose real uid is root while its effective uid is not) gets a code
+/// of its own instead of silence, and nothing is written; a person's
+/// choice is written as by `save`.
+#[test]
+fn a_caller_counted_as_root_is_told_that_nothing_was_saved() {
+    let Some(t) = Tree::bare("real-root") else {
+        return;
+    };
+    let passwd = t.passwd_path();
+    let as_root = Places {
+        passwd: &passwd,
+        uid: t.uid,
+        root: t.uid,
+    };
+    assert_eq!(save_as_person(&as_root, Lang::Ja), Err(REAL_UID_ROOT));
+    assert!(!t.home().join(".config").exists());
+    let person = Places {
+        passwd: &passwd,
+        uid: t.uid,
+        root: t.other(),
+    };
+    assert_eq!(save_as_person(&person, Lang::Ja), Ok(()));
+    assert_eq!(t.content(), b"ja\n");
+    assert!(SAVE_CODES.contains(&REAL_UID_ROOT));
+    assert_eq!(REAL_UID_ROOT, "language_real_uid_root");
+    for code in SAVE_CODES {
+        assert!(
+            code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+            "{code}"
+        );
+    }
+}
+
+/// The descriptor read from is the file that was looked at, not
+/// whatever has the name by then: with another file renamed over the
+/// name after the look, the reopen still gives the first file.
+#[test]
+fn the_file_read_is_the_one_that_was_checked() {
+    let Some(t) = Tree::new("reopen") else {
+        return;
+    };
+    t.file(b"ja\n");
+    let dir = rustix::fs::open(
+        t.dir(),
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .unwrap();
+    let named = pezate_safe_open::openat2(
+        &dir,
+        FILE,
+        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+        NO_LINKS,
+    )
+    .unwrap();
+    let seen = rustix::fs::fstat(&named).unwrap();
+    fs::write(t.dir().join("other"), b"de\n").unwrap();
+    fs::rename(t.dir().join("other"), t.path()).unwrap();
+    assert_eq!(t.content(), b"de\n");
+    let fd = reopen_to_read(&named).unwrap();
+    let st = rustix::fs::fstat(&fd).unwrap();
+    assert_eq!((st.st_dev, st.st_ino), (seen.st_dev, seen.st_ino));
+    let mut bytes = Vec::new();
+    fs::File::from(fd).read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"ja\n");
+    // The name itself now gives the new file.
+    assert_eq!(t.resolve(&none()), Lang::De);
+}
+
+/// A FIFO at the name is looked at through a descriptor that opens
+/// nothing, and is then passed over: it is never opened for reading,
+/// so a writer waiting on it is not let through.
+#[test]
+fn a_fifo_at_the_name_is_never_opened() {
+    let Some(t) = Tree::new("fifo-closed") else {
+        return;
+    };
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        t.path(),
+        FileType::Fifo,
+        Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    assert_eq!(t.resolve(&lang_only(DE)), Lang::De);
+    // No reader was left behind either: a write-only open that does
+    // not wait finds nobody at the other end (fifo(7): ENXIO).
+    let writer = rustix::fs::open(
+        t.path(),
+        OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    );
+    assert_eq!(writer.err(), Some(Errno::NXIO));
 }
