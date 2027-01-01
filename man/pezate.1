@@ -5267,9 +5267,10 @@ and
 .B status
 .I plan_id
 do not give.
-It writes no file but the files of
+It writes no file but the language file of its first page and the
+files of
 .B "Write it out as files"
-(below), does not need root and never runs
+(both below), does not need root and never runs
 .BR sudo .
 The first and the second approval and the rejection of a plan, its
 manual rollback and its keep as it is,
@@ -5349,6 +5350,14 @@ Apply and rollback (where each procedure is on its way, with a bar of
 the position only, not of how much is done) and Recent events (the
 changes this screen saw between two reads, kept in memory only), and a
 line of keys.
+At the right of the line of keys is the date and time of the last good
+read, in UTC, as in
+.BR "updated 2027\-01\-15 08:00:05Z" ;
+when the keys leave no room for the word, only the date and time
+.RB ( "2027\-01\-15 08:00:05Z" )
+are shown, and when they leave no room for those either, nothing.
+The help says
+.BR "Times are in UTC (Z)." .
 Where warnings are shown by their codes, the line
 .B "Details: quit and run pezate status"
 follows.
@@ -5365,15 +5374,26 @@ It reads again every 5 seconds, or every
 .B \-\-interval
 seconds, and never begins a read before the one before it ended; the
 chosen procedure stays the same one, by its id.
-The frame is ASCII and no colour is used: each state has its label
+The frame is ASCII.
+Each state has its label
 .RB ( OK ,
 .BR WARN ,
 .BR STOP ,
 or
 .B \-
-for no value), and the pane in use has
+for no value), not a colour.
+The pane in use has
 .B >
-before its title.
+before its title, its top line and its side lines in cyan and its title
+in bold; its bottom line, which is the top line of the pane below it,
+stays plain.
+No other part of the screen has a colour.
+When
+.B NO_COLOR
+is set and not empty (the convention of no\-color.org), there is no
+colour and no bold, only the
+.B >
+mark.
 When a read fails, the last values stay, marked
 .BR "(not current)" ,
 with the error, the time of the last good read and, in Server, the
@@ -5413,6 +5433,92 @@ and the key letters.
 In an open plan the text of
 .BR status ,
 the executor's errors and the line form stay in English.
+.IP
+When the dashboard runs as you (neither its effective nor its real user
+id is 0),
+.B LC_ALL
+is not exactly
+.B C
+or
+.BR POSIX ,
+you have no language file and the display language from the locale is
+English or Japanese, its first page asks once for the display language.
+That is so when the first of
+.BR LC_ALL ,
+.B LC_MESSAGES
+and
+.B LANG
+that is set and not empty begins with
+.B ja
+and ends in
+.B .UTF\-8
+or
+.BR .utf8 ,
+or gives English (no such variable, a locale that is not UTF\-8, or a
+language with no texts in this version).
+When it begins with
+.BR zh ,
+.BR fr ,
+.BR de ,
+.B es
+or
+.B ko
+and ends in
+.B .UTF\-8
+or
+.BR .utf8 ,
+the page is not shown, nothing is written and the panes show the
+English text, as above.
+The page is in English and Japanese: its title is
+.B Language
+and the same word in Japanese, and under each of its lines is the same
+line in Japanese.
+Its first line is
+.BR "Choose the language of the pezate screens. To change it later, run pezate setup." .
+The choices are
+.B English
+and Japanese by its own name, and the cursor starts on the display
+language now, English or Japanese.
+Its line of keys is
+.B "Up/Down Choose  Enter Save  Esc Later"
+with the Japanese word after each English one, and Up, Down, Home and
+End (also
+.BR k ,
+.BR j ,
+.B g
+and
+.BR G )
+move the cursor.
+Enter writes the name of the language chosen, English too, to
+.I .config/pezate/language
+in your home directory, as the setup writes it, and shows the panes in
+that language.
+Esc,
+.B q
+and Backspace show the panes and write nothing
+.RB ( "Esc: decide later. Nothing is saved, and you are asked again next time." );
+the keys that end the dashboard and the end of input write nothing
+either.
+The page is shown only when the file is not there at all (or
+.I .config
+or
+.I .config/pezate
+in your home directory is not there); when the file is there, read or
+not (a file that cannot be read, a link), when a folder on its way is
+there but not one the setup trusts, or when your home directory cannot
+be used, it is not shown, and the file is not replaced from the
+dashboard.
+As root nothing is looked at or asked.
+When the file cannot be written, the panes are still in the language
+chosen, for this run, and Recent events has the setup's line
+.BI "pezate: the display language was not saved: " code
+in that language, with
+.I code
+one of
+.BR language_dir_untrusted ,
+.B language_write_failed
+and
+.BR language_real_uid_root .
 .IP
 Keys: the line of keys is
 .BR "q Quit  Enter Open  Tab Pane  m Menu  ? Help" .
@@ -10715,6 +10821,13 @@ Replaces the path of the discovery scanner's facts file read by
 .BR integrity ,
 for tests.
 Every check of the file still applies, its owner included.
+.TP
+.B NO_COLOR
+When set and not empty,
+.B dashboard
+draws the pane in use without colour and without bold; its
+.B >
+mark stays.
 .SH FILES
 .TP
 .I /run/pezate\-exec/admin/admin.sock
