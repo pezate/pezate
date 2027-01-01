@@ -290,6 +290,7 @@ refusal.not_offered = 这台主机上的 apt 未提供：{packages}
 refusal.not_awaiting_second = 请先运行 pezate approve {plan_id}；--dangerous 是第二次批准，在它之后进行。
 
 show.to_replaced = pezate 已将 AI 提议的版本替换为本主机 apt 列表中的最新版本，该版本同样修复了此步骤列出的 CVE。
+show.ai_lines_note = Lines that start with AI> were written by the AI; pezate has not checked them.
 
 check.asked = 已请 systemd 启动 {unit}；它正在运行或刚刚结束；结果请见 `pezate status`。
 check.wait = 这通常需要几分钟。在新服务器上，漏洞信息源的首次填充通常需要 2 到 3 小时（在我们的测试中约 2.5 小时）；大部分时间用于下载数据；pezate 只在有可规划的内容时才询问 AI，在首次填充结束前制定的计划会被标记，因为它可能遗漏修复。
@@ -323,3 +324,18 @@ help.upgrade = Upgrade:
 help.remove = Remove:
 help.remove_then = then remove the repository files the install script added:
 help.more = More: man pezate, and INSTALL.md in the source or on the release page.
+dash.read_to_end = Read to the end to approve. Line {n} of {m}
+dash.keys_read = a Approve  x Reject  q Back
+dash.changed = This plan changed while you were reading it. Open it again to approve.
+dash.too_old = You opened this plan more than 15 minutes ago. Open it again to approve.
+dash.back = Press Enter to go back.
+dash.too_long = This plan is too long to show here. Read it with pezate show {plan} and approve it with pezate approve {plan}.
+dash.reason_ask = Why are you rejecting this plan? (saved in the audit log, up to {max} bytes):
+dash.reject_ask = Reject this plan?
+dash.not_rejected = not rejected
+dash.reason_empty = A reason is needed to reject a plan.
+dash.reason_long = The reason is longer than {max} bytes.
+dash.new_plan = A new plan was listed while you were reading. Go back to see it.
+dash.keys_open = a Read to approve  x Reject  q Back  ? Help
+dash.ev_approved = approved on this screen
+dash.ev_rejected = rejected on this screen

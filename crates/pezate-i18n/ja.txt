@@ -290,6 +290,7 @@ refusal.not_offered = このホストの apt で提供されていません: {pa
 refusal.not_awaiting_second = 先に pezate approve {plan_id} を実行してください。--dangerous は 2 回目の承認で、そのあとに行います。
 
 show.to_replaced = pezate は、AI が提案したバージョンを、このホストの apt のリストにある最新のバージョンに置き換えました。このバージョンも、このステップに挙げた CVE を修正します。
+show.ai_lines_note = 先頭が AI> の行は AI が書いたもので、pezate は確かめていません。
 
 check.asked = systemd に {unit} の起動を頼みました。実行中か、終わったところです。結果は `pezate status` で見てください。
 check.wait = ふつうは数分かかります。新しいサーバーでは、脆弱性の情報源の最初の取り込みにふつう 2〜3 時間かかります（私たちの試験では 2.5 時間ほど）。その時間のほとんどはデータのダウンロードです。pezate が AI にたずねるのは計画の材料があるときだけで、最初の取り込みが終わる前に作った計画には、修正を見落としているかもしれないという印が付きます。
@@ -323,3 +324,18 @@ help.upgrade = 更新:
 help.remove = 削除:
 help.remove_then = 次に、インストールのスクリプトが足したリポジトリのファイルを消します:
 help.more = 詳しくは: man pezate と、ソースまたはリリースのページにある INSTALL.md。
+dash.read_to_end = 終わりまで読むと承認できます。{m} 行中 {n} 行目
+dash.keys_read = a 承認  x 却下  q 戻る
+dash.changed = 読んでいる間にこの計画が変わりました。承認するには開き直してください。
+dash.too_old = この計画を開いてから 15 分を過ぎました。承認するには開き直してください。
+dash.back = Enter を押すと画面に戻ります。
+dash.too_long = この計画は長すぎて、ここには表示できません。pezate show {plan} で読み、pezate approve {plan} で承認してください。
+dash.reason_ask = この計画を却下する理由を入力してください（監査ログに残ります。{max} バイトまで）:
+dash.reject_ask = この計画を却下しますか?
+dash.not_rejected = 却下していません
+dash.reason_empty = 計画を却下するには理由が必要です。
+dash.reason_long = 理由が {max} バイトを超えています。
+dash.new_plan = 読んでいる間に新しい計画が一覧に出ました。戻ると見られます。
+dash.keys_open = a 読んで承認  x 却下  q 戻る  ? ヘルプ
+dash.ev_approved = この画面で承認した
+dash.ev_rejected = この画面で却下した

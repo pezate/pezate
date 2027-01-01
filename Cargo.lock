@@ -389,6 +389,7 @@ dependencies = [
  "pezate-plan-model",
  "pezate-render",
  "pezate-review",
+ "pezate-review-read",
  "pezate-safe-open",
  "pezate-setup-root",
  "pezate-setup-screen",

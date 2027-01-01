@@ -290,6 +290,7 @@ refusal.not_offered = 이 호스트의 apt가 제공하지 않습니다: {packag
 refusal.not_awaiting_second = 먼저 pezate approve {plan_id}를 실행하십시오. --dangerous는 두 번째 승인이며 그 뒤에 합니다.
 
 show.to_replaced = pezate가 AI가 제안한 버전을 이 호스트의 apt 목록에 있는 최신 버전으로 바꾸었습니다. 이 버전도 이 단계에 나열된 CVE를 수정합니다.
+show.ai_lines_note = Lines that start with AI> were written by the AI; pezate has not checked them.
 
 check.asked = systemd에 {unit} 시작을 요청했습니다. 실행 중이거나 방금 끝났습니다. 결과는 `pezate status`를 참조하십시오.
 check.wait = 보통 몇 분 걸립니다. 새 서버에서는 취약점 정보원의 첫 채우기에 보통 2~3시간이 걸립니다(저희 시험에서는 약 2.5시간). 그 시간의 대부분은 데이터를 내려받는 데 쓰입니다. pezate는 계획할 내용이 있을 때만 AI에 묻고, 첫 채우기가 끝나기 전에 만든 계획은 수정을 놓칠 수 있으므로 표시됩니다.
@@ -323,3 +324,18 @@ help.upgrade = Upgrade:
 help.remove = Remove:
 help.remove_then = then remove the repository files the install script added:
 help.more = More: man pezate, and INSTALL.md in the source or on the release page.
+dash.read_to_end = Read to the end to approve. Line {n} of {m}
+dash.keys_read = a Approve  x Reject  q Back
+dash.changed = This plan changed while you were reading it. Open it again to approve.
+dash.too_old = You opened this plan more than 15 minutes ago. Open it again to approve.
+dash.back = Press Enter to go back.
+dash.too_long = This plan is too long to show here. Read it with pezate show {plan} and approve it with pezate approve {plan}.
+dash.reason_ask = Why are you rejecting this plan? (saved in the audit log, up to {max} bytes):
+dash.reject_ask = Reject this plan?
+dash.not_rejected = not rejected
+dash.reason_empty = A reason is needed to reject a plan.
+dash.reason_long = The reason is longer than {max} bytes.
+dash.new_plan = A new plan was listed while you were reading. Go back to see it.
+dash.keys_open = a Read to approve  x Reject  q Back  ? Help
+dash.ev_approved = approved on this screen
+dash.ev_rejected = rejected on this screen

@@ -11,15 +11,24 @@
 //! time and each closed before the next is opened, and this command's
 //! own reads of the collector's status file, of systemd's view of the
 //! fetcher's and the scanner's units, of the planner's warnings and of
-//! the configuration's hash ([`Source::local`]). It never sends `show`
-//! (which hands out an approval record and leaves `approval_issued` in
-//! the audit log): opening a procedure shows what `pezate status
-//! <plan_id>` shows, from a new `status` answer. No new request kind and
-//! no new fact: a value neither command has is not shown.
+//! the configuration's hash ([`Source::local`]). Reading and opening a
+//! procedure never send `show` (which hands out an approval record and
+//! leaves `approval_issued` in the audit log): opening a procedure shows
+//! what `pezate status <plan_id>` shows, from a new `status` answer. No
+//! new request kind and no new fact: a value neither command has is not
+//! shown. Only `a` in an open procedure that waits for its first
+//! approval asks for `show`, once, through the functions of `pezate
+//! approve` ([`approve`]).
 //!
-//! It writes no file, runs nothing as root and never runs sudo: what
-//! needs root, or a signature, is shown as one line to type after
-//! leaving the screen (`pezate approve <plan_id>` and the like).
+//! It writes no file, runs nothing as root and never runs sudo. The first
+//! approval of a plan and its rejection can be done from the screen when
+//! the `pezate` command gives a [`approve::Decider`] ([`run_with`]): the
+//! plan is read in full on the screen, and the decision is asked in line
+//! form, after the terminal was given back, with the checks, the
+//! question and the signature of `pezate approve` and the request of
+//! `pezate reject`. Everything else that needs root or a signature (the
+//! second stage, rollback, keep) is shown as one line to type after
+//! leaving the screen.
 //!
 //! # Line form or full screen
 //!
@@ -65,7 +74,9 @@
 //! Up, Down (also `k`, `j`), PgUp, PgDn, Home and End (also `g`, `G`)
 //! move inside the pane; Enter opens the procedure chosen in the Waiting
 //! for approval pane; `?` shows the help. No key changes the state of
-//! anything.
+//! anything: in an open procedure waiting for its first approval, `a`
+//! reads it in full and `x` rejects it, and both end in a question in
+//! line form that only `y` answers.
 //!
 //! Recent events are only what this screen saw change between two
 //! reads; they are kept in memory and are gone when it ends.
@@ -195,11 +206,21 @@ const HELP_LINES: &[&str] = &[
     "  ?  This help",
     "Labels: OK  WARN  STOP  - no data (no value read yet)",
     "The pane in use has > before its title.",
-    "This screen only reads. Approving, rejecting and everything that needs root or a signature is done with the line it shows, typed after you leave the screen.",
+    HELP_READ_ONLY,
     "It does not need root and never asks for it.",
     "Do not approve on a shared terminal or in a recorded session.",
     "For a screen reader, or to print the state once, use: pezate dashboard --plain",
     "If the terminal stays in a strange mode after pezate was stopped from outside, type: reset",
+];
+
+/// The line of the help when approvals are not offered.
+const HELP_READ_ONLY: &str = "This screen only reads. Approving, rejecting and everything that needs root or a signature is done with the line it shows, typed after you leave the screen.";
+/// The lines of the help in its place when they are.
+const HELP_APPROVE: &[&str] = &[
+    "In an open plan that waits for its first approval: a reads it in full here, x rejects it.",
+    "The approve key works only after the last line of the plan was shown (End and G go there).",
+    "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it.",
+    "The second stage, rollback and keep are done with the line shown, typed after you leave the screen.",
 ];
 
 /// `english` with each `{name}` replaced by its value.
@@ -651,6 +672,11 @@ impl Model {
                 active(s) || (end(s) && self.seen_active.contains(&p.plan_id))
             })
             .collect()
+    }
+
+    /// The ids of the plans listed now.
+    pub fn plan_ids(&self) -> Vec<String> {
+        self.plans().iter().map(|l| l.plan_id.clone()).collect()
     }
 
     fn plans(&self) -> &[PlanStatus] {
@@ -1127,11 +1153,19 @@ enum Screen {
     Open {
         id: String,
         state: Option<State>,
+        /// Its plan_hash when it was opened.
+        hash: Option<String>,
         lines: Vec<Text>,
         banner: Option<String>,
         top: usize,
     },
     Help {
+        top: usize,
+    },
+    /// Lines that say why nothing was sent for the procedure `id`.
+    Notice {
+        id: String,
+        lines: Vec<Text>,
         top: usize,
     },
 }
@@ -1147,6 +1181,11 @@ pub enum Action {
     Refresh,
     /// Read again, then open this procedure.
     Open(String),
+    /// Read this procedure in full to approve it ([`approve::approve`]).
+    ReadApprove(String),
+    /// Reject this procedure, opened under this plan_hash
+    /// ([`approve::reject`]).
+    Reject(String, String),
 }
 
 /// The state of the screen: the model, the pane in use, the place in
@@ -1162,6 +1201,7 @@ pub struct App {
     chosen: Option<String>,
     heights: [usize; 5],
     open_height: usize,
+    approvals: bool,
 }
 
 /// A row of a pane's content: `text` padded to `width` columns.
@@ -1209,6 +1249,54 @@ impl App {
             chosen: None,
             heights: [1; 5],
             open_height: 1,
+            approvals: false,
+        }
+    }
+
+    /// Offer the first approval and the rejection of an open procedure
+    /// that waits for its first approval (`a` and `x`).
+    pub fn allow_approvals(&mut self) {
+        self.approvals = true;
+    }
+
+    /// Whether `a` and `x` work in the procedure open now: approvals
+    /// are offered, and it waits for its first approval, unchanged since
+    /// it was opened.
+    fn can_decide(&self) -> Option<(String, String)> {
+        let Screen::Open {
+            id,
+            state,
+            banner,
+            hash,
+            ..
+        } = &self.screen
+        else {
+            return None;
+        };
+        let hash = hash.as_ref()?;
+        (self.approvals && banner.is_none() && *state == Some(State::Pending))
+            .then(|| (id.clone(), hash.clone()))
+    }
+
+    /// After an approval or a rejection from this screen: back to the
+    /// panes, or the lines that say why nothing was sent.
+    pub fn after_decision(&mut self, id: &str, out: approve::Outcome) {
+        match out {
+            approve::Outcome::Back => self.screen = Screen::Main,
+            approve::Outcome::Notice(lines) => {
+                self.screen = Screen::Notice {
+                    id: id.to_string(),
+                    lines: lines.iter().map(|l| Text::own(l)).collect(),
+                    top: 0,
+                }
+            }
+            approve::Outcome::Done { event } => {
+                self.screen = Screen::Main;
+                if let Some(e) = event {
+                    let at = self.model.local.now;
+                    self.model.push(at, Some(id), e.to_string());
+                }
+            }
         }
     }
 
@@ -1233,13 +1321,13 @@ impl App {
     /// Open `id` (after a new read).
     pub fn open(&mut self, id: String) {
         let lines = self.model.open_lines(&id);
-        let state = self
-            .model
-            .plan(&id)
-            .map(|p| st::shown_state(p, self.model.local.now));
+        let plan = self.model.plan(&id);
+        let state = plan.map(|p| st::shown_state(p, self.model.local.now));
+        let hash = plan.map(|p| p.plan_hash.clone());
         self.screen = Screen::Open {
             id,
             state,
+            hash,
             lines,
             banner: None,
             top: 0,
@@ -1269,7 +1357,14 @@ impl App {
         }
         match &mut self.screen {
             Screen::Main => self.main_key(k),
-            Screen::Open { top, .. } | Screen::Help { top } => {
+            Screen::Open { .. } if matches!(k, Key::Char('a' | 'x')) => {
+                match (self.can_decide(), k) {
+                    (Some((id, _)), Key::Char('a')) => Action::ReadApprove(id),
+                    (Some((id, hash)), _) => Action::Reject(id, hash),
+                    (None, _) => Action::None,
+                }
+            }
+            Screen::Open { top, .. } | Screen::Help { top } | Screen::Notice { top, .. } => {
                 let h = self.open_height;
                 match k {
                     Key::Char('q') | Key::Esc | Key::Backspace => self.screen = Screen::Main,
@@ -1356,19 +1451,49 @@ impl App {
             } => {
                 let title = fill(T_PLAN, &[("plan_id", &ident(&id))]);
                 let lines: Vec<Text> = banner.iter().map(|b| Text::own(b)).chain(lines).collect();
-                let (out, top) = self.render_page(cols, rows, &title, &lines, top);
+                let keys = if self.can_decide().is_some() {
+                    approve::KEYS_OPEN
+                } else {
+                    KEYS_BACK
+                };
+                let (out, top) = self.render_page(cols, rows, &title, &lines, top, keys);
                 if let Screen::Open { top: t, .. } = &mut self.screen {
                     *t = top;
                 }
                 (out, None)
             }
+            Screen::Notice { id, lines, top } => {
+                let title = fill(T_PLAN, &[("plan_id", &ident(&id))]);
+                let (out, top) = self.render_page(cols, rows, &title, &lines, top, KEYS_BACK);
+                if let Screen::Notice { top: t, .. } = &mut self.screen {
+                    *t = top;
+                }
+                (out, None)
+            }
             Screen::Help { top } => {
-                let lines: Vec<Text> = HELP_LINES.iter().map(|l| Text::own(l)).collect();
-                let (out, top) = self.render_page(cols, rows, T_HELP, &lines, top);
+                let lines: Vec<Text> = self.help_lines().iter().map(|l| Text::own(l)).collect();
+                let (out, top) = self.render_page(cols, rows, T_HELP, &lines, top, KEYS_BACK);
                 self.screen = Screen::Help { top };
                 (out, None)
             }
         }
+    }
+
+    /// The lines of the help: with approvals offered, the line that says
+    /// this screen only reads gives way to the lines on `a` and `x`.
+    fn help_lines(&self) -> Vec<&'static str> {
+        if !self.approvals {
+            return HELP_LINES.to_vec();
+        }
+        let mut out = Vec::with_capacity(HELP_LINES.len() + HELP_APPROVE.len());
+        for l in HELP_LINES {
+            if *l == HELP_READ_ONLY {
+                out.extend_from_slice(HELP_APPROVE);
+            } else {
+                out.push(l);
+            }
+        }
+        out
     }
 
     fn too_small(&self, cols: usize, rows: usize) -> Vec<Text> {
@@ -1389,6 +1514,7 @@ impl App {
         title: &str,
         lines: &[Text],
         top: usize,
+        keys: &str,
     ) -> (Vec<Text>, usize) {
         let w = cols - 4;
         let h = rows - 3;
@@ -1406,7 +1532,7 @@ impl App {
             out.push(Text::own(&format!("| {} |", padded(&r, w))));
         }
         out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
-        out.push(self.key_line(cols, KEYS_BACK, None));
+        out.push(self.key_line(cols, keys, None));
         (out, top)
     }
 
@@ -1609,12 +1735,30 @@ pub fn run<D: Device, S: Source>(
     src: &mut S,
     first: Snapshot,
     interval: Duration,
+    now: impl FnMut() -> Instant,
+) -> io::Result<D> {
+    run_with::<D, S, approve::ReadOnly>(dev, src, first, interval, now, None, pezate_i18n::Lang::En)
+}
+
+/// [`run`], and with `dec` the first approval and the rejection of an
+/// open procedure ([`approve`]), their texts in `lang`. While a decision is made, the reads
+/// stop; the panes are read again right after it.
+pub fn run_with<D: Device, S: Source, A: approve::Decider>(
+    dev: D,
+    src: &mut S,
+    first: Snapshot,
+    interval: Duration,
     mut now: impl FnMut() -> Instant,
+    mut dec: Option<&mut A>,
+    lang: pezate_i18n::Lang,
 ) -> io::Result<D> {
     let mut term = Term::enter(dev)?;
     let mut model = Model::new();
     model.update(first, &*src);
     let mut app = App::new(model);
+    if dec.is_some() {
+        app.allow_approvals();
+    }
     app.after_read();
     let mut last_read = now();
     let mut next = last_read + interval;
@@ -1635,6 +1779,29 @@ pub fn run<D: Device, S: Source>(
                     Action::Open(id) => {
                         read_now = true;
                         open = Some(id);
+                    }
+                    Action::ReadApprove(id) => {
+                        let known = app.model.plan_ids();
+                        if let Some(d) = dec.as_deref_mut() {
+                            let around = approve::Around {
+                                known: &known,
+                                interval,
+                                lang,
+                                now: &mut now,
+                            };
+                            let (t, out) = approve::approve(term, d, &id, around)?;
+                            term = t;
+                            app.after_decision(&id, out);
+                        }
+                        read_now = true;
+                    }
+                    Action::Reject(id, hash) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let (t, out) = approve::reject(term, d, &id, &hash, lang)?;
+                            term = t;
+                            app.after_decision(&id, out);
+                        }
+                        read_now = true;
                     }
                 },
             }
@@ -1664,6 +1831,9 @@ fn paint<D: Device>(term: &mut Term<D>, app: &mut App) -> io::Result<()> {
     let (rows, cursor) = app.render(size, updated);
     term.paint(&rows, cursor)
 }
+
+#[path = "dashboard_approve.rs"]
+pub mod approve;
 
 #[cfg(test)]
 #[path = "dashboard_tests.rs"]

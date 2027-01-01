@@ -11,6 +11,15 @@
 /// translated.
 pub const AI_LINE_PREFIX: &str = "AI> ";
 
+/// The fixed line shown once, before the first line of text written by
+/// the AI model, that says what [`AI_LINE_PREFIX`] means. `pezate setup`
+/// shows the same sentence before the AI's proposal, and `pezate show`,
+/// `pezate approve` and the approval screen of `pezate dashboard` under
+/// the heading of the planner's explanation. It does not start with the
+/// prefix itself.
+pub const AI_LINES_NOTE: &str =
+    "Lines that start with AI> were written by the AI; pezate has not checked them.";
+
 /// The width the AI's text is wrapped to when the terminal does not tell
 /// its own.
 pub const FRAME_WIDTH_DEFAULT: usize = 80;
@@ -87,6 +96,17 @@ pub fn ai_lines_text(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The note is a line of pezate's own: it does not start with the
+    /// prefix, holds nothing to escape and fits the narrowest width.
+    #[test]
+    fn the_note_is_a_plain_line_of_pezate() {
+        assert!(!AI_LINES_NOTE.starts_with(AI_LINE_PREFIX));
+        assert!(AI_LINES_NOTE.contains("AI> "));
+        assert_eq!(crate::line(AI_LINES_NOTE), AI_LINES_NOTE);
+        assert!(AI_LINES_NOTE.is_ascii());
+        assert!(AI_LINES_NOTE.len() <= *FRAME_WIDTH_RANGE.end());
+    }
 
     /// Every line starts with the prefix and fits the width; the words
     /// are all kept, in order.

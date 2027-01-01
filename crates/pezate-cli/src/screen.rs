@@ -728,6 +728,9 @@ fn stage1_view(
     if let Some(text) = &proc.explain {
         let _ = writeln!(o);
         let _ = writeln!(o, "== {} ==", h::AI_EXPLANATION);
+        // Once, before the first line of the AI's text: what the prefix
+        // of every one of its lines means.
+        let _ = writeln!(o, "{}", pezate_render::ai::AI_LINES_NOTE);
         o.push_str(&explanation_lines(text, view.width));
         // A blank line ends the explanation, before what is printed next.
         let _ = writeln!(o);
@@ -1078,6 +1081,56 @@ pub fn signed_ids_line(c: &crate::check::Checked) -> String {
     )
 }
 
+/// `Plan: {plan}`, the first line [`confirm_lines`] writes.
+pub const CONFIRM_PLAN: &str = "Plan: {plan}";
+/// `Packages: {summary}`, under [`CONFIRM_PLAN`]: the summary the
+/// executor made for `pezate list`.
+pub const CONFIRM_PACKAGES: &str = "Packages: {summary}";
+/// `Stage: 1`: the approval asked for is the first one.
+pub const CONFIRM_STAGE1: &str = "Stage: 1";
+/// `Signing key: {path}`.
+pub const CONFIRM_KEY: &str = "Signing key: {path}";
+/// `Key fingerprint: {fingerprint}`, as ssh-keygen(1) `-l` prints it.
+pub const CONFIRM_FINGERPRINT: &str = "Key fingerprint: {fingerprint}";
+
+/// The lines a person confirms a stage-1 approval on, in line form
+/// after leaving the full screen of `pezate dashboard`, right before the
+/// question: the plan id ([`CONFIRM_PLAN`]), the summary of its packages
+/// as `pezate list` shows it ([`CONFIRM_PACKAGES`]; `-` when the executor
+/// gave none), the line of [`signed_ids_line`] (the hash of the procedure
+/// and the id of the record the signature covers), the stage
+/// ([`CONFIRM_STAGE1`]), the key's path ([`CONFIRM_KEY`]) and its
+/// fingerprint ([`CONFIRM_FINGERPRINT`]).
+///
+/// Every value goes through [`ident`]. No text written by the AI model
+/// and no other free text is in these lines: the summary is the
+/// executor's fixed form of the package names it checked.
+pub fn confirm_lines(
+    plan_id: &str,
+    summary: Option<&str>,
+    c: &crate::check::Checked,
+    key: &std::path::Path,
+    fingerprint: &str,
+) -> String {
+    let fill = |template: &str, name: &str, value: &str| {
+        pezate_i18n::subst(template, &[(name, &ident(value))])
+    };
+    let mut o = String::new();
+    let _ = writeln!(o, "{}", fill(CONFIRM_PLAN, "plan", plan_id));
+    let summary = summary.unwrap_or("-");
+    let _ = writeln!(o, "{}", fill(CONFIRM_PACKAGES, "summary", summary));
+    o.push_str(&signed_ids_line(c));
+    let _ = writeln!(o, "{CONFIRM_STAGE1}");
+    let path = key.to_string_lossy();
+    let _ = writeln!(o, "{}", fill(CONFIRM_KEY, "path", &path));
+    let _ = writeln!(
+        o,
+        "{}",
+        fill(CONFIRM_FINGERPRINT, "fingerprint", fingerprint)
+    );
+    o
+}
+
 /// What `pezate approve --dangerous` prints before asking about step
 /// `i`: a blank line, the step heading, the step, its marked changes,
 /// this step's part of the bound trial record, then the line of
@@ -1377,10 +1430,13 @@ pub fn rollback_json(c: &crate::check::CheckedRollback) -> serde_json::Value {
 /// The key and English text of the lines of `show` and `approve` that
 /// the six tables of `pezate-i18n` carry. The screens print the English
 /// text: they have no language setting yet.
-pub const KEYED: &[(&str, &str)] = &[("show.to_replaced", h::TO_REPLACED)];
+pub const KEYED: &[(&str, &str)] = &[
+    ("show.to_replaced", h::TO_REPLACED),
+    ("show.ai_lines_note", pezate_render::ai::AI_LINES_NOTE),
+];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
-pub const VERBATIM: &[&str] = &["pezate", "apt", "CVE"];
+pub const VERBATIM: &[&str] = &["pezate", "apt", "CVE", "AI>"];
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
@@ -1603,16 +1659,20 @@ mod tests {
         );
         assert!(s.contains(&format!("\n== {} ==\n", h::AI_EXPLANATION)));
         assert_eq!(s.matches(h::AI_EXPLANATION).count(), 1);
+        // The note on the prefix: once, right under the label.
+        assert_eq!(s.matches(pezate_render::ai::AI_LINES_NOTE).count(), 1);
         assert!(s[ai..].contains("SAFE_TO_APPROVE"));
         // Each line of the explanation starts with the prefix, and a blank
         // line ends it.
         assert!(
             s.ends_with(&format!(
                 "\n== {} ==\n\
+                 {}\n\
                  AI> == What will change (facts computed by pezate) ==\n\
                  AI> No step needs second-stage approval.\n\
                  AI> SAFE_TO_APPROVE\n\n",
-                h::AI_EXPLANATION
+                h::AI_EXPLANATION,
+                pezate_render::ai::AI_LINES_NOTE
             )),
             "{s}"
         );
@@ -1659,6 +1719,7 @@ mod tests {
             h::SECOND_STAGE,
             h::AUDITOR_HEAVY,
             h::AI_EXPLANATION,
+            pezate_render::ai::AI_LINES_NOTE,
         ] {
             assert!(!s.contains(absent), "unexpected {absent}\n{s}");
         }
@@ -2508,7 +2569,11 @@ mod tests {
         // Every line of it starts with the prefix and fits the default
         // width; the long line is shown whole, cut over such lines, and
         // the explanation ends the screen, followed by a blank line.
+        // The note on the prefix is pezate's line, right under the label.
         let body = &reference[label.len()..];
+        let body = body
+            .strip_prefix(&format!("{}\n", pezate_render::ai::AI_LINES_NOTE))
+            .unwrap();
         let lines: Vec<&str> = body.lines().take_while(|l| !l.is_empty()).collect();
         for l in &lines {
             assert!(l.starts_with("AI> "), "{l:?}");
@@ -2580,7 +2645,12 @@ mod tests {
         let p = fixture(Some(&text));
         let marks = Marks::new(&p, &[], None);
         let s = stage1(&p, None, &marks, None, &[], &[], &|_| None);
-        let label = format!("\n== {} ==\n", h::AI_EXPLANATION);
+        // The label and the note on the prefix, then the AI's lines.
+        let label = format!(
+            "\n== {} ==\n{}\n",
+            h::AI_EXPLANATION,
+            pezate_render::ai::AI_LINES_NOTE
+        );
         let at = s.find(&label).unwrap() + label.len();
         let block_lines: Vec<&str> = s[at..].split('\n').collect();
         // The prefixed lines, then the blank line, then the end.
@@ -2623,7 +2693,11 @@ mod tests {
                 width,
             };
             let s = stage1_view(&p, None, &marks, None, &[], &[], &|_| None, &view);
-            let label = format!("\n== {} ==\n", h::AI_EXPLANATION);
+            let label = format!(
+                "\n== {} ==\n{}\n",
+                h::AI_EXPLANATION,
+                pezate_render::ai::AI_LINES_NOTE
+            );
             let at = s.find(&label).unwrap();
             let ai: Vec<&str> = s[at + label.len()..]
                 .lines()

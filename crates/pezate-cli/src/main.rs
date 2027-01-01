@@ -68,6 +68,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use pezate_cli::{check, screen, sign, status, Stop};
+
+mod dashboard_decider;
 use pezate_exec::{KeptByHand, RolledBackByHand, Shown, ShownKeep, ShownRollback, ShownSecond};
 use pezate_ipc::{AdminRequest, Empty, ExecStatus, Response, State};
 
@@ -750,7 +752,6 @@ struct Prepared {
     key: PathBuf,
     /// Its fingerprint (`SHA256:<base64>`), when its public key could be
     /// read; for the lines a person confirms on.
-    #[cfg_attr(not(test), allow(dead_code))]
     key_fingerprint: Option<String>,
     /// The checked answer: the record's exact bytes and its hashes.
     c: check::Checked,
@@ -759,8 +760,10 @@ struct Prepared {
     screen: String,
     /// When the answer of `show` was received, for a caller that lets a
     /// person read only so long before asking again.
-    #[cfg_attr(not(test), allow(dead_code))]
     opened: std::time::Instant,
+    /// The same moment by the system time, which also counts the time
+    /// the machine was suspended.
+    opened_wall: std::time::SystemTime,
 }
 
 /// Why [`approve_prepare`] stopped: the line to refuse with, and whether
@@ -815,6 +818,7 @@ fn approve_prepare(
         Err(e) => return Err(e.into()),
     };
     let opened = std::time::Instant::now();
+    let opened_wall = std::time::SystemTime::now();
     // The trial record the answer carries is checked against the record
     // here, and shown before the question.
     let c = check::stage1(&shown).map_err(stop)?;
@@ -832,6 +836,7 @@ fn approve_prepare(
         c,
         screen,
         opened,
+        opened_wall,
     })
 }
 
@@ -923,13 +928,23 @@ fn approved_line(s: &Sent) -> String {
 }
 
 /// The last part: say the result of [`approve_sign_send`] on standard
-/// output, and, unless a second stage is awaited, how the plan's run
-/// ended when it has ended already ([`print_run_result`]).
+/// output ([`approve_report_text`]).
 fn approve_report(socket: &std::path::Path, s: &Sent) {
-    println!("{}", approved_line(s));
+    print!("{}", approve_report_text(socket, s));
+}
+
+/// The result of [`approve_sign_send`]: [`approved_line`], and, unless a
+/// second stage is awaited, how the plan's run ended when it has ended
+/// already ([`print_run_result`]); each line with its line end.
+fn approve_report_text(socket: &std::path::Path, s: &Sent) -> String {
+    let mut out = format!("{}\n", approved_line(s));
     if !matches!(s.state, State::AwaitingSecond) {
-        print_run_result(socket, &s.plan_id);
+        if let Some(t) = failed_rolled_back_note(socket, &s.plan_id) {
+            out.push_str(&t);
+            out.push('\n');
+        }
     }
+    out
 }
 
 /// `pezate approve` (stage 1): [`approve_prepare`], the screen, then
@@ -1724,7 +1739,18 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
             }
             // Not the same terminal after all: the line form.
             if let Ok(tty) = pezate_term::Tty::stdio() {
-                return match d::run(tty, &mut src, first, o.interval, std::time::Instant::now) {
+                // The first approval and the rejection, with the default
+                // approval key only.
+                let mut dec = dashboard_decider::Tui::new(socket.clone());
+                return match d::run_with(
+                    tty,
+                    &mut src,
+                    first,
+                    o.interval,
+                    std::time::Instant::now,
+                    Some(&mut dec),
+                    display_language(),
+                ) {
                     Ok(_) => ExitCode::SUCCESS,
                     Err(e) => {
                         eprintln!("pezate: {e}");
@@ -3795,5 +3821,183 @@ mod tests {
         // Without a plan id or a reason, nothing is sent.
         let a = args(&["reject", "pp-7", "--socket", "/nonexistent/x.sock"]).unwrap();
         assert_eq!(super::run(&a).unwrap_err(), "--reason needed");
+    }
+
+    /// A `status` answer that lists `plan_id` with `plan_hash` in `state`.
+    fn status_answer(plan_id: &str, plan_hash: &str, state: &str) -> String {
+        format!(
+            r#"{{"v":1,"ok":true,"result":{{"version":"0.6.0","host_id":"0123456789abcdef0123456789abcdef","paused":false,"log":{{"file":"audit.jsonl","seq":1,"hash":"{plan_hash}"}},"plans":[{{"plan_id":"{plan_id}","plan_hash":"{plan_hash}","state":"{state}","expires_at":"2099-01-01T00:00:00Z"}}]}}}}"#
+        )
+    }
+
+    /// The deciding part of the dashboard calls the functions of `pezate
+    /// approve`: one `show`; before the question one `status` each time,
+    /// which must list the plan as pending with the same `plan_hash`;
+    /// then the signature of the shown record and one approval. Opened
+    /// more than 15 minutes ago by either clock, nothing is asked.
+    #[test]
+    fn the_dashboard_decider_is_pezate_approve_with_a_status_before_the_question() {
+        use pezate_cli::dashboard::approve::{Decider, Reopen};
+        let t = KeyTree::new("dash-decide");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let other = format!("sha256:{}", "b".repeat(64));
+        let x = FakeExec::start(
+            &t.0,
+            "admin.sock",
+            vec![
+                ok_answer(&plan.result),
+                status_answer("pp-7", &plan.plan_hash, "pending"),
+                status_answer("pp-7", &other, "pending"),
+                status_answer("pp-7", &plan.plan_hash, "awaiting_second"),
+                status_answer("pp-8", &plan.plan_hash, "pending"),
+                status_answer("pp-7", &plan.plan_hash, "pending"),
+                ok_answer(&serde_json::json!("awaiting_second")),
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, x.sock.clone());
+        let mut p = d.prepare("pp-7", 76).unwrap();
+        assert!(
+            d.screen(&p).ends_with(&format!(
+                "plan_hash {} approval_id {ID_A}\n",
+                plan.plan_hash
+            )),
+            "{}",
+            d.screen(&p)
+        );
+        let drawn = d.check_value(&p).unwrap();
+        assert_eq!(drawn, super::check_value_of(&p.c).unwrap());
+        assert_eq!(d.still_pending(&p), Ok(None));
+        assert_eq!(d.still_pending(&p), Err(Reopen::Changed));
+        assert_eq!(d.still_pending(&p), Err(Reopen::Changed));
+        assert_eq!(
+            d.still_listed("pp-7", &plan.plan_hash),
+            Err(Reopen::Changed)
+        );
+        let lines = d.confirm_lines(&p, Some("1 package: openssl")).unwrap();
+        assert!(
+            lines.starts_with("Plan: pp-7\nPackages: 1 package: openssl\n"),
+            "{lines}"
+        );
+        assert!(
+            lines.contains(&format!("Key fingerprint: {}\n", good_key_fingerprint(&t))),
+            "{lines}"
+        );
+        // Opened 15 minutes ago by the system time: no request.
+        let wall = p.opened_wall;
+        p.opened_wall = wall - pezate_cli::dashboard::approve::OPEN_FOR;
+        assert_eq!(d.still_pending(&p), Err(Reopen::TooOld));
+        p.opened_wall = wall;
+        assert_eq!(d.still_pending(&p), Ok(None));
+        t.take_calls();
+        let said = d.sign_send(p, &drawn).unwrap();
+        assert!(said.contains("pp-7"), "{said}");
+        assert!(t.take_calls().contains("-Y sign"));
+        let seen = x.seen();
+        assert_eq!(
+            ops(&seen),
+            ["show", "status", "status", "status", "status", "status", "approve"]
+        );
+    }
+
+    /// A refusal of the first part is the lines `pezate approve` says:
+    /// the executor's line and its advice; nothing is signed.
+    #[test]
+    fn the_dashboard_decider_says_the_refusals_of_pezate_approve() {
+        use pezate_cli::dashboard::approve::Decider;
+        let t = KeyTree::new("dash-refuse");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let x = FakeExec::start(&t.0, "admin.sock", vec![refused_answer("unknown_plan")]);
+        let mut a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, x.sock.clone());
+        let e = d.prepare("pp-7", 76).err().unwrap();
+        assert!(e.starts_with("executor refused: unknown_plan"), "{e}");
+        assert!(!t.take_calls().contains("-Y sign"));
+        assert_eq!(ops(&x.seen()), ["show"]);
+    }
+
+    /// While the plan is read, the deciding part lists the plans of one
+    /// `status`, each with its plan_hash and whether it waits for its
+    /// first approval; its clocks say when 15 minutes passed.
+    #[test]
+    fn the_dashboard_decider_lists_the_plans_of_one_status() {
+        use pezate_cli::dashboard::approve::{Decider, Listed, OPEN_FOR};
+        let t = KeyTree::new("dash-list");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let x = FakeExec::start(
+            &t.0,
+            "admin.sock",
+            vec![
+                ok_answer(&plan.result),
+                status_answer("pp-7", &plan.plan_hash, "awaiting_second"),
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, x.sock.clone());
+        let mut p = d.prepare("pp-7", 76).unwrap();
+        assert_eq!(
+            d.listed_plans().unwrap(),
+            [Listed {
+                plan_id: "pp-7".into(),
+                plan_hash: plan.plan_hash.clone(),
+                pending: false,
+            }]
+        );
+        assert!(!d.too_old(&p));
+        p.opened_wall -= OPEN_FOR;
+        assert!(d.too_old(&p));
+        assert_eq!(ops(&x.seen()), ["show", "status"]);
+    }
+
+    /// The summary for the lines to confirm on is the one of the `status`
+    /// that found the plan pending under the same plan_hash; a rejection
+    /// is refused when the plan is listed under another plan_hash than
+    /// the one it was opened with.
+    #[test]
+    fn the_dashboard_decider_takes_the_summary_and_hash_of_the_last_status() {
+        use pezate_cli::dashboard::approve::{Decider, Reopen};
+        let t = KeyTree::new("dash-sum");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let plan = approvable("pp-7", ID_A, &[]);
+        let other = format!("sha256:{}", "c".repeat(64));
+        let with_summary = |hash: &str| {
+            status_answer("pp-7", hash, "pending").replace(
+                r#""state":"pending""#,
+                r#""state":"pending","summary":"2 packages: openssl, libssl3""#,
+            )
+        };
+        let x = FakeExec::start(
+            &t.0,
+            "admin.sock",
+            vec![
+                ok_answer(&plan.result),
+                with_summary(&plan.plan_hash),
+                with_summary(&other),
+                with_summary(&plan.plan_hash),
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &x.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, x.sock.clone());
+        let p = d.prepare("pp-7", 76).unwrap();
+        assert_eq!(
+            d.still_pending(&p),
+            Ok(Some("2 packages: openssl, libssl3".to_string()))
+        );
+        assert_eq!(
+            d.still_listed("pp-7", &plan.plan_hash),
+            Err(Reopen::Changed)
+        );
+        assert_eq!(d.still_listed("pp-7", &plan.plan_hash), Ok(()));
+        assert_eq!(ops(&x.seen()), ["show", "status", "status", "status"]);
     }
 }

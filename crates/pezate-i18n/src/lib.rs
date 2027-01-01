@@ -186,6 +186,7 @@ pub const PREFIXES: &[&str] = &[
     "policy.",
     "refusal.",
     "screen.",
+    "dash.",
 ];
 
 /// The start of every line of the AI's explanation on the approval

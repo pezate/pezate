@@ -1573,3 +1573,72 @@ fn a_unit_that_never_ran_is_no_value_and_a_failure_is_stop() {
     let (c, _) = line(None);
     assert_eq!(c, "- Collector  unknown");
 }
+
+/// With approvals offered, `a` and `x` in an open procedure that waits
+/// for its first approval read it to approve and reject it, the key
+/// line and the help say so; in any other state, and without approvals,
+/// they do nothing. The way back from the lines of a refusal is `q`.
+#[test]
+fn a_and_x_decide_only_a_pending_plan_when_approvals_are_offered() {
+    let s = status(
+        vec![
+            real_plan(ID_A, State::Pending, "1 package: openssl"),
+            real_plan(ID_B, State::AwaitingSecond, "1 package: openssl"),
+        ],
+        &[],
+    );
+    let (mut app, _) = app_after(vec![Ok(s.clone())], Local::default());
+    app.open(ID_A.to_string());
+    assert_eq!(app.key(Key::Char('a')), Action::None);
+    assert_eq!(app.key(Key::Char('x')), Action::None);
+    let (rows, _) = app.render(BIG, Some(T0));
+    assert!(!screen(&rows).contains(approve::KEYS_OPEN));
+    let (mut app, _) = app_after(vec![Ok(s)], Local::default());
+    app.allow_approvals();
+    app.open(ID_A.to_string());
+    let (rows, _) = app.render(BIG, Some(T0));
+    assert!(
+        screen(&rows).contains(approve::KEYS_OPEN),
+        "{}",
+        screen(&rows)
+    );
+    assert_eq!(
+        app.key(Key::Char('a')),
+        Action::ReadApprove(ID_A.to_string())
+    );
+    let hash = app.model.plan(ID_A).unwrap().plan_hash.clone();
+    assert_eq!(
+        app.key(Key::Char('x')),
+        Action::Reject(ID_A.to_string(), hash)
+    );
+    app.open(ID_B.to_string());
+    assert_eq!(app.key(Key::Char('a')), Action::None);
+    assert_eq!(app.key(Key::Char('x')), Action::None);
+    // The lines of a refusal, then back to the panes.
+    app.after_decision(ID_A, approve::Outcome::Notice(vec!["refused".into()]));
+    let (rows, _) = app.render(BIG, Some(T0));
+    assert!(screen(&rows).contains("| refused"), "{}", screen(&rows));
+    assert_eq!(app.key(Key::Char('a')), Action::None);
+    app.key(Key::Char('q'));
+    assert!(matches!(app.screen, Screen::Main));
+    // A decision made is an event of the plan.
+    app.after_decision(
+        ID_A,
+        approve::Outcome::Done {
+            event: Some(approve::EV_APPROVED),
+        },
+    );
+    assert!(matches!(app.screen, Screen::Main));
+    assert!(app
+        .model
+        .events
+        .iter()
+        .any(|e| e.text == approve::EV_APPROVED));
+    // The help says what the keys do, not that the screen only reads.
+    let help = app.help_lines().join("\n");
+    assert!(!help.contains("This screen only reads"), "{help}");
+    assert!(
+        help.contains("a reads it in full here, x rejects it"),
+        "{help}"
+    );
+}

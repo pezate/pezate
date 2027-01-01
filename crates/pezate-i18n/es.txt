@@ -290,6 +290,7 @@ refusal.not_offered = No ofrecido por apt en este host: {packages}
 refusal.not_awaiting_second = Ejecute primero pezate approve {plan_id}; --dangerous es la segunda aprobación, después de ella.
 
 show.to_replaced = pezate sustituyó la versión propuesta por la IA por la versión más reciente de las listas de apt de este host, que también corrige los CVE indicados para este paso.
+show.ai_lines_note = Lines that start with AI> were written by the AI; pezate has not checked them.
 
 check.asked = Se pidió a systemd que arranque {unit}; está en marcha o acaba de terminar; vea `pezate status` para el resultado.
 check.wait = Esto suele tardar unos minutos. En un servidor nuevo, la primera carga de las fuentes de vulnerabilidades suele tardar de 2 a 3 horas (unas 2,5 horas en nuestras pruebas); la mayor parte de ese tiempo se dedica a descargar datos; pezate consulta a la IA solo cuando hay algo que planificar, y un plan hecho antes de que termine la primera carga se marca porque puede omitir correcciones.
@@ -323,3 +324,18 @@ help.upgrade = Upgrade:
 help.remove = Remove:
 help.remove_then = then remove the repository files the install script added:
 help.more = More: man pezate, and INSTALL.md in the source or on the release page.
+dash.read_to_end = Read to the end to approve. Line {n} of {m}
+dash.keys_read = a Approve  x Reject  q Back
+dash.changed = This plan changed while you were reading it. Open it again to approve.
+dash.too_old = You opened this plan more than 15 minutes ago. Open it again to approve.
+dash.back = Press Enter to go back.
+dash.too_long = This plan is too long to show here. Read it with pezate show {plan} and approve it with pezate approve {plan}.
+dash.reason_ask = Why are you rejecting this plan? (saved in the audit log, up to {max} bytes):
+dash.reject_ask = Reject this plan?
+dash.not_rejected = not rejected
+dash.reason_empty = A reason is needed to reject a plan.
+dash.reason_long = The reason is longer than {max} bytes.
+dash.new_plan = A new plan was listed while you were reading. Go back to see it.
+dash.keys_open = a Read to approve  x Reject  q Back  ? Help
+dash.ev_approved = approved on this screen
+dash.ev_rejected = rejected on this screen
