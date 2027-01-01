@@ -665,12 +665,12 @@ class SetupPages(unittest.TestCase):
                     "Nothing was written.")
     MANUAL_WAY = ("To configure by hand, edit /etc/pezate/pezate.toml and run: "
                   "sudo pezate-config-apply")
-    NO_BACK_USED = ("You have gone back 3 times, the most one setup allows. "
-                    "After you choose Send this time, you cannot go back.")
-    NO_BACK_LEFT = ("You cannot go back from here: 3 times is the most one setup "
-                    "allows, because each time the facts are sent again. To change an "
-                    "earlier answer, press Ctrl-C to stop (nothing is written), then "
-                    "run pezate setup again.")
+    NO_BACK_USED = ("The facts can be sent again 3 times in one setup, and this is "
+                    "the third. After you choose Send, you cannot go back.")
+    NO_BACK_LEFT = ("You cannot go back from here: the facts can be sent again 3 "
+                    "times in one setup, and all 3 are used. To change an earlier "
+                    "answer, press Ctrl-C to stop (nothing is written), then run "
+                    "pezate setup again.")
     BACK_QUESTION = ("Go back? The AI service's answer and your choices on this page "
                      "are dropped. To get a new answer, the facts are sent again, and "
                      "your AI service may charge for it.")
@@ -1622,6 +1622,18 @@ class SetupPages(unittest.TestCase):
                 self.at_level(p)
                 self.pick(p, 0)
                 self.at_consent(p)
+                self.assertIn(self.AFTER_REFUSED, self.screen_words(p))
+                # Each refusal started a new AI part: after the third,
+                # the line under Send says that there is no way back.
+                p.keys(f.KEY_END)
+                p.settle(0.3)
+                words = self.screen_words(p)
+                if n < 3:
+                    self.assertIn(self.BACK_AGAIN, words)
+                    self.assertNotIn(self.NO_BACK_USED, words)
+                else:
+                    self.assertIn(self.NO_BACK_USED, words)
+                    self.assertNotIn(self.BACK_AGAIN, words)
                 self.pick(p, 1)
         code, last = p.wait_end()
         self.assertEqual(last[0], b"STOP", p.out[-400:])
@@ -1633,6 +1645,231 @@ class SetupPages(unittest.TestCase):
         self.all_keys_safe(p)
         self.given_back(p)
 
+
+    # ----------- a refusal forgotten, and the new tries counted together
+
+    def refused_pages_gone(self, p):
+        """The key's page as the first time: nothing of the refusal."""
+        words = self.screen_words(p)
+        self.assertNotIn(self.key_refused("401"), words)
+        self.assertNotIn(self.KEY_AGAIN_START, words)
+        self.assertNotIn(self.KEY_AGAIN, words)
+        self.assertNotIn(self.KEY_KEPT, words)
+        self.field_shows(p, "")
+
+    def send_and_take(self, p):
+        """Send on the consent page, every change taken: the bundle."""
+        self.pick(p, 1)
+        self.at_changes(p)
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        p.keys(f.ENTER)
+        code, last = p.wait_end()
+        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
+        return json.loads(last[1])
+
+    def consent_first_time(self, p):
+        """The consent page without the refusal's line, the way back
+        still open under Send."""
+        self.assertNotIn(self.AFTER_REFUSED, self.screen_words(p))
+        self.starts_on_do_not_send(p)
+        words = self.screen_words(p)
+        self.assertNotIn(self.AFTER_REFUSED, words)
+        self.assertIn(self.BACK_AGAIN, words)
+        self.assertNotIn(self.NO_BACK_USED, words)
+
+    def test_another_service_after_a_refusal_starts_afresh(self):
+        # After a 401, back to the service page and OpenAI: nothing was
+        # sent to it yet, so its key page and its consent page are the
+        # first-time ones. The new AI part gets OpenAI's endpoint and
+        # the new key only.
+        second = self.answer_with(self.SECOND_WORD)
+        p = self.start(answer=self.REFUSED_401, later=[second])
+        self.to_consent(p)
+        self.pick(p, 1)
+        self.at_key_again(p)
+        self.back(p)
+        self.at_endpoint(p)
+        self.back(p)
+        self.at_service(p)
+        p.keys(f.KEY_UP, f.KEY_UP)
+        p.keys(f.ENTER)
+        self.at_key(p)
+        self.refused_pages_gone(p)
+        self.field(p, self.KEY2)
+        self.at_model(p)
+        self.field(p, f.MODEL)
+        self.at_level(p)
+        self.pick(p, 1)
+        self.at_consent(p)
+        self.consent_first_time(p)
+        bundle = self.send_and_take(p)
+        self.assertEqual(self.keys_sent(p.ais[0]), [f.KEY])
+        self.assertEqual(self.keys_sent(p.ais[1]), [self.KEY2])
+        # The endpoint set for OpenAI, not the one typed for service 3.
+        ends = [v for t, v in p.ais[1].frames if t == b"AEND"]
+        self.assertEqual(len(ends), 1, ends)
+        self.assertNotEqual(ends[0], f.ENDPOINT)
+        self.assertTrue(ends[0].startswith(b"https://"), ends)
+        self.assertNotIn(f.KEY, p.ais[1].wire)
+        self.assertEqual(bundle["ai_key"], self.KEY2.decode())
+        self.assertEqual(p.launcher.tags(), [b"AINW", b"BNDL"])
+        self.all_keys_safe(p)
+        self.given_back(p)
+
+    def test_another_endpoint_after_a_refusal_starts_afresh(self):
+        second = self.answer_with(self.SECOND_WORD)
+        p = self.start(answer=self.REFUSED_401, later=[second])
+        self.to_consent(p)
+        self.pick(p, 1)
+        self.at_key_again(p)
+        self.back(p)
+        self.at_endpoint(p)
+        p.keys(self.CTRL_U)
+        self.field(p, self.ENDPOINT2)
+        self.at_key(p)
+        self.refused_pages_gone(p)
+        self.field(p, self.KEY2)
+        # The model is kept: only the endpoint changed.
+        self.at_model(p)
+        self.field_shows(p, f.MODEL.decode())
+        p.keys(f.ENTER)
+        self.at_level(p)
+        self.pick(p, 0)
+        self.at_consent(p)
+        self.consent_first_time(p)
+        bundle = self.send_and_take(p)
+        self.assertEqual(self.keys_sent(p.ais[0]), [f.KEY])
+        self.assertEqual(self.keys_sent(p.ais[1]), [self.KEY2])
+        self.assertEqual([v for t, v in p.ais[1].frames if t == b"AEND"],
+                         [self.ENDPOINT2])
+        self.assertNotIn(f.KEY, p.ais[1].wire)
+        self.assertEqual(bundle["ai_key"], self.KEY2.decode())
+        self.all_keys_safe(p)
+        self.given_back(p)
+
+    def test_the_same_service_and_endpoint_after_a_refusal_keep_it(self):
+        # The same service picked again and the same endpoint (one
+        # character more, then taken out): still the refusal's key page,
+        # and the consent page says that the facts were sent once.
+        second = self.answer_with(self.SECOND_WORD)
+        p = self.start(answer=self.REFUSED_401, later=[second])
+        self.to_consent(p)
+        self.pick(p, 1)
+        self.at_key_again(p)
+        self.back(p)
+        self.at_endpoint(p)
+        self.back(p)
+        self.at_service(p)
+        p.keys(f.ENTER)
+        self.at_endpoint(p)
+        self.field_shows(p, f.ENDPOINT.decode())
+        p.keys(b"x", b"\x7f")
+        p.keys(f.ENTER)
+        self.at_key_again(p)
+        words = self.screen_words(p)
+        self.assertIn(self.key_refused("401"), words)
+        self.assertIn(self.KEY_AGAIN, words)
+        self.assertNotIn(self.KEY_KEPT, words)
+        self.assertNotIn(self.KEY_ERASED, words)
+        self.field_shows(p, "")
+        self.field(p, self.KEY2)
+        self.at_model(p)
+        p.keys(f.ENTER)
+        self.at_level(p)
+        self.pick(p, 0)
+        self.at_consent(p)
+        self.assertIn(self.AFTER_REFUSED, self.screen_words(p))
+        bundle = self.send_and_take(p)
+        self.assertEqual(self.keys_sent(p.ais[0]), [f.KEY])
+        self.assertEqual(self.keys_sent(p.ais[1]), [self.KEY2])
+        self.assertEqual([v for t, v in p.ais[1].frames if t == b"AEND"],
+                         [f.ENDPOINT])
+        self.assertEqual(bundle["ai_key"], self.KEY2.decode())
+        self.all_keys_safe(p)
+        self.given_back(p)
+
+    def test_times_back_and_a_refusal_use_up_the_way_back_together(self):
+        # Back, a refused key, back: three new AI parts, so the consent
+        # page after the third says that there is no way back, and the
+        # page of the changes has no Esc Back; Esc there asks before
+        # stopping, Keep going comes back and the setup ends with the
+        # last answer.
+        answers = [self.answer_with("ROUNDNO%d" % n) for n in range(1, 4)]
+        p = self.start(answer=answers[0],
+                       later=[self.REFUSED_401, answers[1], answers[2]], limit=120.0)
+        self.to_consent(p)
+        self.pick(p, 1)
+        self.at_changes(p)
+        self.assertIn("ROUNDNO1", p.screen().text())
+        self.go_back(p)
+        self.at_consent_again(p)
+        self.assertIn(self.ANSWER_DROPPED, self.screen_words(p))
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        self.assertIn(self.BACK_AGAIN, self.screen_words(p))
+        self.pick(p, 1)
+        # The second AI part refuses the key.
+        self.at_key_again(p)
+        self.assertIn(self.key_refused("401"), self.screen_words(p))
+        self.assertEqual(p.launcher.tags(), [b"AINW", b"AINW"])
+        self.field(p, self.KEY2)
+        self.at_model(p)
+        p.keys(f.ENTER)
+        self.at_level(p)
+        self.pick(p, 0)
+        self.at_consent(p)
+        self.assertIn(self.AFTER_REFUSED, self.screen_words(p))
+        # Two new AI parts of three: the way back stays.
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        words = self.screen_words(p)
+        self.assertIn(self.BACK_AGAIN, words)
+        self.assertNotIn(self.NO_BACK_USED, words)
+        self.pick(p, 1)
+        self.at_changes(p)
+        text = p.screen().text()
+        self.assertIn("ROUNDNO2", text)
+        self.assertIn(self.KEYS_CHECKS_BACK, text)
+        self.assertNotIn(self.NO_BACK_LEFT, self.screen_words(p))
+        self.go_back(p)
+        self.at_consent_again(p)
+        self.assertIn(self.ANSWER_DROPPED, self.screen_words(p))
+        self.assertEqual(p.launcher.tags().count(b"AINW"), 3)
+        # The third new AI part: no way back after this Send.
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        words = self.screen_words(p)
+        self.assertIn(self.NO_BACK_USED, words)
+        self.assertNotIn(self.BACK_AGAIN, words)
+        self.pick(p, 1)
+        self.at_changes(p)
+        text = p.screen().text()
+        self.assertIn(self.NO_BACK_LEFT, self.screen_words(p))
+        self.assertNotIn(self.ESC_BACK, text)
+        self.assertIn(self.KEYS_CHECKS, text)
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        self.assertIn("ROUNDNO3", p.screen().text())
+        self.back(p)
+        self.page(p, STOP_KEEP)
+        self.assertIn(self.AFTER_SENT, self.screen_words(p))
+        self.assertNotIn(self.BACK_STAY, p.screen().text())
+        p.keys(f.ENTER)
+        self.at_page(p, BAND_CHANGES, STOP_KEEP)
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        p.keys(f.ENTER)
+        code, last = p.wait_end()
+        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
+        self.assertEqual(p.launcher.tags(), [b"AINW"] * 3 + [b"BNDL"])
+        self.assertEqual(p.launcher.closed_first, [True] * 3)
+        self.assertEqual(len(p.ais), 4)
+        for ai, key in zip(p.ais, [f.KEY, f.KEY, self.KEY2, self.KEY2]):
+            self.assertEqual(self.keys_sent(ai), [key])
+        self.assertEqual(json.loads(last[1])["ai_key"], self.KEY2.decode())
+        self.all_keys_safe(p)
+        self.given_back(p)
 
 if __name__ == "__main__":
     unittest.main()
