@@ -2987,6 +2987,22 @@ mod tests {
         }
     }
 
+    /// The screen refuses the key of the first approval only when the
+    /// configuration says `approval.second_signer = "other"`.
+    #[test]
+    fn the_second_signer_setting_is_read_from_the_configuration() {
+        use super::dashboard_decider::second_signer_other;
+        assert!(second_signer_other(Some(
+            b"[approval]\nsecond_signer = \"other\"\n"
+        )));
+        assert!(!second_signer_other(Some(
+            b"[approval]\nsecond_signer = \"same\"\n"
+        )));
+        assert!(!second_signer_other(Some(b"")));
+        assert!(!second_signer_other(Some(b"not toml [")));
+        assert!(!second_signer_other(None));
+    }
+
     #[test]
     fn hand_off_takes_a_plan_id_out_and_socket_only() {
         let a = args(&["hand-off", "pp-1", "--out", "/tmp/x"]).unwrap();
@@ -4490,7 +4506,7 @@ mod tests {
         assert_eq!(p.fingerprint, good_key_fingerprint(&t));
         assert!(
             p.confirm.starts_with(&format!(
-                "Plan: pp-7\nplan_hash {hash} approval_id {ID_A}\nSignature: second approval of 1 marked steps (namespace pezate-approval/1)\nFirst approval signed by: not shown by the executor\nSigning key: "
+                "Plan: pp-7\nplan_hash {hash} approval_id {ID_A}\nSignature: second approval of 1 marked steps (namespace pezate-approval/1)\nSigning key: "
             )),
             "{}",
             p.confirm

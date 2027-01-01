@@ -1184,14 +1184,13 @@ pub fn keep_confirm_lines(
 pub const CONFIRM_SECOND: &str = "second approval of {k} marked steps (namespace {namespace})";
 /// The key of the first approval, under the lines of a second stage.
 pub const CONFIRM_FIRST: &str = "First approval signed by: {fingerprint}";
-/// The key of the first approval, when the executor does not say it.
-pub const CONFIRM_FIRST_UNKNOWN: &str = "First approval signed by: not shown by the executor";
 
 /// [`rollback_confirm_lines`] for the second stage of `c`: the record's
 /// hash and id, what is signed (the count of marked steps, in the
-/// approval namespace), the key of the first approval when it is known
-/// (`first_signer`; [`CONFIRM_FIRST_UNKNOWN`] otherwise), then the key
-/// that signs and its fingerprint. From the checked records only.
+/// approval namespace), the key of the first approval only when it is
+/// known (`first_signer`; no line otherwise, as a line saying it is not
+/// known reads like a failure), then the key that signs and its
+/// fingerprint. From the checked records only.
 pub fn second_confirm_lines(
     plan_id: &str,
     c: &crate::check::CheckedSecond,
@@ -1208,13 +1207,12 @@ pub fn second_confirm_lines(
     );
     let ids = record_ids_line(&c.plan_hash, &c.second.approval_id);
     let mut o = signed_confirm_lines(plan_id, &ids, &what, key, fingerprint);
-    let first = match first_signer {
-        Some(f) => pezate_i18n::subst(CONFIRM_FIRST, &[("fingerprint", &ident(f))]),
-        None => CONFIRM_FIRST_UNKNOWN.to_string(),
-    };
-    // After the signature's line, before the key that signs.
-    let at = o.match_indices('\n').nth(2).map_or(o.len(), |(i, _)| i + 1);
-    o.insert_str(at, &format!("{first}\n"));
+    if let Some(f) = first_signer {
+        let first = pezate_i18n::subst(CONFIRM_FIRST, &[("fingerprint", &ident(f))]);
+        // After the signature's line, before the key that signs.
+        let at = o.match_indices('\n').nth(2).map_or(o.len(), |(i, _)| i + 1);
+        o.insert_str(at, &format!("{first}\n"));
+    }
     o
 }
 

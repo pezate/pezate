@@ -122,7 +122,8 @@ pub const NEW_PLAN: &str = "A new plan was listed while you were reading. Go bac
 pub const KEYS_OPEN: &str = "a Read to approve  x Reject  q Back  ? Help";
 /// The result of a first approval that the plan now needs a second
 /// one for: not a line to type, as the second approval is in the Menu.
-pub const NEEDS_SECOND: &str = "This plan needs a second approval. Open it again from the list.";
+pub const NEEDS_SECOND: &str =
+    "This plan needs a second approval. Go back, press m, and choose Second approval.";
 /// The event of an approval sent from this screen.
 pub const EV_APPROVED: &str = "approved on this screen";
 /// The event of a rejection sent from this screen.

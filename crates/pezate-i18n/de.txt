@@ -545,6 +545,6 @@ dash.second_not_decided = Not approved and not rejected. The plan still waits fo
 dash.second_same_key = This key made the first approval. The second approval needs another person's key. Nothing was signed.
 dash.ev_second = second approval signed on this screen
 dash.menu_second = Second approval
-dash.needs_second = This plan needs a second approval. Open it again from the list.
+dash.needs_second = This plan needs a second approval. Go back, press m, and choose Second approval.
 dash.open_keys = Press a to read it in full and approve it, or x to reject it.
 dash.open_menu = It waits for its second approval. Press q, then m, and choose Second approval. To reject it, choose Reject there.

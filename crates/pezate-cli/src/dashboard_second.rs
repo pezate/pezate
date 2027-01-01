@@ -34,11 +34,15 @@
 //!    record's hash and id, what is signed, the key of the first approval
 //!    when the executor says it, the key that signs and its fingerprint)
 //!    and the checks of the command before its questions
-//!    ([`Seconder::second_can_ask`]). When the key that signs is the one
-//!    of the first approval, it is refused here, before any question
-//!    ([`SAME_KEY`]); the executor refuses it too
-//!    (`second_signer_must_differ`). A record past its `not_after` is not
-//!    asked about ([`super::signed::EXPIRED`]).
+//!    ([`Seconder::second_can_ask`]). When the configuration read now
+//!    says `approval.second_signer = "other"` ([`Parts::other_required`])
+//!    and the key that signs is the one of the first approval (known
+//!    only when the executor says it), it is refused here, before any
+//!    question ([`SAME_KEY`]). With `same`, or when the setting is not
+//!    known, the screen does not refuse it: the executor decides
+//!    (`second_signer_must_differ`, said with the same line). A record
+//!    past its `not_after` is not asked about
+//!    ([`super::signed::EXPIRED`]).
 //! 6. The questions of the command, one by one, each read after dropping
 //!    what was typed before (only `y`, `Y` or `yes` is a yes): first the
 //!    whole plan when the auditor did not review it ([`WHOLE_ASK`]), then
@@ -51,12 +55,20 @@
 //!    `pezate approve --dangerous`, where such an answer rejects the
 //!    whole plan; a rejection is only the Menu's `Reject`.
 //! 8. On a yes to every question, the clocks and `not_after` are checked
-//!    again (the answers may have taken long), [`super::signed::PASSPHRASE`],
+//!    again (the answers may have taken long), and one more `status`
+//!    ([`Seconder::second_still`]) must still find the plan in
+//!    `awaiting_second` under the same hash (it may have been rejected
+//!    or replaced while the questions were asked); then
+//!    [`super::signed::PASSPHRASE`],
 //!    then [`Seconder::second_sign_send`] with the check value of the
 //!    screen read: it compares it with its record, ssh-keygen signs the
 //!    executor's stage-2 record bytes (it asks for the passphrase on the
 //!    terminal; pezate never reads it), and the request of the command
 //!    is sent.
+//!
+//! A record with no marked step and no question on the whole plan is
+//! refused before anything is shown ([`NOTHING_TO_CONFIRM`]): there
+//! would be nothing to say yes to.
 //!
 //! The review the reader pages is one of
 //! [`pezate_review::QuestionKind::ApproveStage1`] (pezate-review has no
@@ -90,6 +102,9 @@ pub const WHOLE_ASK: &str = "Approve this procedure although the auditor did not
 pub const NOT_DECIDED: &str = "Not approved and not rejected. The plan still waits for its second approval until {time}. Next time, every step is asked again.";
 /// The key that signs is the one of the first approval.
 pub const SAME_KEY: &str = "This key made the first approval. The second approval needs another person's key. Nothing was signed.";
+/// The refusal of a record that has nothing to ask about: no marked step
+/// and no question on the whole plan.
+pub const NOTHING_TO_CONFIRM: &str = "refusing to continue: nothing_to_confirm";
 /// The event of a second approval signed on this screen.
 pub const EV_SECOND: &str = "second approval signed on this screen";
 
@@ -116,6 +131,11 @@ pub struct Parts {
     /// The fingerprint of the key of the first approval, when the
     /// executor says it.
     pub first_signer: Option<String>,
+    /// Whether the configuration read now says
+    /// `approval.second_signer = "other"` (the second approval needs
+    /// another person's key). `false` for `same` and when it is not
+    /// known: then only the executor refuses the same key.
+    pub other_required: bool,
     /// The fingerprint of the key that signs.
     pub fingerprint: String,
     /// The first approval's `not_after`: until when the plan waits.
@@ -247,6 +267,9 @@ pub fn second<D: Device, S: Seconder>(
     };
     let opened = now();
     let parts = dec.second_parts(&a).clone();
+    if parts.steps.is_empty() && parts.not_reviewed.is_none() {
+        return Ok((term, Outcome::Notice(vec![NOTHING_TO_CONFIRM.to_string()])));
+    }
     let refused = || Outcome::Notice(vec!["refusing to continue: review_refused".to_string()]);
     let Some(screen) = screen_of(&parts, lang) else {
         return Ok((term, refused()));
@@ -284,7 +307,7 @@ pub fn second<D: Device, S: Seconder>(
         signed::write_lines(&mut lent, &e)?;
         return done(lent);
     }
-    if parts.first_signer.as_deref() == Some(&parts.fingerprint) {
+    if parts.other_required && parts.first_signer.as_deref() == Some(&parts.fingerprint) {
         signed::write_lines(&mut lent, t(lang, SAME_KEY))?;
         return done(lent);
     }
@@ -310,6 +333,17 @@ pub fn second<D: Device, S: Seconder>(
     }
     if signed::expired(&parts.not_after, wall()) {
         signed::write_lines(&mut lent, &expired_line())?;
+        return done(lent);
+    }
+    // The plan may have been rejected or replaced while the questions
+    // were asked: it must still wait for its second approval, under the
+    // same hash, right before the signature.
+    if let Err(r) = dec.second_still(&a) {
+        if let Outcome::Notice(lines) = signed::reopen(r, lang) {
+            for l in &lines {
+                signed::write_lines(&mut lent, l)?;
+            }
+        }
         return done(lent);
     }
     signed::write_lines(&mut lent, t(lang, signed::PASSPHRASE))?;

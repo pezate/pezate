@@ -26,6 +26,7 @@ fn second_parts() -> SecondParts {
         check: the_check(),
         confirm: format!("Plan: pp-1\nplan_hash {HASH} approval_id {AID}\nSignature: second approval of 2 marked steps (namespace pezate-approval/1)\nFirst approval signed by: {OTHER_FP}\nSigning key: /k\nKey fingerprint: {FP}\n"),
         first_signer: Some(OTHER_FP.into()),
+        other_required: false,
         fingerprint: FP.into(),
         not_after: "2027-01-01T10:10:00Z".into(),
     }
@@ -36,6 +37,8 @@ struct Fake2 {
     parts: SecondParts,
     prepare: Result<(), String>,
     still: Result<(), Reopen>,
+    /// The answers of the next `second_still` calls, before `still`.
+    still_next: Vec<Result<(), Reopen>>,
     old: bool,
     sign: Result<String, String>,
     calls: Vec<String>,
@@ -48,6 +51,7 @@ impl Fake2 {
             parts,
             prepare: Ok(()),
             still: Ok(()),
+            still_next: Vec::new(),
             old: false,
             sign: Ok("Approved (stage 2).\n".into()),
             calls: Vec::new(),
@@ -73,7 +77,11 @@ impl Seconder for Fake2 {
     }
     fn second_still(&mut self, _: &SecondParts) -> Result<(), Reopen> {
         self.calls.push("still".into());
-        self.still.clone()
+        if self.still_next.is_empty() {
+            self.still.clone()
+        } else {
+            self.still_next.remove(0)
+        }
     }
     fn second_too_old(&self, _: &SecondParts) -> bool {
         self.old
@@ -142,7 +150,7 @@ fn the_second_screen_shows_the_marked_steps_only() {
     let ja = second::screen_of(&second_parts(), Lang::Ja).unwrap();
     assert_eq!(
         ja.lines().next(),
-        Some("2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3067}\u{3059}\u{3002}\u{8a08}\u{753b}\u{306e}\u{5168}\u{90e8}\u{3067}\u{306f}\u{306a}\u{304f}\u{3001}\u{5370}\u{306e}\u{4ed8}\u{3044}\u{305f} 2 \u{500b}\u{306e}\u{624b}\u{9806}\u{3060}\u{3051}\u{3092}\u{8868}\u{793a}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}")
+        Some("2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3067}\u{3059}\u{3002}\u{8a08}\u{753b}\u{306e}\u{5168}\u{90e8}\u{3067}\u{306f}\u{306a}\u{304f}\u{3001}\u{5370}\u{306e}\u{4ed8}\u{3044}\u{305f} 2 \u{500b}\u{306e}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{3060}\u{3051}\u{3092}\u{8868}\u{793a}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}")
     );
 }
 
@@ -170,7 +178,7 @@ fn every_marked_step_is_asked_one_by_one_before_the_signature() {
     );
     assert_eq!(
         fake.calls,
-        ["prepare pp-1", "still", "can_ask", "sign_send"]
+        ["prepare pp-1", "still", "can_ask", "still", "sign_send"]
     );
     assert_eq!(fake.drawn, [the_check()]);
     let out = tty.out();
@@ -295,12 +303,14 @@ fn a_yes_typed_ahead_answers_no_step() {
     assert_eq!(fake.count("sign_send"), 0);
 }
 
-/// The key of the first approval is refused before any question; the
-/// executor's refusal of it gets the same line.
+/// With `approval.second_signer = "other"`, the key of the first
+/// approval is refused before any question; the executor's refusal of
+/// it gets the same line.
 #[test]
 fn the_key_of_the_first_approval_is_refused_before_the_questions() {
     let mut p = second_parts();
     p.first_signer = Some(FP.into());
+    p.other_required = true;
     let tty = Tty::new(script(vec![key(b"G"), key(b"a"), typed(b"\n")]));
     let mut fake = Fake2::new(p);
     assert_eq!(
@@ -331,6 +341,97 @@ fn the_key_of_the_first_approval_is_refused_before_the_questions() {
     assert!(
         out.contains("This key made the first approval. The second approval needs another person's key. Nothing was signed.\nexecutor refused: second_signer_must_differ (same key)\n"),
         "{out}"
+    );
+}
+
+/// With `approval.second_signer = "same"` (or not known), the same key
+/// is not refused by the screen: the questions are asked and the
+/// executor decides.
+#[test]
+fn the_same_key_is_not_refused_by_the_screen_without_other() {
+    let mut p = second_parts();
+    p.first_signer = Some(FP.into());
+    p.other_required = false;
+    let tty = Tty::new(script(vec![
+        key(b"G"),
+        key(b"a"),
+        typed(b"y\n"),
+        typed(b"y\n"),
+        typed(b"\n"),
+    ]));
+    let mut fake = Fake2::new(p);
+    assert_eq!(
+        go_second(&tty, &mut fake, Lang::En),
+        Outcome::Done {
+            event: Some(second::EV_SECOND)
+        }
+    );
+    assert_eq!(fake.count("sign_send"), 1);
+    let out = tty.out();
+    assert!(!out.contains("This key made the first approval."), "{out}");
+    assert_eq!(out.matches(ASK).count(), 2, "{out}");
+}
+
+/// After the last yes, one more `status` must still find the plan in
+/// `awaiting_second` under the same hash; otherwise nothing is signed.
+#[test]
+fn a_plan_changed_during_the_questions_is_not_signed() {
+    for r in [
+        Reopen::Changed,
+        Reopen::Failed("cannot connect to the executor".into()),
+    ] {
+        let tty = Tty::new(script(vec![
+            key(b"G"),
+            key(b"a"),
+            typed(b"y\n"),
+            typed(b"y\n"),
+            typed(b"\n"),
+        ]));
+        let mut fake = Fake2::new(second_parts());
+        fake.still_next = vec![Ok(()), Err(r)];
+        assert_eq!(
+            go_second(&tty, &mut fake, Lang::En),
+            Outcome::Done { event: None }
+        );
+        assert_eq!(fake.calls, ["prepare pp-1", "still", "can_ask", "still"]);
+        let out = tty.out();
+        assert_eq!(out.matches(ASK).count(), 2, "{out}");
+        assert!(out.contains(&format!("{CHANGED}\n")), "{out}");
+        assert!(!out.contains("ssh-keygen now asks"), "{out}");
+    }
+}
+
+/// A record with no marked step and no question on the whole plan is
+/// refused: nothing is shown, asked or signed.
+#[test]
+fn a_record_with_nothing_to_confirm_is_refused() {
+    let mut p = second_parts();
+    p.steps.clear();
+    p.not_reviewed = None;
+    let tty = Tty::new(script(vec![key(b"G"), key(b"a"), typed(b"\n")]));
+    let mut fake = Fake2::new(p);
+    assert_eq!(
+        go_second(&tty, &mut fake, Lang::En),
+        Outcome::Notice(vec!["refusing to continue: nothing_to_confirm".to_string()])
+    );
+    assert_eq!(fake.calls, ["prepare pp-1"]);
+    assert!(!tty.out().contains("[y/N]"));
+    // With only the question on the whole plan, it is asked.
+    let mut p = second_parts();
+    p.steps.clear();
+    p.not_reviewed = Some("The auditor did not review this plan.".into());
+    let tty = Tty::new(script(vec![
+        key(b"G"),
+        key(b"a"),
+        typed(b"y\n"),
+        typed(b"\n"),
+    ]));
+    let mut fake = Fake2::new(p);
+    assert_eq!(
+        go_second(&tty, &mut fake, Lang::En),
+        Outcome::Done {
+            event: Some(second::EV_SECOND)
+        }
     );
 }
 
@@ -413,8 +514,24 @@ fn the_texts_of_the_second_approval() {
     );
     assert_eq!(second::STEP_OF, "Step {i} ({n} of {k})");
     assert_eq!(
+        crate::dashboard::approve::NEEDS_SECOND,
+        "This plan needs a second approval. Go back, press m, and choose Second approval."
+    );
+    assert_eq!(
+        crate::dashboard::approve::t(Lang::Ja, crate::dashboard::approve::NEEDS_SECOND),
+        "\u{3053}\u{306e}\u{8a08}\u{753b}\u{306b}\u{306f} 2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}\u{3002}\u{623b}\u{3063}\u{3066} m \u{306e}\u{30e1}\u{30cb}\u{30e5}\u{30fc}\u{304b}\u{3089}\u{300c}2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{300d}\u{3092}\u{9078}\u{3093}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}"
+    );
+    assert_eq!(
+        crate::dashboard::signed::t(Lang::Ja, second::SHOWS_ONLY),
+        "2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3067}\u{3059}\u{3002}\u{8a08}\u{753b}\u{306e}\u{5168}\u{90e8}\u{3067}\u{306f}\u{306a}\u{304f}\u{3001}\u{5370}\u{306e}\u{4ed8}\u{3044}\u{305f} {k} \u{500b}\u{306e}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{3060}\u{3051}\u{3092}\u{8868}\u{793a}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}"
+    );
+    assert_eq!(
+        pezate_i18n::tr(Lang::Ja, "dash.help_second", "-"),
+        "\u{30c0}\u{30c3}\u{30b7}\u{30e5}\u{30dc}\u{30fc}\u{30c9}\u{3067}\u{306f}\u{3001}2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{306e}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{306b}\u{300c}\u{3044}\u{3044}\u{3048}\u{300d}\u{3068}\u{7b54}\u{3048}\u{3066}\u{3082}\u{3001}\u{623b}\u{308b}\u{3060}\u{3051}\u{3067}\u{3059}\u{3002}pezate approve --dangerous \u{3067}\u{306f}\u{3001}\u{8a08}\u{753b}\u{5168}\u{4f53}\u{3092}\u{5374}\u{4e0b}\u{3057}\u{307e}\u{3059}\u{3002}"
+    );
+    assert_eq!(
         second::not_decided_line("2027-01-01T10:10:00Z", Lang::Ja),
-        "\u{627f}\u{8a8d}\u{3082}\u{5374}\u{4e0b}\u{3082}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{8a08}\u{753b}\u{306f} 2027-01-01T10:10:00Z \u{307e}\u{3067} 2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3092}\u{5f85}\u{3061}\u{307e}\u{3059}\u{3002}\u{6b21}\u{306b}\u{958b}\u{3044}\u{305f}\u{3068}\u{304d}\u{306f}\u{3001}\u{3059}\u{3079}\u{3066}\u{306e}\u{624b}\u{9806}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{305f}\u{305a}\u{306d}\u{307e}\u{3059}\u{3002}"
+        "\u{627f}\u{8a8d}\u{3082}\u{5374}\u{4e0b}\u{3082}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{8a08}\u{753b}\u{306f} 2027-01-01T10:10:00Z \u{307e}\u{3067} 2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3092}\u{5f85}\u{3061}\u{307e}\u{3059}\u{3002}\u{6b21}\u{306b}\u{958b}\u{3044}\u{305f}\u{3068}\u{304d}\u{306f}\u{3001}\u{3059}\u{3079}\u{3066}\u{306e}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{305f}\u{305a}\u{306d}\u{307e}\u{3059}\u{3002}"
     );
     assert_eq!(
         second::step_of_line(3, 1, 2, Lang::Ja),

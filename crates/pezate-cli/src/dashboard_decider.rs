@@ -462,7 +462,9 @@ pub(super) struct Second {
 /// The executor's answers do not say which key made the first approval,
 /// so [`second::Parts::first_signer`] is `None` here: the executor
 /// itself refuses the same key when the second approval needs another
-/// person (`second_signer_must_differ`).
+/// person (`second_signer_must_differ`). [`second::Parts::other_required`]
+/// is `approval.second_signer` of the configuration read now
+/// ([`second_signer_other`]).
 impl Seconder for Tui {
     type Second = Second;
 
@@ -489,6 +491,10 @@ impl Seconder for Tui {
             check: record_check(&c.plan_hash, &c.second.approval_id)?,
             confirm: screen::second_confirm_lines(plan_id, &c, first_signer, &key, &fingerprint),
             first_signer: first_signer.map(str::to_string),
+            other_required: second_signer_other(
+                status::config::read_current(std::path::Path::new(status::config::CONFIG_PATH))
+                    .as_deref(),
+            ),
             fingerprint,
             not_after: c.first.not_after.clone(),
         };
@@ -548,4 +554,20 @@ impl Seconder for Tui {
             super::call(socket, &req).map_err(|e| super::refusal_advice(args, socket, e))?;
         Ok(super::second_report_text(socket, &c.proc.plan_id))
     }
+}
+
+/// Whether the configuration `config` (the bytes of
+/// `/etc/pezate/pezate.toml`, readable by every user) says
+/// `approval.second_signer = "other"`, read by the deb or the rpm rules
+/// as [`pezate_cli::default_key::configured_signers`] reads it. `false`
+/// for `same`, and when it is missing or does not parse: then the
+/// screen does not refuse the same key, and the executor decides.
+pub(super) fn second_signer_other(config: Option<&[u8]>) -> bool {
+    config
+        .and_then(|b| {
+            pezate_config::parse_for(b, pezate_pkgver::Format::Deb)
+                .or_else(|_| pezate_config::parse_for(b, pezate_pkgver::Format::Rpm))
+                .ok()
+        })
+        .is_some_and(|c| c.approval.second_signer == pezate_config::SecondSigner::Other)
 }
