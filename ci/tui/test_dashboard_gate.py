@@ -11,12 +11,19 @@ pseudo-terminal (tui_drive.py), inside a disposable test VM only:
 - The screen approves through the path of `pezate approve`: a default
   approval key that is not in signers.d is refused on the screen with
   the same lines `pezate approve` prints, and nothing is shown or sent.
-- One session that rejects a plan, approves another to its first stage
-  and opens it again once it waits for its second stage, run under
-  strace -f: no file is written, made, removed, renamed or linked by the
-  screen or any program it starts, nothing below the approving user's
-  home and below /etc/pezate changes, and the programs started are
-  pezate, setpriv, ssh-keygen, busctl and systemctl only. Once the plan
+- One session that rejects a plan, approves another to its first stage,
+  opens it again once it waits for its second stage and, with
+  PEZATE_GATE_HAND_OFF_PLAN, writes a stored hand-off out as files from
+  the Menu, run under strace -f: the only files the screen or any
+  program it starts writes, makes, removes, renames or links are the
+  hand-off's folder and the files in it, and, with
+  PEZATE_GATE_LANGUAGE_PAGE=1, the person's language file, written
+  (as en) from the dashboard's first page (otherwise it stays as it
+  was);
+  nothing below the approving user's home, /etc/pezate or
+  /var/lib/pezate is written by them; no connection leaves the machine
+  (no connect to an inet address); and the programs started are pezate,
+  setpriv, ssh-keygen, busctl and systemctl only. Once the plan
   waits for its second stage the open plan points to Second approval in
   the Menu (no line to type), and `a` and `x` send nothing there: the
   second approval is given from the Menu only.
@@ -36,6 +43,8 @@ to 4 of test_dashboard_approve.py, with plans of their own):
    PEZATE_GATE_APPROVE_PLAN (its screen longer than one window of an
    80x24 terminal) and PEZATE_GATE_REJECT_PLAN.
 4. Optional: pause the executor, so that the approved plan waits.
+   Optional: PEZATE_GATE_HAND_OFF_PLAN, a plan the executor stored as a
+   hand-off (see test_dashboard_hand_off.py, runner step 1).
 5. Run, as root, with PEZATE_DASHBOARD=/usr/bin/pezate and
    PEZATE_GATE_STRACE=/usr/bin/strace:
    python3 -I -m unittest discover -s ci/tui -p test_dashboard_gate.py
@@ -59,6 +68,7 @@ import unittest
 
 import test_dashboard as td
 import test_dashboard_approve as ta
+import test_dashboard_hand_off as th
 import tui_drive as d
 
 PEZATE = td.PEZATE
@@ -68,6 +78,16 @@ APPROVER = os.environ.get("PEZATE_GATE_APPROVER", "")
 NOSIGNER = os.environ.get("PEZATE_GATE_NOSIGNER", "")
 PASS_FILE = os.environ.get("PEZATE_GATE_PASS_FILE", "")
 STRACE = os.environ.get("PEZATE_GATE_STRACE", "")
+HAND_OFF_PLAN = os.environ.get("PEZATE_GATE_HAND_OFF_PLAN", "")
+# "1": the approving user has no language file and the session starts
+# without LC_ALL=C, so the dashboard asks the language on its first page;
+# English is chosen there and written (the one other write allowed).
+LANGUAGE_PAGE = os.environ.get("PEZATE_GATE_LANGUAGE_PAGE") == "1"
+# The first page of the dashboard for a person without a language file
+# (dashboard.rs KEYS_LANGUAGE), and what choosing English writes.
+KEYS_LANGUAGE = ("Up/Down Choose \u9078\u3076  Enter Save \u4fdd\u5b58  Esc Later "
+                 "\u5f8c\u3067")
+LANGUAGE_EN = b"en\n"
 
 # The commands of the synopsis of man/pezate.1.
 COMMANDS = ("show", "approve", "reject", "rollback", "keep", "pause", "resume",
@@ -99,6 +119,13 @@ TERMINALS = re.compile(r'"/dev/(tty|pts/[0-9]+|null)"')
 LANGUAGE_FILE = ".config/pezate/language"
 # The result of a call that failed, as strace writes it.
 FAILED = re.compile(r"\) = -1 E[A-Z0-9]+")
+# Calls on a descriptor that change a file (their path shown by -y).
+FD_CALLS = re.compile(r"\b(fchmod|fchown)\(")
+# A connection or a datagram to an inet address: leaves the machine.
+INET = re.compile(r"\b(connect|sendto|sendmsg|sendmmsg)\(.*sa_family=AF_INET6?\b")
+# The places the screen must never write below, even where a write is
+# allowed.
+NEVER = ("/etc/pezate", "/var/lib/pezate")
 
 
 def can_run():
@@ -134,10 +161,38 @@ def run_as(user, *args):
                           timeout=120)
 
 
-def trace_findings(trace, relay_path):
+def stat_of(path):
+    st = os.lstat(path)
+    return (st.st_mode & 0o7777, st.st_uid)
+
+
+def allowed_write(line, folder, language):
+    """Whether <line> (a call that writes or changes a name, traced with
+    -y) is about the hand-off's folder <folder> or a name in it, or the
+    language file <language>: nothing below NEVER."""
+    if any(n + "/" in line or n + ">" in line or n + '"' in line for n in NEVER):
+        return False
+    if language:
+        ldir = os.path.dirname(language)
+        if language + ">" in line or language + '"' in line or language + ".new" in line:
+            return True
+        if ("<%s>" % ldir) in line and ('"language"' in line or '"language.new"' in line):
+            return True
+    if folder:
+        dest, name = os.path.split(folder)
+        if folder + "/" in line or folder + ">" in line or folder + '"' in line:
+            return True
+        # mkdirat(<fd of the destination>, "<plan_id>", ...)
+        if ("<%s>" % dest) in line and ('"%s"' % name) in line:
+            return True
+    return False
+
+
+def trace_findings(trace, relay_path, folder=None, language=None):
     """What the trace shows written, made, removed or connected to that
-    the screen may not, and the programs started."""
-    bad, programs = [], set()
+    the screen may not, the programs started, and the allowed writes (in
+    the hand-off's <folder>, or the <language> file)."""
+    bad, programs, allowed = [], set(), []
     with open(trace, encoding="utf-8", errors="replace") as f:
         for line in f:
             failed = FAILED.search(line) is not None
@@ -145,15 +200,24 @@ def trace_findings(trace, relay_path):
             if m and not failed and (re.search(r"\) = 0$", line.rstrip())
                                      or "<unfinished ...>" in line):
                 programs.add(m.group(1))
+            writes = False
             if OPEN_CALLS.search(line) and WRITE_FLAGS.search(line):
                 if not TERMINALS.search(line) and not failed:
+                    writes = True
+            if (NAME_CALLS.search(line) or FD_CALLS.search(line)) and not failed:
+                writes = True
+            if writes:
+                if allowed_write(line, folder, language):
+                    allowed.append(line.strip())
+                else:
                     bad.append(line.strip())
-            if NAME_CALLS.search(line) and not failed:
-                bad.append(line.strip())
             m = re.search(r'connect\(.*sun_path="([^"]*)"', line)
             if m and not failed and m.group(1) not in (relay_path,) + SOCKETS:
                 bad.append(line.strip())
-    return bad, programs
+            # Tried or done: none may leave the machine.
+            if INET.search(line):
+                bad.append(line.strip())
+    return bad, programs, allowed
 
 
 @unittest.skipUnless(can_run(), "PEZATE_DASHBOARD not set, or it cannot run here")
@@ -230,18 +294,42 @@ class Gate(ta.Base):
         self.assertEqual(ta.state_of(APPROVE_PLAN), "pending")
         self.assertEqual(ta.state_of(REJECT_PLAN), "pending")
         home = pwd.getpwnam(APPROVER).pw_dir
-        had_language = os.path.lexists(os.path.join(home, LANGUAGE_FILE))
+        language = os.path.join(home, LANGUAGE_FILE)
+        had_language = os.path.lexists(language)
+        language_before = td.tree(os.path.dirname(language))
+        if LANGUAGE_PAGE:
+            self.assertFalse(had_language, "PEZATE_GATE_LANGUAGE_PAGE needs no language file")
         before_home, before_etc = td.tree(home), td.tree("/etc/pezate")
         tdir = tempfile.mkdtemp(prefix="pezate-gate-trace-")
         self.addCleanup(shutil.rmtree, tdir, True)
         trace = os.path.join(tdir, "trace")
-        argv = [STRACE, "-f", "-qq", "-o", trace, "-s", "256",
-                "-e", "trace=%file,%network,%process,ftruncate",
+        # With the hand-off: its destination, the person's, outside the
+        # home (the home is compared whole below).
+        folder = None
+        if HAND_OFF_PLAN:
+            work = th.make_work()
+            self.addCleanup(shutil.rmtree, work, True)
+            dest = th.user_dir(os.path.join(work, "dest"), APPROVER)
+            folder = os.path.join(dest, HAND_OFF_PLAN)
+        # -y: the path of each descriptor, so that a call on one (mkdirat,
+        # openat, fchmod) is seen with the place it changes.
+        argv = [STRACE, "-f", "-qq", "-y", "-o", trace, "-s", "256",
+                "-e", "trace=%file,%network,%process,ftruncate,fchmod,fchown,"
+                      "rename,renameat2,link,symlink,unlink,mkdir",
                 *ta.user_argv(APPROVER, PEZATE, "dashboard", "--socket", self.relay.path,
                               "--interval", "2")]
-        p = d.Pty(argv, 80, 24, env=ta.user_env(APPROVER), limit=400.0)
+        p = d.Pty(argv, 80, 24, env=ta.user_env(APPROVER, english=not LANGUAGE_PAGE),
+                  limit=600.0)
         p.start()
         self.addCleanup(p.close)
+        if LANGUAGE_PAGE:
+            # The first page: the cursor is on English (the screens are in
+            # English with C.UTF-8); Enter saves it.
+            p.wait_screen(KEYS_LANGUAGE)
+            td.settle(p, 1.0)
+            td.key(p, td.KEY_ENTER)
+            p.wait_screen(td.KEYS_MAIN)
+            td.settle(p, 1.0)
         # Reject the one plan.
         self.open_plan(p, REJECT_PLAN)
         td.key(p, b"x")
@@ -309,26 +397,68 @@ class Gate(ta.Base):
             self.assertNotIn(ta.REASON_ASK.encode(), p.out[at:] + out)
             self.assertIsNone(ta.PASS_ASK.search(p.out[at:] + out))
             self.assertEqual(ta.state_of(APPROVE_PLAN), "awaiting_second")
+        ops_before_hand_off = list(self.relay.ops())
+        if folder:
+            # Back to the panes first (the open plan or its Menu).
+            th.back_to_main(self, p, english=True)
+            got = th.write_out(self, p, dest, english=True, plan=HAND_OFF_PLAN)
+            self.assertTrue(th.has(got, th.text("written", True)), got)
+            self.assertIn("run.sh", os.listdir(folder))
         self.leave(p)
         ops = self.relay.ops()
         self.assertEqual(ops.count("approve"), 1, ops)
         self.assertEqual(ops.count("reject"), 1, ops)
         self.assertEqual(ops.count("show"), 1, ops)
-        self.assertEqual([o for o in ops[len(ops_after_approve):]
+        self.assertEqual(ops.count("hand_off"), 1 if folder else 0, ops)
+        self.assertEqual([o for o in ops[len(ops_after_approve):len(ops_before_hand_off)]
                           if o not in td.READ_ONLY], [], ops)
+        self.assertEqual([o for o in ops[len(ops_before_hand_off):]
+                          if o not in td.READ_ONLY and o != "hand_off"], [], ops)
         self.assertEqual(ta.state_of(REJECT_PLAN), "rejected")
-        bad, programs = trace_findings(trace, self.relay.path)
+        bad, programs, allowed = trace_findings(trace, self.relay.path, folder, language)
         programs.discard(STRACE)
         programs.discard(PEZATE)
-        print("\nsecond stage seen: %s; programs started: %s" % (second, sorted(programs)))
+        print("\nsecond stage seen: %s; hand-off written: %s; programs started: %s"
+              % (second, bool(folder), sorted(programs)))
         for line in bad:
             print("not allowed: %s" % line)
+        for line in allowed:
+            print("allowed: %s" % line)
         self.assertEqual(bad, [])
+        # The language file is written only from the first page.
+        lang_writes = [l for l in allowed if os.path.dirname(language) in l]
+        if LANGUAGE_PAGE:
+            self.assertTrue(lang_writes, allowed)
+        else:
+            self.assertEqual(lang_writes, [])
+        if folder:
+            self.assertTrue([l for l in allowed if folder in l or
+                             os.path.dirname(folder) in l], allowed)
+            uid = pwd.getpwnam(APPROVER).pw_uid
+            for n in [folder] + [os.path.join(folder, x) for x in os.listdir(folder)]:
+                self.assertEqual(os.lstat(n).st_uid, uid, n)
+        elif not LANGUAGE_PAGE:
+            self.assertEqual(allowed, [])
         self.assertTrue(programs <= PROGRAMS, sorted(programs))
         self.assertIn("/usr/bin/ssh-keygen", programs)
-        self.assertEqual(td.tree(home), before_home)
+        after_home = td.tree(home)
+        if LANGUAGE_PAGE:
+            rel = os.path.relpath(language, home)
+            got = after_home.pop(rel, None)
+            self.assertIsNotNone(got, "no language file")
+            self.assertEqual(stat_of(language), (0o600, pwd.getpwnam(APPROVER).pw_uid))
+            with open(language, "rb") as f:
+                self.assertEqual(f.read(), LANGUAGE_EN)
+            # Its folder holds one name more: the folder's size (a count
+            # of its entries' bytes on btrfs) may change, not its mode.
+            d_rel = os.path.dirname(rel)
+            if d_rel in after_home and d_rel in before_home:
+                self.assertEqual(after_home.pop(d_rel)[0], before_home.pop(d_rel)[0])
+        self.assertEqual(after_home, before_home)
         self.assertEqual(td.tree("/etc/pezate"), before_etc)
-        self.assertEqual(os.path.lexists(os.path.join(home, LANGUAGE_FILE)), had_language)
+        if not LANGUAGE_PAGE:
+            self.assertEqual(os.path.lexists(language), had_language)
+            self.assertEqual(td.tree(os.path.dirname(language)), language_before)
 
 
 # The source of the texts, in a checkout (not in the VM's copy of ci/).
@@ -376,12 +506,48 @@ class GateTexts(unittest.TestCase):
                     'ENOENT (No such file or directory)\n'
                     '12 connect(6, {sa_family=AF_UNIX, sun_path="/run/other.sock"}, 20) = 0\n'
                     '12 connect(6, {sa_family=AF_UNIX, sun_path="/r/relay.sock"}, 20) = 0\n')
-        bad, programs = trace_findings(path, "/r/relay.sock")
+        bad, programs, allowed = trace_findings(path, "/r/relay.sock")
         self.assertEqual(programs, {"/usr/bin/ssh-keygen"})
         self.assertEqual(len(bad), 3, bad)
         self.assertIn("language.new", bad[0])
         self.assertIn("renameat2", bad[1])
         self.assertIn("/run/other.sock", bad[2])
+        self.assertEqual(allowed, [])
+
+    def test_a_trace_allows_only_the_hand_off_folder(self):
+        tdir = tempfile.mkdtemp(prefix="pezate-gate-unit-")
+        self.addCleanup(shutil.rmtree, tdir, True)
+        path = os.path.join(tdir, "trace")
+        d_ = "/var/tmp/pezate-ho-x/dest"
+        f_ = d_ + "/pp-20261122-0004"
+        with open(path, "w", encoding="ascii") as f:
+            f.write('10 mkdirat(3<%s>, "pp-20261122-0004", 0700) = 0\n' % d_
+                    + '10 openat(5<%s>, "run.sh", O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|'
+                      'O_CLOEXEC, 0600) = 6<%s/run.sh>\n' % (f_, f_)
+                    + '10 fchmod(6<%s/run.sh>, 0600) = 0\n' % f_
+                    + '10 fchmod(7</etc/pezate/pezate.toml>, 0644) = 0\n'
+                    + '10 mkdirat(3<%s>, "other", 0700) = 0\n' % d_
+                    + '10 openat(AT_FDCWD</home/x>, "/var/lib/pezate/x", O_WRONLY|O_CREAT, '
+                      '0600) = 8</var/lib/pezate/x>\n'
+                    + '11 connect(6<socket:[1]>, {sa_family=AF_INET, sin_port=htons(443), '
+                      'sin_addr=inet_addr("192.0.2.1")}, 16) = -1 ENETUNREACH (Network is '
+                      'unreachable)\n'
+                    + '11 connect(6<socket:[2]>, {sa_family=AF_INET6, sin6_port=htons(53)}, '
+                      '28) = 0\n')
+        with open(path, "a", encoding="ascii") as f:
+            f.write('12 openat(5</home/x/.config/pezate>, "language.new", O_WRONLY|O_CREAT|'
+                    'O_EXCL, 0600) = 6</home/x/.config/pezate/language.new>\n'
+                    '12 renameat2(5</home/x/.config/pezate>, "language.new", '
+                    '5</home/x/.config/pezate>, "language", RENAME_NOREPLACE) = 0\n')
+        bad, _, allowed = trace_findings(path, "/r/relay.sock", f_, "/home/x/.config/pezate/"
+                                         "language")
+        self.assertEqual(len(allowed), 5, allowed)
+        self.assertEqual(len(bad), 5, bad)
+        self.assertIn("/etc/pezate", bad[0])
+        self.assertIn('"other"', bad[1])
+        self.assertIn("/var/lib/pezate", bad[2])
+        self.assertIn("AF_INET,", bad[3])
+        self.assertIn("AF_INET6", bad[4])
 
     def test_squeezed_joins_a_wrapped_line(self):
         self.assertEqual(squeezed("approve with:\n  pezate approve pp-1"),
