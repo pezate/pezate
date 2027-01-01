@@ -384,6 +384,18 @@ pub enum Waited {
     Interrupted,
 }
 
+/// The answer of [`Lent::ask_text`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Typed {
+    /// One line, without its line end.
+    Line(String),
+    /// More bytes than asked for came before the line end.
+    TooLong,
+    /// No answer: the end of input, an error, a line that is not
+    /// UTF-8, or a terminal that did not get quiet.
+    Gone,
+}
+
 /// The terminal given back: line form, the modes it had before the
 /// full-screen mode. Only what is called here touches it; nothing is
 /// done when it is dropped.
@@ -409,22 +421,29 @@ impl<D: Device> Lent<D> {
     /// line end or is longer than [`LINE_MAX`]. What follows the line
     /// end in the same read is dropped.
     fn read_line(&mut self) -> Option<Vec<u8>> {
+        self.read_line_max(LINE_MAX).ok()
+    }
+
+    /// One line of at most `max` bytes, without its line end, as
+    /// [`Lent::read_line`] reads it: `Err(true)` as soon as more than
+    /// `max` bytes came before a line end (the rest stays unread),
+    /// `Err(false)` at the end of input and on an error.
+    fn read_line_max(&mut self, max: usize) -> Result<Vec<u8>, bool> {
         let mut line = Vec::new();
         let mut buf = [0u8; LINE_MAX];
         loop {
             let n = match self.dev.read(&mut buf) {
-                Ok(0) | Err(_) => return None,
+                Ok(0) | Err(_) => return Err(false),
                 Ok(n) => n.min(buf.len()),
             };
-            match buf[..n].iter().position(|b| *b == b'\n') {
-                Some(end) => {
-                    line.extend_from_slice(&buf[..end]);
-                    return (line.len() <= LINE_MAX).then_some(line);
-                }
-                None => line.extend_from_slice(&buf[..n]),
+            let end = buf[..n].iter().position(|b| *b == b'\n');
+            line.extend_from_slice(&buf[..end.unwrap_or(n)]);
+            if line.len() > max {
+                line.fill(0);
+                return Err(true);
             }
-            if line.len() > LINE_MAX {
-                return None;
+            if end.is_some() {
+                return Ok(line);
             }
         }
     }
@@ -487,6 +506,38 @@ impl<D: Device> Lent<D> {
         match self.read_line() {
             Some(line) => matches!(String::from_utf8_lossy(&line).trim(), "y" | "Y" | "yes"),
             None => false,
+        }
+    }
+
+    /// Ask for one line of free text: drop the input until the
+    /// terminal is quiet, as [`Lent::confirm`] does, write `prompt` and
+    /// a space, and read one line from the terminal's descriptor, of at
+    /// most `max` bytes without its line end (the terminal's own line
+    /// editing and echo are on: this is not for a secret). What was
+    /// typed or pasted before the prompt is never part of the answer.
+    /// [`Typed::Gone`], and no prompt, when the input cannot be dropped
+    /// or the terminal does not get quiet.
+    ///
+    /// The answer is text from outside: it is not checked here, and it
+    /// is shown only through [`Text`].
+    pub fn ask_text(&mut self, prompt: &Text, max: usize) -> Typed {
+        if !self.settle() {
+            return Typed::Gone;
+        }
+        if self
+            .dev
+            .write_all(format!("{} ", prompt.as_str()).as_bytes())
+            .is_err()
+        {
+            return Typed::Gone;
+        }
+        match self.read_line_max(max) {
+            Ok(line) => match String::from_utf8(line) {
+                Ok(text) => Typed::Line(text),
+                Err(_) => Typed::Gone,
+            },
+            Err(true) => Typed::TooLong,
+            Err(false) => Typed::Gone,
         }
     }
 

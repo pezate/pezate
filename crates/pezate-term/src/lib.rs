@@ -43,7 +43,7 @@ mod text;
 pub use device::{Device, Size, Tty};
 pub use keys::Key;
 pub use term::{
-    can_full_screen, Event, Lent, Term, Waited, ENTER_QUIET, LINE_MAX, MIN_SIZE, PASTE_WAIT,
+    can_full_screen, Event, Lent, Term, Typed, Waited, ENTER_QUIET, LINE_MAX, MIN_SIZE, PASTE_WAIT,
     QUIET_MAX, QUIET_WAIT, SEQUENCE_WAIT, TERMINAL_ENTER, TERMINAL_RESET,
 };
 pub use text::{frame, Text};

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::{arrive, drain, fake, written, Op, COOKED, RAW};
 use crate::{
-    can_full_screen, Event, Key, Size, Term, Text, QUIET_MAX, QUIET_WAIT, TERMINAL_ENTER,
+    can_full_screen, Event, Key, Size, Term, Text, Typed, QUIET_MAX, QUIET_WAIT, TERMINAL_ENTER,
     TERMINAL_RESET,
 };
 
@@ -594,4 +594,37 @@ fn full_screen_needs_a_real_terminal_type_and_80_by_24() {
         Some("xterm"),
         Some(Size { cols: 80, rows: 23 })
     ));
+}
+
+/// A line of text is asked for in line form, after the input was
+/// dropped: what was typed before the prompt is not part of it, a line
+/// longer than asked is refused as too long, and no line is no answer.
+#[test]
+fn a_line_of_text_is_read_after_the_prompt_only() {
+    let ask = |typed: &[&[u8]], max: usize| {
+        let (dev, shared) = fake(&[b"typed before\n"]);
+        let term = Term::enter(dev).unwrap();
+        let mut lent = term.hand_back().unwrap();
+        for (i, t) in typed.iter().enumerate() {
+            arrive(&shared, Duration::from_secs(1 + i as u64), t);
+        }
+        let got = lent.ask_text(&Text::own("Why?"), max);
+        (got, written(&shared))
+    };
+    let (got, out) = ask(&[b"not now\n"], 16);
+    assert_eq!(got, Typed::Line("not now".into()));
+    assert!(out.ends_with(b"Why? "), "{out:?}");
+    assert_eq!(
+        ask(&[b"not ", b"now\nrest\n"], 16).0,
+        Typed::Line("not now".into())
+    );
+    assert_eq!(ask(&[b"\n"], 16).0, Typed::Line(String::new()));
+    assert_eq!(ask(&[&[b'x'; 17], b"\n"], 16).0, Typed::TooLong);
+    assert_eq!(
+        ask(&[&[b'x'; 16], b"\n"], 16).0,
+        Typed::Line("x".repeat(16))
+    );
+    assert_eq!(ask(&[b"no line end"], 16).0, Typed::Gone);
+    assert_eq!(ask(&[], 16).0, Typed::Gone);
+    assert_eq!(ask(&[b"\xff\n"], 16).0, Typed::Gone);
 }
