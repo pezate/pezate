@@ -203,9 +203,21 @@ fn a_second_run_at_once_does_nothing() {
     // Released: the next run goes on.
     drop(held);
     nothing_due(&d);
-    let out = command(&d).output().unwrap();
+    // Another test of this file may have been spawning a child while the
+    // lock was held: until that child's exec closes it, its copy of the
+    // descriptor keeps the flock. So a busy answer right after the drop
+    // is retried for a short while; any other answer is checked at once.
+    let busy = format!("{}\n", pezate_fetch::lock::BUSY_LINE);
+    let mut out = command(&d).output().unwrap();
+    for _ in 0..100 {
+        if String::from_utf8_lossy(&out.stderr) != busy {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        out = command(&d).output().unwrap();
+    }
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(d.0.join("fetch/audit.jsonl").exists());
+    assert!(d.0.join("fetch/audit.jsonl").exists(), "{out:?}");
 }
 
 /// A run started by hand with another state directory still finds the
