@@ -176,6 +176,18 @@ pub trait Ui {
     }
     /// Show the changes and give, for each, whether it is taken.
     fn changes(&mut self, items: &[ChangeItem]) -> Result<Vec<bool>, Cancelled>;
+    /// [`Ui::changes`] on a page that may be left by going back one
+    /// page (`back`): `Ok(None)` when the person went back, and nothing
+    /// of the page is answered. The line form asks as [`Ui::changes`]
+    /// does.
+    fn changes_nav(
+        &mut self,
+        items: &[ChangeItem],
+        back: bool,
+    ) -> Result<Option<Vec<bool>>, Cancelled> {
+        let _ = back;
+        self.changes(items).map(Some)
+    }
     /// The last step before the bundle goes to the launcher. Nothing
     /// is asked here, in either form: the one question before anything
     /// is written is the root part's. The line form does nothing; the

@@ -1239,6 +1239,36 @@ fn a_lone_esc_goes_back_where_going_back_is_on() {
     assert!(!all.contains("Esc Back  ?"), "{all}");
 }
 
+/// A page with boxes goes back with a lone Esc where going back is on
+/// (the page ends as going back; the caller takes none of its boxes),
+/// the hints offer `Esc Back`, and the key after it is left for the next
+/// page. Off, Esc asks before stopping and the hints do not offer it.
+#[test]
+fn a_page_with_boxes_goes_back_where_going_back_is_on() {
+    let c = choices(&["One", "Two"]);
+    let (mut f, s) = form(typed(&[key::SPACE, b"\x1b", key::ENTER]));
+    f.set_back(true);
+    let mut checked = [true, true];
+    assert_eq!(
+        f.checks(&page(&["Changes."]), &c, &mut checked),
+        Err(Stopped)
+    );
+    assert!(f.went_back());
+    let all = s.borrow().plain();
+    assert!(all.contains(t::KEYS_CHECKS_BACK), "{all}");
+    assert!(!all.contains(t::STOP_QUESTION), "{all}");
+    assert_eq!(s.borrow().script, [Step::Type(key::ENTER.to_vec())]);
+    // Off: Esc opens the question before stopping; Enter keeps going.
+    let (mut f, s) = form(typed(&[b"\x1b", key::ENTER, key::ENTER]));
+    let mut checked = [true, true];
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert!(!f.went_back());
+    let all = s.borrow().plain();
+    assert!(all.contains(t::STOP_QUESTION), "{all}");
+    assert!(all.contains(t::KEYS_CHECKS), "{all}");
+    assert!(!all.contains(t::KEYS_CHECKS_BACK), "{all}");
+}
+
 /// The line set with [`Form::set_stop_note`] is shown above the
 /// question before stopping, and only while it is set.
 #[test]
@@ -1285,8 +1315,16 @@ fn the_back_and_stop_texts_are_exact() {
     );
     assert_eq!(
         t::HELP_BACK,
-        "Esc goes back one screen and keeps your answers, until the facts are sent to the AI \
-         service."
+        "Esc goes back one screen and keeps your answers. After the facts were sent, going back \
+         drops the AI service's answer; to get a new one, the facts are sent again."
+    );
+    assert_eq!(
+        t::KEYS_CHECKS,
+        "Up/Down Move  Space Check  Enter Next  ? Help  Ctrl-C Stop"
+    );
+    assert_eq!(
+        t::KEYS_CHECKS_BACK,
+        "Up/Down Move  Space Check  Enter Next  Esc Back  ? Help  Ctrl-C Stop"
     );
     let ja = |s| t::tr(Lang::Ja, s);
     assert_eq!(
@@ -1311,7 +1349,15 @@ fn the_back_and_stop_texts_are_exact() {
     );
     assert_eq!(
         ja(t::HELP_BACK),
-        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306b}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306f}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}"
+        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306b}\u{623b}\u{308b}\u{3068}\u{3001}AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6368}\u{3066}\u{307e}\u{3059}\u{3002}\u{65b0}\u{3057}\u{3044}\u{7b54}\u{3048}\u{3092}\u{5f97}\u{308b}\u{306b}\u{306f}\u{3001}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308a}\u{307e}\u{3059}\u{3002}"
+    );
+    assert_eq!(
+        ja(t::KEYS_CHECKS),
+        "Up/Down \u{79fb}\u{52d5}  Space \u{30c1}\u{30a7}\u{30c3}\u{30af}  Enter \u{6b21}\u{3078}  ? \u{30d8}\u{30eb}\u{30d7}  Ctrl-C \u{4e2d}\u{6b62}"
+    );
+    assert_eq!(
+        ja(t::KEYS_CHECKS_BACK),
+        "Up/Down \u{79fb}\u{52d5}  Space \u{30c1}\u{30a7}\u{30c3}\u{30af}  Enter \u{6b21}\u{3078}  Esc \u{623b}\u{308b}  ? \u{30d8}\u{30eb}\u{30d7}  Ctrl-C \u{4e2d}\u{6b62}"
     );
     // Both are lines of the help.
     assert!(t::HELP.contains(&t::HELP_STOP) && t::HELP.contains(&t::HELP_BACK));

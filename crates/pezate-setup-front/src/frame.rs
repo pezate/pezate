@@ -30,6 +30,14 @@ pub const CONFIG: [u8; 4] = *b"CONF";
 pub const NO_CONFIG: [u8; 4] = *b"NOCF";
 /// front -> root: the bundle `pezate-setup-bundle/1`.
 pub const BUNDLE: [u8; 4] = *b"BNDL";
+/// front -> root: stop the AI part and start a new one, after the
+/// person went back from the page of the changes (the facts were
+/// sent). Empty. The front closed its end of the socket to the old AI
+/// part before it sends this.
+pub const AI_AGAIN: [u8; 4] = *b"AINW";
+/// root -> front: the socket to the new AI part, the answer to
+/// [`AI_AGAIN`]. Empty, with exactly one descriptor (`SCM_RIGHTS`).
+pub const AI_SOCKET: [u8; 4] = *b"AISK";
 /// front -> root: the setup stopped; the payload is the reason code,
 /// followed for `ai_refused` by the detail [`stop_detail`].
 pub const STOP: [u8; 4] = *b"STOP";
@@ -76,6 +84,7 @@ pub fn limit(tag: [u8; 4]) -> Option<usize> {
         b"NOCF" => Some(0),
         b"BNDL" => Some(BUNDLE_MAX),
         b"STOP" => Some(STOP_MAX),
+        b"AINW" | b"AISK" => Some(0),
         b"AEND" => Some(2048),
         b"AMOD" => Some(pezate_config::ai::MODEL_MAX_BYTES),
         b"ALNG" => Some(6 + 4 * pezate_config::ai::LANGUAGE_NAME_MAX_CHARS),

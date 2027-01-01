@@ -651,6 +651,7 @@ impl<D: Device> Form<D> {
                 (_, Kind::Field { .. }) => tr(self.lang, t::KEYS_FIELD),
                 (_, Kind::Radio { .. }) if back => tr(self.lang, t::KEYS_RADIO_BACK),
                 (_, Kind::Radio { .. }) => tr(self.lang, t::KEYS_RADIO),
+                (_, Kind::Checks { .. }) if back => tr(self.lang, t::KEYS_CHECKS_BACK),
                 (_, Kind::Checks { .. }) => tr(self.lang, t::KEYS_CHECKS),
             }
             .to_string();

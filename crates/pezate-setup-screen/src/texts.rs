@@ -18,8 +18,12 @@ pub const KEYS_RADIO: &str = "Up/Down Choose  Enter Next  ? Help  Ctrl-C Stop";
 /// page ([`crate::Form::set_back`]).
 pub const KEYS_RADIO_BACK: &str = "Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop";
 
-/// Under a page with boxes to check.
+/// Under a page with boxes to check, from which Esc does not go back.
 pub const KEYS_CHECKS: &str = "Up/Down Move  Space Check  Enter Next  ? Help  Ctrl-C Stop";
+
+/// Under a page with boxes to check from which Esc goes back one page.
+pub const KEYS_CHECKS_BACK: &str =
+    "Up/Down Move  Space Check  Enter Next  Esc Back  ? Help  Ctrl-C Stop";
 
 /// Under a page with a field (`?` is a character there), from which
 /// Esc does not go back.
@@ -63,8 +67,9 @@ pub const HELP_END: &str = "PgUp and PgDn scroll. Enter acts only after the end 
 pub const HELP_STOP: &str = "Ctrl-C stops the setup after one question; nothing is written.";
 
 /// The help: going back.
-pub const HELP_BACK: &str = "Esc goes back one screen and keeps your answers, until the facts \
-     are sent to the AI service.";
+pub const HELP_BACK: &str = "Esc goes back one screen and keeps your answers. After the facts \
+     were sent, going back drops the AI service's answer; to get a new one, the facts are sent \
+     again.";
 
 /// The help: what is typed and pasted.
 pub const HELP_SECRET: &str = "The API key itself is never shown: each character appears as *. \
@@ -94,6 +99,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("screen.keys_radio", KEYS_RADIO),
     ("screen.keys_radio_back", KEYS_RADIO_BACK),
     ("screen.keys_checks", KEYS_CHECKS),
+    ("screen.keys_checks_back", KEYS_CHECKS_BACK),
     ("screen.keys_field", KEYS_FIELD),
     ("screen.keys_field_back", KEYS_FIELD_BACK),
     ("screen.keys_read", KEYS_READ),

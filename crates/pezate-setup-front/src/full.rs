@@ -31,8 +31,12 @@
 //!   ([`crate::flow`]).
 //! - While the AI part works, a line shows how long the wait has
 //!   been, and Ctrl-C stops the setup; Esc does nothing there.
-//! - Once the facts are sent there is no way back: Esc opens the
-//!   question before stopping, with a line that says why.
+//! - On the page of the changes, after the facts were sent, Esc goes
+//!   back to the consent page while the launcher can still start a new
+//!   AI part ([`crate::flow::AiLink::can_renew`]): the AI's answer is
+//!   dropped, and Send sends the facts again to a new AI part. When it
+//!   cannot, Esc opens the question before stopping, with a line that
+//!   says why there is no way back.
 //! - Before the bundle is handed over the pages end and the
 //!   difference is written in line form ([`Ui::hand_off`]). No
 //!   question is asked there: the one typed `y` before anything is
@@ -451,6 +455,18 @@ impl<D: Device> Ui for FullUi<D> {
     /// are pezate's values and then the reason: the AI's as rows that
     /// start with the AI prefix at the left edge, never beside a box.
     fn changes(&mut self, items: &[ChangeItem]) -> Result<Vec<bool>, Cancelled> {
+        self.changes_nav(items, false)?.ok_or(Cancelled)
+    }
+
+    /// [`Ui::changes`]; with `back`, Esc goes back one page
+    /// (`Ok(None)`) and nothing of the page is taken. Without it, Esc
+    /// opens the question before stopping, with a line that says that
+    /// the facts were sent and there is no way back.
+    fn changes_nav(
+        &mut self,
+        items: &[ChangeItem],
+        back: bool,
+    ) -> Result<Option<Vec<bool>>, Cancelled> {
         if !self.form.is_full() {
             return Err(Cancelled);
         }
@@ -480,14 +496,23 @@ impl<D: Device> Ui for FullUi<D> {
             })
             .collect();
         let mut taken = vec![true; items.len()];
-        // The facts were sent: Esc opens the question before stopping,
-        // with a line that says why there is no way back.
-        self.form
-            .set_stop_note(Some(tr(self.lang, t::STOP_AFTER_SENT).to_string()));
+        if back {
+            // Esc goes back one page: nothing of this page is taken.
+            self.form.set_back(true);
+        } else {
+            // No way back: Esc opens the question before stopping,
+            // with a line that says why there is no way back.
+            self.form
+                .set_stop_note(Some(tr(self.lang, t::STOP_AFTER_SENT).to_string()));
+        }
         let answered = self.form.checks(&page, &choices, &mut taken);
         self.form.set_stop_note(None);
+        self.form.set_back(false);
+        if answered.is_err() && self.gone_back() {
+            return Ok(None);
+        }
         answered.map_err(stopped)?;
-        Ok(taken)
+        Ok(Some(taken))
     }
 
     /// The pages end here: the terminal is given back (the input it

@@ -61,6 +61,21 @@ pub trait AiLink {
     fn answer_within(&mut self, _within: std::time::Duration) -> bool {
         true
     }
+    /// Whether [`AiLink::renew`] may be asked: the launcher can start a
+    /// new AI part for this front, and did so fewer than
+    /// [`crate::AI_RENEW_MAX`] times. `false` when there is no
+    /// launcher to ask.
+    fn can_renew(&self) -> bool {
+        false
+    }
+    /// Close the socket to this AI part (nothing more of it is read),
+    /// ask the launcher for a new AI part, and take the socket to it
+    /// in its place. The launcher stops the AI part before and checks
+    /// that it is gone before it starts the new one, so that no two
+    /// AI parts are alive at once. `Err`: the setup ends.
+    fn renew(&mut self) -> Result<(), ()> {
+        Err(())
+    }
 }
 
 /// How the dialogue ended.
@@ -498,6 +513,19 @@ fn consent_text(
 /// is no way back after it; and the key `v` for the exact bytes. Enter alone does not send on a page. (In line form
 /// Enter alone sends, as before.)
 pub fn consent_menu(lang: Lang) -> Menu {
+    consent_menu_for(lang, false)
+}
+
+/// [`consent_menu`]; with `back`, the line under "Send" says instead
+/// that going back is still possible after it and drops the AI's
+/// answer ([`t::CONSENT_BACK_AGAIN`]): the launcher can still start a
+/// new AI part ([`AiLink::can_renew`]).
+pub fn consent_menu_for(lang: Lang, back: bool) -> Menu {
+    let after_send = if back {
+        t::CONSENT_BACK_AGAIN
+    } else {
+        t::CONSENT_NO_BACK
+    };
     Menu {
         question: Some(tr(lang, t::CONSENT_QUESTION).to_string()),
         choices: vec![
@@ -509,7 +537,7 @@ pub fn consent_menu(lang: Lang) -> Menu {
             MenuChoice {
                 answer: "y".to_string(),
                 label: tr(lang, t::CONSENT_SEND).to_string(),
-                detail: vec![tr(lang, t::CONSENT_NO_BACK).to_string()],
+                detail: vec![tr(lang, after_send).to_string()],
             },
         ],
         start: 0,
@@ -519,6 +547,18 @@ pub fn consent_menu(lang: Lang) -> Menu {
             hint: tr(lang, t::CONSENT_BYTES).to_string(),
         }),
     }
+}
+
+/// What the consent screen shows besides the facts.
+struct Shown<'a> {
+    endpoint: &'a str,
+    host: &'a str,
+    model: &'a str,
+    /// The person came back from the page of the changes: say first
+    /// that the AI's answer was dropped ([`t::ANSWER_DROPPED_LINE`]).
+    dropped: bool,
+    /// Going back is still possible after Send ([`consent_menu_for`]).
+    back: bool,
 }
 
 /// The consent screen. `Ok(())` only when the answer was Enter alone
@@ -535,17 +575,19 @@ pub fn consent_menu(lang: Lang) -> Menu {
 fn consent(
     ui: &mut dyn Ui,
     lang: Lang,
-    endpoint: &str,
-    host: &str,
-    model: &str,
+    shown: &Shown<'_>,
     facts: &Facts,
     exact: &[u8],
 ) -> Moved<()> {
     let c = cancelled;
     heading(ui, lang, t::STEP_CONSENT).map_err(c)?;
     blank(ui).map_err(c)?;
-    consent_text(ui, lang, endpoint, host, model, facts).map_err(c)?;
-    let menu = consent_menu(lang);
+    if shown.dropped {
+        say(ui, tr(lang, t::ANSWER_DROPPED_LINE)).map_err(c)?;
+        blank(ui).map_err(c)?;
+    }
+    consent_text(ui, lang, shown.endpoint, shown.host, shown.model, facts).map_err(c)?;
+    let menu = consent_menu_for(lang, shown.back);
     let nav = Nav {
         back: true,
         prefill: "",
@@ -1034,20 +1076,6 @@ pub fn language_payload(language: Language, name: Option<&str>) -> String {
     }
 }
 
-/// The answers given before anything is sent, as the dialogue goes on
-/// with them.
-struct Before {
-    /// The name of the language `other`.
-    language_name: Option<String>,
-    /// The endpoint.
-    endpoint: String,
-    /// The API key: the one copy the front holds.
-    key: Secret,
-    model: String,
-    /// The level the person chose, when none was declared.
-    level: Option<ProtectionLevel>,
-}
-
 /// The pages before anything is sent, in order. Which page comes
 /// after which depends on the answers: the name of the language only
 /// for `other`; the endpoint only for another service (3), and there
@@ -1087,6 +1115,37 @@ struct Given {
     key_erased: bool,
     model: Option<String>,
     level: Option<ProtectionLevel>,
+    /// The person went back from the page of the changes: the AI's
+    /// answer was dropped. Said once on the consent page.
+    answer_dropped: bool,
+}
+
+/// What [`ask_before_sending`] starts with: the answers so far and the
+/// refused answers counted per page, kept over every round of sending.
+struct Asked {
+    given: Given,
+    tries: [usize; 7],
+}
+
+/// What is sent to the AI part: the answers of [`Given`] that
+/// [`ask_before_sending`] checked are there.
+struct ToSend<'a> {
+    endpoint: &'a str,
+    key: &'a Secret,
+    model: &'a str,
+}
+
+impl Given {
+    fn to_send(&self) -> Option<ToSend<'_>> {
+        match (&self.endpoint, &self.key, &self.model) {
+            (Some((endpoint, _)), Some(key), Some(model)) => Some(ToSend {
+                endpoint,
+                key,
+                model,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// Ask the questions before anything is sent to the AI part, up to and
@@ -1107,8 +1166,15 @@ struct Given {
 /// it again (going back to the endpoint before does not bring it back).
 /// A key typed in the place of one received before wipes the one
 /// before as it is taken, so the front holds one copy. Refused answers
-/// are counted per question over all its visits. Once the consent was
-/// given nothing goes back.
+/// are counted per question over all its visits.
+///
+/// `asked` holds the answers from the round before: after the person
+/// went back from the page of the changes (the facts were sent), the
+/// dialogue comes here again at the consent page (`at`), with every
+/// answer as it was, and asks every page from there on again. `back`
+/// says whether the consent page offers a way back after Send (the
+/// line under it).
+#[allow(clippy::too_many_arguments)]
 fn ask_before_sending(
     start: &Start,
     ui: &mut dyn Ui,
@@ -1116,20 +1182,22 @@ fn ask_before_sending(
     declared: Declaration,
     facts: &Facts,
     exact: &[u8],
-) -> Moved<Before> {
+    asked: &mut Asked,
+    resume: Option<Page>,
+    back: bool,
+) -> Moved<()> {
     let c = cancelled;
     let first = if start.language == Language::Other {
         Page::LanguageName
     } else {
         Page::Service
     };
-    let mut g = Given::default();
-    let mut tries = [0usize; 7];
-    let mut at = first;
+    let Asked { given: g, tries } = asked;
+    let mut at = resume.unwrap_or(first);
     // The page was reached by going back: it says again what the page
     // before it said (its step's heading), since what was said and not
     // shown was dropped.
-    let mut came_back = false;
+    let mut came_back = resume.is_some();
     loop {
         let tried = &mut tries[at.index()];
         let next = match at {
@@ -1248,7 +1316,15 @@ fn ask_before_sending(
                 let (Some((endpoint, host)), Some(model)) = (&g.endpoint, &g.model) else {
                     return Err(c(Cancelled).into());
                 };
-                match consent(ui, lang, endpoint, host, model, facts, exact) {
+                let dropped = std::mem::take(&mut g.answer_dropped);
+                let shown = Shown {
+                    endpoint,
+                    host,
+                    model,
+                    dropped,
+                    back,
+                };
+                match consent(ui, lang, &shown, facts, exact) {
                     Ok(()) => break,
                     Err(e) => Err(e),
                 }
@@ -1275,16 +1351,10 @@ fn ask_before_sending(
             Err(out) => return Err(out),
         }
     }
-    let (Some((endpoint, _)), Some(key), Some(model)) = (g.endpoint, g.key, g.model) else {
+    if g.to_send().is_none() {
         return Err(c(Cancelled).into());
-    };
-    Ok(Before {
-        language_name: g.language_name,
-        endpoint,
-        key,
-        model,
-        level: g.level,
-    })
+    }
+    Ok(())
 }
 
 /// On pages: until the AI part's next frame begins, show about once a
@@ -1347,7 +1417,7 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
             }
         },
     };
-    let mut base: Config = match &current {
+    let base: Config = match &current {
         Some(cfg) => cfg.clone(),
         None => match pezate_config::parse_for(b"", FORMAT) {
             Ok(cfg) => cfg,
@@ -1375,21 +1445,74 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     // The questions before anything is sent, one page each. On the
     // pages Esc goes back one page from every one of them but the
     // first; the line form has no way back and asks them in this
-    // order once.
-    let a = match ask_before_sending(start, ui, lang, declared, &facts, exact) {
-        Ok(a) => a,
-        Err(Left::Out(o)) => return Err(o),
-        // The first page does not go back.
-        Err(Left::Back) => return Err(Outcome::Stop(stop::CANCELLED)),
+    // order once. After the facts were sent, Esc on the page of the
+    // changes comes back here, at the consent page, with every answer
+    // as it was (while the launcher can start a new AI part).
+    let mut asked = Asked {
+        given: Given::default(),
+        tries: [0; 7],
     };
-    let Before {
-        language_name,
-        endpoint,
-        key,
-        model,
-        level,
-    } = a;
+    let mut resume = None;
+    loop {
+        let back = ui.full() && ai.can_renew();
+        match ask_before_sending(
+            start, ui, lang, declared, &facts, exact, &mut asked, resume, back,
+        ) {
+            Ok(()) => {}
+            Err(Left::Out(o)) => return Err(o),
+            // The first page does not go back.
+            Err(Left::Back) => return Err(Outcome::Stop(stop::CANCELLED)),
+        }
+        let proposal_bytes = send_and_receive(start, ui, lang, ai, &asked.given, exact)?;
+        // Whether the page of the changes goes back: asked again now,
+        // the launcher's limit may have been reached.
+        let back = ui.full() && ai.can_renew();
+        let shown = After {
+            start,
+            lang,
+            base: &base,
+            current: current.as_ref(),
+            facts: &facts,
+            back,
+        };
+        match after_answer(&shown, ui, &mut asked.given, proposal_bytes) {
+            Ok(o) => return Ok(o),
+            Err(Left::Out(o)) => return Err(o),
+            Err(Left::Back) => {
+                // Nothing of the answer is kept: the proposal, the
+                // changes and the choices were dropped with the round.
+                // The socket to this AI part is closed before the
+                // launcher starts a new one.
+                if ai.renew().is_err() {
+                    return Err(end(
+                        ui,
+                        &[tr(lang, t::RENEW_FAILED_LINE), manual],
+                        stop::AI_FAILED,
+                    ));
+                }
+                asked.given.answer_dropped = true;
+                resume = Some(Page::Consent);
+            }
+        }
+    }
+}
 
+/// Send the answers and the facts to the AI part and read its answer:
+/// the bytes of the proposal, or the end of the dialogue with the
+/// reason (a refusal, no answer, too little time left).
+fn send_and_receive(
+    start: &Start,
+    ui: &mut dyn Ui,
+    lang: Lang,
+    ai: &mut dyn AiLink,
+    g: &Given,
+    exact: &[u8],
+) -> Step<Secret> {
+    let c = cancelled;
+    let manual = tr(lang, t::MANUAL_WAY);
+    let Some(a) = g.to_send() else {
+        return Err(Outcome::Stop(stop::CANCELLED));
+    };
     // The answer may take up to ANSWER_TIMEOUT, and the front then needs
     // AFTER_ANSWER_MARGIN to check and show it and hand the bundle over.
     // With less time left in the front's budget, the setup could be cut
@@ -1406,12 +1529,12 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     // Nothing reaches the AI part before this point.
     say(ui, tr(lang, t::ASKING_LINE)).map_err(c)?;
     ui.show().map_err(c)?;
-    let language = language_payload(start.language, language_name.as_deref());
+    let language = language_payload(start.language, g.language_name.as_deref());
     let sent = ai
-        .send(frame::AI_ENDPOINT, endpoint.as_bytes())
-        .and_then(|()| ai.send(frame::AI_MODEL, model.as_bytes()))
+        .send(frame::AI_ENDPOINT, a.endpoint.as_bytes())
+        .and_then(|()| ai.send(frame::AI_MODEL, a.model.as_bytes()))
         .and_then(|()| ai.send(frame::AI_LANGUAGE, language.as_bytes()))
-        .and_then(|()| ai.send(frame::AI_KEY, key.as_ref()))
+        .and_then(|()| ai.send(frame::AI_KEY, a.key.as_ref()))
         .and_then(|()| ai.send(frame::AI_FACTS, exact))
         .and_then(|()| ai.finish_sending());
     if sent.is_ok() {
@@ -1429,8 +1552,8 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
             answer = ai.receive().ok();
         }
     }
-    let proposal_bytes = match answer {
-        Some((tag, p)) if tag == frame::AI_PROPOSAL => p,
+    match answer {
+        Some((tag, p)) if tag == frame::AI_PROPOSAL => Ok(p),
         // The AI part may have been taken over: its refusal is shown only
         // when it has the form of a fixed code, and then through ident.
         Some((tag, p)) if tag == frame::AI_REFUSED && frame::refusal_ok(p.as_ref()) => {
@@ -1443,19 +1566,62 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
             );
             // The launcher clears the screen before its last line, so the
             // code (and the HTTP status) goes to it too.
-            return Err(match frame::stop_detail(p.as_ref()) {
+            Err(match frame::stop_detail(p.as_ref()) {
                 Some(d) => Outcome::StopDetail(stop::AI_REFUSED, d),
                 None => stopped,
-            });
+            })
         }
-        _ => {
-            return Err(end(
-                ui,
-                &[tr(lang, t::AI_FAILED_LINE), manual],
-                stop::AI_FAILED,
-            ))
-        }
+        _ => Err(end(
+            ui,
+            &[tr(lang, t::AI_FAILED_LINE), manual],
+            stop::AI_FAILED,
+        )),
+    }
+}
+
+/// What [`after_answer`] works from: nothing of it comes from an AI's
+/// answer.
+struct After<'a> {
+    start: &'a Start,
+    lang: Lang,
+    /// The configuration to start from (the current file or the
+    /// defaults), before any answer of this setup is set in it.
+    base: &'a Config,
+    current: Option<&'a Config>,
+    facts: &'a Facts,
+    /// Esc goes back from the page of the changes.
+    back: bool,
+}
+
+/// From the AI part's answer to the bundle: read the proposal again,
+/// show the changes, let the person choose, check, show the difference
+/// and build the bundle. Everything made here from the answer is
+/// dropped when it returns; [`Left::Back`] when the person went back
+/// from the page of the changes (nothing of them was taken).
+fn after_answer(
+    w: &After<'_>,
+    ui: &mut dyn Ui,
+    g: &mut Given,
+    proposal_bytes: Secret,
+) -> Moved<Outcome> {
+    let c = cancelled;
+    let lang = w.lang;
+    let start = w.start;
+    let facts = w.facts;
+    let current = w.current;
+    let manual = tr(lang, t::MANUAL_WAY);
+    let Some(ToSend {
+        endpoint, model, ..
+    }) = g.to_send()
+    else {
+        return Err(Outcome::Stop(stop::CANCELLED).into());
     };
+    let (endpoint, model) = (endpoint.to_string(), model.to_string());
+    let language_name = g.language_name.clone();
+    let level = g.level;
+    // A new copy for this answer: nothing set in it is kept for the
+    // next round.
+    let mut base = w.base.clone();
 
     // The front reads the proposal again with the same strict reader:
     // the AI part may have been taken over.
@@ -1466,9 +1632,9 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     let propose = match pezate_setup_proposal::read(proposal_bytes.as_ref()) {
         Ok(Proposal::Propose(p)) => p,
         Ok(Proposal::Ask(_)) => {
-            return Err(invalid(ui, &pezate_setup_proposal::codes::BAD_KIND));
+            return Err(invalid(ui, &pezate_setup_proposal::codes::BAD_KIND).into());
         }
-        Err(e) => return Err(invalid(ui, &e)),
+        Err(e) => return Err(invalid(ui, &e).into()),
     };
     drop(proposal_bytes);
 
@@ -1488,7 +1654,7 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     let all = match pezate_setup_proposal::apply(&base, &propose.changes, &facts.inventory, FORMAT)
     {
         Ok(m) => m,
-        Err(e) => return Err(invalid(ui, &e)),
+        Err(e) => return Err(invalid(ui, &e).into()),
     };
 
     // The proposal screen: how to tell the AI's lines, the AI's summary
@@ -1525,7 +1691,7 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
         // The level the person chose shows later in the difference as a
         // line marked [LOWER]; say why, so that it is not read as the
         // AI's doing.
-        if level_line_lowered(current.as_ref(), &base) {
+        if level_line_lowered(current, &base) {
             blank(ui).map_err(c)?;
             say(ui, tr(lang, t::MARK_LEVEL_LOWER)).map_err(c)?;
         }
@@ -1537,7 +1703,12 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     if let Some((_, a)) = &own {
         items.push(all_security_item(lang, &base, a, n));
     }
-    let taken = ui.changes(&items).map_err(c)?;
+    // With `back`, Esc goes back to the consent page: nothing of this
+    // page is taken, and the answer is dropped with everything made
+    // from it here.
+    let Some(taken) = ui.changes_nav(&items, w.back).map_err(c)? else {
+        return Err(Left::Back);
+    };
     let took = |k: usize| taken.get(k).copied().unwrap_or(false);
     let mut chosen = Vec::new();
     for (k, a) in all.applied.iter().enumerate() {
@@ -1563,23 +1734,24 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     };
     let merged = match pezate_setup_proposal::apply(&base, &chosen, &facts.inventory, FORMAT) {
         Ok(m) => m,
-        Err(e) => return Err(checked(ui, e.code)),
+        Err(e) => return Err(checked(ui, e.code).into()),
     };
     // The checks pezate-config-apply runs on the same file that need no
     // file of the host: the strict [ai] rules and the diff's limit.
     if let Err(e) = pezate_config::ai::check(&merged.config.ai) {
-        return Err(checked(ui, e.code));
+        return Err(checked(ui, e.code).into());
     }
-    let diff = match pezate_config_diff::diff(current.as_ref(), &merged.config) {
+    let diff = match pezate_config_diff::diff(current, &merged.config) {
         Ok(d) => d,
-        Err(e) => return Err(checked(ui, e.code)),
+        Err(e) => return Err(checked(ui, e.code).into()),
     };
     if asked_count(&diff) > MAX_MARKED_LINES {
         return Err(end(
             ui,
             &[tr(lang, t::TOO_MANY_MARKS_LINE), manual],
             stop::TOO_MANY_MARKS,
-        ));
+        )
+        .into());
     }
     blank(ui).map_err(c)?;
     // The diff is pezate-config-diff's, the same code the root screen
@@ -1606,17 +1778,21 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
     }
 
     let base_sha = bundle::base_sha256(start.config.as_deref());
-    let b = match bundle::build(&base_sha, &merged.toml, start.language.tag(), &key) {
+    let Some(key) = g.key.as_ref() else {
+        return Err(Outcome::Stop(stop::CANCELLED).into());
+    };
+    let b = match bundle::build(&base_sha, &merged.toml, start.language.tag(), key) {
         Ok(b) => b,
         Err(e) => {
             let code = match e {
                 bundle::BundleError::TooLarge => stop::BUNDLE_TOO_LARGE,
                 bundle::BundleError::Bytes => stop::CHECK_FAILED,
             };
-            return Err(checked_code(ui, code));
+            return Err(checked_code(ui, code).into());
         }
     };
-    drop(key);
+    // The one copy of the key is wiped: it is in the bundle now.
+    drop(g.key.take());
     // Nothing is asked here, on pages or in line form: the root screen
     // asks, and the one typed `y` before anything is written is its
     // own. The pages end here and the difference, said above, is

@@ -80,10 +80,12 @@ fn main() -> ExitCode {
                 match Tty::new(hello.tty, front_end) {
                     Err(()) => Outcome::Stop(stop::PROTOCOL),
                     Ok(mut term) => {
-                        let mut ai = AiSocket {
-                            fd: hello.ai,
-                            front_end,
-                            answer_by: None,
+                        // Another descriptor of the control socket,
+                        // to ask the launcher for a new AI part; with
+                        // none, there is no way back after sending.
+                        let mut ai = match stdin.as_fd().try_clone_to_owned() {
+                            Ok(ctl) => AiSocket::with_launcher(hello.ai, front_end, ctl),
+                            Err(_) => AiSocket::new(hello.ai, front_end),
                         };
                         match pages(&term_fds, &start, front_end) {
                             // `term` stays as it is until the end: it

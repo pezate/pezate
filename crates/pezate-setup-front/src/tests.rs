@@ -160,6 +160,16 @@ struct FakeAi {
     /// How many times `answer_within` says that the answer is not
     /// there yet.
     busy: u32,
+    /// How many new AI parts the launcher would start (`renew`).
+    renews: usize,
+    /// The answers of the new AI parts, in order.
+    later: Vec<([u8; 4], Vec<u8>)>,
+    /// What each new AI part's `answer_within` starts with (`busy`).
+    later_busy: u32,
+    /// The frames sent to each AI part that was replaced, in order.
+    rounds: Vec<Vec<([u8; 4], Vec<u8>)>>,
+    /// `renew` fails (the launcher gave no socket).
+    renew_fails: bool,
 }
 
 impl FakeAi {
@@ -204,6 +214,30 @@ impl AiLink for FakeAi {
         let ready = self.busy == 0;
         self.busy = self.busy.saturating_sub(1);
         ready
+    }
+
+    fn can_renew(&self) -> bool {
+        self.renews > 0
+    }
+
+    fn renew(&mut self) -> Result<(), ()> {
+        assert!(self.renews > 0, "renew without a way back");
+        // The old AI part was asked and answered: its socket closes
+        // now, and nothing of it is read any more.
+        assert!(self.finished, "renewed before the request was sent");
+        self.renews -= 1;
+        self.rounds.push(std::mem::take(&mut self.sent));
+        self.before.clear();
+        self.answer = None;
+        if self.renew_fails {
+            return Err(());
+        }
+        self.finished = false;
+        if !self.later.is_empty() {
+            self.answer = Some(self.later.remove(0));
+        }
+        self.busy = self.later_busy;
+        Ok(())
     }
 
     fn receive(&mut self) -> Result<([u8; 4], Secret), FrameError> {
@@ -1387,10 +1421,19 @@ fn tags_and_limits_agree_with_the_launcher_and_the_ai_part() {
         (frame::NO_CONFIG, ctl::NO_CONFIG),
         (frame::BUNDLE, ctl::BUNDLE),
         (frame::STOP, ctl::STOP),
+        (frame::AI_AGAIN, ctl::AI_AGAIN),
+        (frame::AI_SOCKET, ctl::AI_SOCKET),
     ] {
         assert_eq!(ours, theirs);
         assert_eq!(frame::limit(ours), ctl::limit(theirs));
     }
+    // The front stops asking for a new AI part where the launcher
+    // stops starting one, and waits longer than the launcher takes.
+    assert_eq!(crate::AI_RENEW_MAX, pezate_setup_root::AI_RENEW_MAX);
+    assert!(
+        crate::AI_RENEW_WAIT
+            > pezate_setup_root::REAP_TIMEOUT + pezate_setup_root::DUMPABLE_TIMEOUT
+    );
     for (ours, theirs) in [
         (frame::AI_ENDPOINT, ai::ENDPOINT),
         (frame::AI_MODEL, ai::MODEL),
@@ -1451,11 +1494,10 @@ fn hello_is_received_with_its_two_descriptors_then_the_facts_and_config() {
     let mut one = [0u8; 1];
     rustix::io::read(&tty_b, &mut one).unwrap();
     assert_eq!(&one, b"t");
-    let mut ai = real::AiSocket {
-        fd: hello.ai,
-        front_end: std::time::Instant::now() + std::time::Duration::from_secs(30),
-        answer_by: None,
-    };
+    let mut ai = real::AiSocket::new(
+        hello.ai,
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
     ai.send(frame::AI_MODEL, b"m").unwrap();
     ai.finish_sending().unwrap();
     let mut got = Vec::new();
@@ -1991,6 +2033,137 @@ fn env_ok_takes_path_and_term_only() {
     ] {
         assert!(!real::env_ok(&v(bad)), "{bad:?}");
     }
+}
+
+/// The launcher's answer to `AINW`, as its own code sends it: exactly
+/// one descriptor, a socket, close-on-exec. No descriptor, two, or one
+/// that is not a socket, is refused.
+#[test]
+fn the_socket_to_a_new_ai_part_is_received_with_one_descriptor() {
+    use pezate_setup_root::ctl;
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+    let pair = || {
+        let (a, b) = UnixStream::pair().unwrap();
+        (OwnedFd::from(a), OwnedFd::from(b))
+    };
+    let soon = || std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let (root, front) = pair();
+    let (ai_front, ai_other) = pair();
+    pezate_setup_root::real::send_ai_socket(&root, &ai_front).unwrap();
+    drop(ai_front);
+    let got = real::receive_ai_socket(front.as_fd(), soon()).unwrap();
+    let fl = rustix::io::fcntl_getfd(&got).unwrap();
+    assert!(fl.contains(rustix::io::FdFlags::CLOEXEC));
+    rustix::io::write(&got, b"x").unwrap();
+    let mut one = [0u8; 1];
+    rustix::io::read(&ai_other, &mut one).unwrap();
+    assert_eq!(&one, b"x");
+    // Without a descriptor, with two, with one that is not a socket.
+    let null = OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+    let (x, _) = pair();
+    let (y, _) = pair();
+    let cases: Vec<Vec<std::os::fd::BorrowedFd<'_>>> =
+        vec![vec![], vec![x.as_fd(), y.as_fd()], vec![null.as_fd()]];
+    for fds in cases {
+        let (root, front) = pair();
+        let msg = ctl::header(ctl::AI_SOCKET, 0).unwrap();
+        let mut space = [0u8; rustix::cmsg_space!(ScmRights(2))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        if !fds.is_empty() {
+            assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        }
+        rustix::net::sendmsg(
+            &root,
+            &[std::io::IoSlice::new(&msg)],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        )
+        .unwrap();
+        assert_eq!(
+            real::receive_ai_socket(front.as_fd(), soon()).unwrap_err(),
+            FrameError::Protocol,
+            "{}",
+            fds.len()
+        );
+    }
+    // Another frame in its place is refused; nothing comes: the wait
+    // ends at the deadline.
+    let (root, front) = pair();
+    let mut w = std::fs::File::from(root.try_clone().unwrap());
+    ctl::write_frame(&mut w, ctl::FACTS, b"x").unwrap();
+    assert!(real::receive_ai_socket(front.as_fd(), soon()).is_err());
+    let (_root, front) = pair();
+    let now = std::time::Instant::now();
+    assert!(
+        real::receive_ai_socket(front.as_fd(), now + std::time::Duration::from_millis(50)).is_err()
+    );
+}
+
+/// `renew` closes the socket to the old AI part first (it reads the end
+/// of the stream), asks the launcher with `AINW` on the control socket,
+/// and then sends on the socket the launcher gave. At most
+/// `AI_RENEW_MAX` times; after that nothing is asked.
+#[test]
+fn renew_closes_the_old_ai_socket_and_takes_the_new_one() {
+    use pezate_setup_root::ctl;
+    let pair = || {
+        let (a, b) = UnixStream::pair().unwrap();
+        (OwnedFd::from(a), OwnedFd::from(b))
+    };
+    let (ai_front, ai_old) = pair();
+    let (root, ctl_front) = pair();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut ai = real::AiSocket::with_launcher(ai_front, end, ctl_front);
+    assert!(ai.can_renew());
+    let launcher = std::thread::spawn(move || {
+        let mut others = Vec::new();
+        for _ in 0..crate::AI_RENEW_MAX {
+            let mut r = std::fs::File::from(root.try_clone().unwrap());
+            let (tag, p) = ctl::read_frame(&mut r, &[ctl::AI_AGAIN]).unwrap();
+            assert_eq!(tag, ctl::AI_AGAIN);
+            assert!(p.as_ref().is_empty());
+            let (new_front, new_other) = pair();
+            pezate_setup_root::real::send_ai_socket(&root, &new_front).unwrap();
+            others.push(new_other);
+        }
+        (root, others)
+    });
+    ai.send(frame::AI_MODEL, b"m").unwrap();
+    ai.finish_sending().unwrap();
+    ai.renew().unwrap();
+    // The old AI part's socket was closed: it reads its request and
+    // then the end of the stream.
+    let mut got = Vec::new();
+    std::io::Read::read_to_end(&mut std::fs::File::from(ai_old), &mut got).unwrap();
+    assert_eq!(got, b"AMOD\0\0\0\x01m");
+    assert!(ai.answer_by.is_none());
+    ai.send(frame::AI_MODEL, b"n").unwrap();
+    ai.finish_sending().unwrap();
+    for _ in 1..crate::AI_RENEW_MAX {
+        assert!(ai.can_renew());
+        ai.renew().unwrap();
+    }
+    let (root, others) = launcher.join().unwrap();
+    let mut got = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::fs::File::from(others[0].try_clone().unwrap()),
+        &mut got,
+    )
+    .unwrap();
+    assert_eq!(got, b"AMOD\0\0\0\x01n");
+    // The limit: no more, and nothing more goes to the launcher.
+    assert!(!ai.can_renew());
+    assert!(ai.renew().is_err());
+    rustix::net::shutdown(&root, rustix::net::Shutdown::Write).unwrap();
+    drop(ai);
+    let mut rest = Vec::new();
+    std::io::Read::read_to_end(&mut std::fs::File::from(root), &mut rest).unwrap();
+    assert!(rest.is_empty(), "{rest:?}");
+    // Without a launcher there is no way to ask.
+    let (a, _b) = pair();
+    let mut alone = real::AiSocket::new(a, end);
+    assert!(!alone.can_renew());
+    assert!(alone.renew().is_err());
 }
 
 #[test]
@@ -3549,11 +3722,10 @@ fn a_second_retry_notice_is_not_an_answer() {
 #[test]
 fn the_real_socket_waits_for_the_answer_until_the_first_end() {
     let (a, b) = UnixStream::pair().unwrap();
-    let mut ai = real::AiSocket {
-        fd: OwnedFd::from(a),
-        front_end: std::time::Instant::now() + std::time::Duration::from_secs(30),
-        answer_by: None,
-    };
+    let mut ai = real::AiSocket::new(
+        OwnedFd::from(a),
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
     let mut w = b;
     frame::write_frame(&mut w, frame::AI_RETRY, b"").unwrap();
     frame::write_frame(&mut w, frame::AI_REFUSED, b"proposal_not_json").unwrap();
@@ -5065,5 +5237,362 @@ mod pages {
         let r = run(vec![ty(key::F1)]);
         let text = r.term.borrow().plain();
         assert!(text.contains("The AI service that pezate asks"), "{text}");
+    }
+
+    // -------------------------------------------- back after sending
+
+    /// A second answer, other than [`PROPOSAL`]: one change only.
+    const PROPOSAL_B: &str = r#"{"schema":"pezate-setup-proposal/1","kind":"propose","changes":[{"field":"healthcheck.settle","op":"set","value":300,"reason":"Five minutes."}],"summary":"Settle for five minutes."}"#;
+
+    /// An AI link whose launcher starts up to `renews` new AI parts,
+    /// the first answering [`PROPOSAL`] and the new ones `later`.
+    fn renewing(renews: usize, later: &[&str]) -> FakeAi {
+        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        ai.renews = renews;
+        ai.later = later
+            .iter()
+            .map(|p| (frame::AI_PROPOSAL, p.as_bytes().to_vec()))
+            .collect();
+        ai
+    }
+
+    fn run_renewing(ai: FakeAi, script: Vec<Step>) -> Ran {
+        run_with(Language::En, SMALLEST, ai, script)
+    }
+
+    fn sent_of(frames: &[([u8; 4], Vec<u8>)], tag: [u8; 4]) -> Vec<Vec<u8>> {
+        frames
+            .iter()
+            .filter(|(t, _)| *t == tag)
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+
+    fn bare(x: &str) -> String {
+        x.replace('|', "").split_whitespace().collect()
+    }
+
+    /// Esc on the page of the changes, after the facts were sent, goes
+    /// back to the consent page: the AI's answer is dropped, the page
+    /// says so and starts on "Do not send", a new AI part is asked for
+    /// and, after Send, gets the same request; only its answer goes
+    /// into the bundle.
+    #[test]
+    fn esc_after_sending_drops_the_answer_and_asks_a_new_ai_part() {
+        let script = [to_consent(), send(), vec![esc()], send(), take_all()].concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL_B]), script);
+        // One new AI part; the old one got the request once, the new one
+        // the same bytes again.
+        assert_eq!(r.ai.rounds.len(), 1);
+        let straight = run(whole());
+        assert_eq!(r.ai.rounds[0], straight.ai.sent);
+        assert_eq!(r.ai.sent, straight.ai.sent);
+        // The bundle is the one of the second answer alone.
+        let b = run_sized(Language::En, SMALLEST, PROPOSAL_B, whole());
+        assert_eq!(
+            bundle_of(&r.outcome).as_ref(),
+            bundle_of(&b.outcome).as_ref()
+        );
+        assert!(!contains(bundle_of(&r.outcome).as_ref(), b"nginx.service"));
+        let all = r.term.borrow().plain();
+        // The first consent page says that going back stays possible.
+        let first = &all[..all.find("Change 1 of 4").unwrap()];
+        assert!(
+            bare(first).contains(&bare(t::CONSENT_BACK_AGAIN)),
+            "{first}"
+        );
+        assert!(!first.contains(t::ANSWER_DROPPED_LINE), "{first}");
+        // The page of the changes offers Esc Back.
+        let changes = last_page_with(&all, "Change 1 of 4");
+        assert!(changes.contains(st::KEYS_CHECKS_BACK), "{changes}");
+        // The consent page again: the line, then "Do not send" first.
+        let again = &all[all.find("Change 1 of 4").unwrap()..];
+        let again = &again[..again.find("Change 1 of 2").unwrap()];
+        assert!(
+            bare(again).contains(&bare(t::ANSWER_DROPPED_LINE)),
+            "{again}"
+        );
+        let on = |x: &str| again.find(x).unwrap_or_else(|| panic!("{x}: {again}"));
+        assert!(on("> (*) Do not send") < on("> (*) Send"), "{again}");
+        assert!(!r.term.borrow().plain().contains(st::STOP_QUESTION));
+    }
+
+    /// Back at the consent page, the consent is asked again: Enter
+    /// alone there ("Do not send") sends nothing to the new AI part and
+    /// stops as declined. What was chosen on the page of the changes
+    /// before going back is not kept: every box is checked again.
+    #[test]
+    fn the_consent_is_asked_again_and_no_choice_of_the_old_answer_is_kept() {
+        let script = [to_consent(), send(), vec![esc()], pick(0)].concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL]), script);
+        stopped_with(&r, stop::DECLINED);
+        assert_eq!(r.ai.rounds.len(), 1);
+        assert!(r.ai.sent.is_empty(), "nothing went to the new AI part");
+        // The last box unchecked, then Esc; the same answer again, all
+        // taken: the bundle of a straight run.
+        let script = [
+            to_consent(),
+            send(),
+            vec![ty(key::END), ty(b" "), esc()],
+            send(),
+            take_all(),
+        ]
+        .concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL]), script);
+        let straight = run(whole());
+        assert_eq!(
+            bundle_of(&r.outcome).as_ref(),
+            bundle_of(&straight.outcome).as_ref()
+        );
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind("answer was dropped").unwrap()..];
+        assert!(!last.contains("[ ] Change"), "{last}");
+    }
+
+    /// After sending, Esc goes on back from the consent page as before
+    /// it: a model changed there is the one the new AI part gets and the
+    /// one written; the old one is in neither.
+    #[test]
+    fn going_further_back_after_sending_asks_every_page_again() {
+        let script = [
+            to_consent(),
+            send(),
+            // The changes, the consent, the level: back to the model.
+            vec![esc(), esc(), esc()],
+            vec![ty(key::END), ty(key::BACKSPACE), ty(b"9"), ty(key::ENTER)],
+            vec![ty(key::END), ty(key::ENTER)],
+            send(),
+            take_all(),
+        ]
+        .concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL]), script);
+        let b = bundle_of(&r.outcome);
+        assert_eq!(
+            sent_of(&r.ai.rounds[0], frame::AI_MODEL),
+            [MODEL.as_bytes()]
+        );
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_MODEL), [b"test-model-9"]);
+        assert!(contains(b.as_ref(), b"test-model-9"));
+        assert!(!contains(b.as_ref(), MODEL.as_bytes()));
+    }
+
+    /// After sending, an endpoint changed by one character wipes the key
+    /// and says so: Enter alone then stops without the AI, and nothing
+    /// goes to the new AI part. A new key is the only one the new AI part
+    /// and the bundle get. Another service drops the key, the endpoint
+    /// and the model.
+    #[test]
+    fn after_sending_a_changed_endpoint_or_service_erases_the_key() {
+        // The changes, the consent, the level, the model, the key: back
+        // to the endpoint.
+        let to_endpoint = [
+            to_consent(),
+            send(),
+            vec![esc(), esc(), esc(), esc(), esc()],
+        ]
+        .concat();
+        let changed = [
+            to_endpoint.clone(),
+            vec![ty(key::BACKSPACE), ty(b"2"), ty(key::ENTER)],
+        ]
+        .concat();
+        let r = run_renewing(
+            renewing(3, &[PROPOSAL]),
+            [changed.clone(), vec![ty(key::ENTER)]].concat(),
+        );
+        stopped_with(&r, stop::NO_KEY);
+        assert!(r.ai.sent.is_empty());
+        let page = last_page_with(&r.term.borrow().plain(), "AI API key");
+        assert!(bare(&page).contains(&bare(t::KEY_ERASED_LINE)), "{page}");
+        assert!(!page.contains(t::KEY_KEPT_LINE), "{page}");
+        // A new key: the new AI part gets it and the changed endpoint.
+        let second = "sk-test-second-key-after-sending";
+        let r = run_renewing(
+            renewing(3, &[PROPOSAL]),
+            [
+                changed,
+                field(second),
+                vec![ty(key::END), ty(key::ENTER)],
+                vec![ty(key::END), ty(key::ENTER)],
+                send(),
+                take_all(),
+            ]
+            .concat(),
+        );
+        let b = bundle_of(&r.outcome);
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), second.as_bytes());
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_KEY), [second.as_bytes()]);
+        assert_eq!(
+            sent_of(&r.ai.sent, frame::AI_ENDPOINT),
+            [b"https://ai.example.invalid/v2"]
+        );
+        assert!(!contains(&r.ai.wire(), KEY.as_bytes()));
+        assert!(!contains(b.as_ref(), KEY.as_bytes()));
+        // Another service (OpenAI): no key kept, the model asked again.
+        let openai_key = "sk-test-openai-key-after-sending";
+        let r = run_renewing(
+            renewing(3, &[PROPOSAL]),
+            [
+                to_endpoint,
+                vec![esc()],
+                vec![ty(key::END), ty(key::UP), ty(key::UP), ty(key::ENTER)],
+                field(openai_key),
+                field("gpt-test-model"),
+                vec![ty(key::END), ty(key::ENTER)],
+                send(),
+                take_all(),
+            ]
+            .concat(),
+        );
+        let b = bundle_of(&r.outcome);
+        let all = r.term.borrow().plain();
+        let key_page = last_page_with(&all, "API key for OpenAI");
+        assert!(!key_page.contains(t::KEY_KEPT_LINE), "{key_page}");
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_KEY), [openai_key.as_bytes()]);
+        assert_eq!(
+            sent_of(&r.ai.sent, frame::AI_ENDPOINT),
+            [crate::OPENAI_ENDPOINT.as_bytes()]
+        );
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_MODEL), [b"gpt-test-model"]);
+        assert!(!contains(&r.ai.wire(), KEY.as_bytes()));
+        assert!(!contains(b.as_ref(), KEY.as_bytes()));
+        assert!(!contains(b.as_ref(), MODEL.as_bytes()));
+    }
+
+    /// While the new AI part works, Esc does nothing, as for the first.
+    #[test]
+    fn esc_does_nothing_while_the_new_ai_part_works() {
+        let hour = || Step::Idle(std::time::Duration::from_secs(3600));
+        let mut ai = renewing(3, &[PROPOSAL]);
+        ai.later_busy = 3;
+        let escs = vec![
+            Step::Fast(b"\x1b".to_vec()),
+            Step::Fast(b"\x1b".to_vec()),
+            hour(),
+        ];
+        let script = [to_consent(), send(), vec![esc()], send(), escs, take_all()].concat();
+        let r = run_renewing(ai, script);
+        bundle_of(&r.outcome);
+        assert_eq!(r.ai.rounds.len(), 1);
+        let all = r.term.borrow().plain();
+        assert!(!all.contains(st::STOP_QUESTION), "{all}");
+        assert!(all.contains("Waiting for the AI service: 0:00"), "{all}");
+    }
+
+    /// When the launcher may start no more AI parts, the consent page
+    /// says that there is no way back after Send, and Esc on the page
+    /// of the changes asks before stopping, as before.
+    #[test]
+    fn at_the_limit_there_is_no_way_back_after_sending() {
+        let script = [
+            to_consent(),
+            send(),
+            vec![esc()],
+            send(),
+            vec![esc(), ty(key::ENTER)],
+            take_all(),
+        ]
+        .concat();
+        let r = run_renewing(renewing(1, &[PROPOSAL]), script);
+        bundle_of(&r.outcome);
+        assert_eq!(r.ai.rounds.len(), 1);
+        let all = r.term.borrow().plain();
+        let second = &all[all.find("answer was dropped").unwrap()..];
+        assert!(bare(second).contains(&bare(t::CONSENT_NO_BACK)), "{second}");
+        assert!(
+            !bare(second).contains(&bare(t::CONSENT_BACK_AGAIN)),
+            "{second}"
+        );
+        let changes = &second[second.find("Change 1 of 4").unwrap()..];
+        assert!(changes.contains(st::KEYS_CHECKS), "{changes}");
+        assert!(!changes.contains(st::KEYS_CHECKS_BACK), "{changes}");
+        assert!(
+            bare(changes).contains(&bare(t::STOP_AFTER_SENT)),
+            "{changes}"
+        );
+        assert!(changes.contains(st::STOP_QUESTION), "{changes}");
+        // With no launcher to ask (the fakes before), the same.
+        let r = run(whole());
+        let all = r.term.borrow().plain();
+        assert!(bare(&all).contains(&bare(t::CONSENT_NO_BACK)));
+        assert!(!all.contains(st::KEYS_CHECKS_BACK));
+    }
+
+    /// When the launcher gives no new AI part, the setup ends with a
+    /// line that says so and the terminal is as it was.
+    #[test]
+    fn no_new_ai_part_ends_the_setup() {
+        let mut ai = renewing(3, &[PROPOSAL]);
+        ai.renew_fails = true;
+        let idle = Step::Idle(std::time::Duration::from_secs(1));
+        let r = run_renewing(ai, [to_consent(), send(), vec![esc(), idle]].concat());
+        stopped_with(&r, stop::AI_FAILED);
+        assert_eq!(r.term.borrow().mode, COOKED);
+        let after = r.term.borrow().after_leaving();
+        assert!(
+            bare(&after).contains(&bare(t::RENEW_FAILED_LINE)),
+            "{after}"
+        );
+        assert!(r.ai.sent.is_empty());
+    }
+
+    /// The line form never goes back after sending and never asks for
+    /// a new AI part.
+    #[test]
+    fn the_line_form_does_not_renew() {
+        let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+        let mut ai = renewing(3, &[PROPOSAL_B]);
+        let lines = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        bundle_of(&lines);
+        assert!(ai.rounds.is_empty());
+        assert!(!term.out.contains(t::CONSENT_BACK_AGAIN));
+    }
+
+    /// The new texts of going back after sending, in English and in
+    /// Japanese; the other tables hold the English text.
+    #[test]
+    fn the_texts_of_going_back_after_sending_are_exact() {
+        let cases = [
+            (
+                t::CONSENT_BACK_AGAIN,
+                "You can still go back after this; the AI service's answer is then dropped.",
+                "\u{9001}\u{3063}\u{305f}\u{5f8c}\u{3082}\u{623b}\u{308c}\u{307e}\u{3059}\u{3002}\u{305d}\u{306e}\u{3068}\u{304d}\u{306f} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{3092}\u{6368}\u{3066}\u{307e}\u{3059}\u{3002}",
+            ),
+            (
+                t::ANSWER_DROPPED_LINE,
+                "The AI service's answer was dropped. To get a new one, choose Send: the facts \
+                 are sent again.",
+                "AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6368}\u{3066}\u{307e}\u{3057}\u{305f}\u{3002}\u{65b0}\u{3057}\u{3044}\u{7b54}\u{3048}\u{3092}\u{5f97}\u{308b}\u{306b}\u{306f}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3073}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308a}\u{307e}\u{3059}\u{3002}",
+            ),
+            (
+                t::RENEW_FAILED_LINE,
+                "A new AI part could not be started. Nothing was written.",
+                "\u{65b0}\u{3057}\u{3044} AI \u{306e}\u{90e8}\u{5206}\u{3092}\u{8d77}\u{52d5}\u{3067}\u{304d}\u{307e}\u{305b}\u{3093}\u{3067}\u{3057}\u{305f}\u{3002}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{3093}\u{3067}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}",
+            ),
+        ];
+        for (text, en, ja) in cases {
+            assert_eq!(text, en);
+            assert_eq!(t::tr(Lang::Ja, text), ja);
+            assert_eq!(t::tr(Lang::De, text), en);
+        }
+        let menu = flow::consent_menu_for(Lang::Ja, true);
+        let sending = menu.choices.iter().find(|c| c.answer == "y").unwrap();
+        assert_eq!(
+            sending.detail,
+            [t::tr(Lang::Ja, t::CONSENT_BACK_AGAIN).to_string()]
+        );
+        // In Japanese on the pages: the line and the hints.
+        let script = [to_consent(), send(), vec![esc(), ty(key::END)]].concat();
+        let r = run_with(Language::Ja, SMALLEST, renewing(3, &[PROPOSAL]), script);
+        let all = r.term.borrow().plain();
+        assert!(
+            bare(&all).contains(&bare(t::tr(Lang::Ja, t::ANSWER_DROPPED_LINE))),
+            "{all}"
+        );
+        assert!(
+            all.contains(st::tr(Lang::Ja, st::KEYS_CHECKS_BACK)),
+            "{all}"
+        );
     }
 }

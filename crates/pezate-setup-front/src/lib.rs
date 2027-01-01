@@ -123,7 +123,15 @@
 //! key is shown only as one `*` for each character, Esc goes back one
 //! page until the facts are sent (steps 3 to 6; answers kept, the
 //! answers that depend on a changed one dropped, the key wiped when the
-//! service or the endpoint changes), and before the bundle is sent the pages end
+//! service or the endpoint changes). On the page of the changes (step
+//! 8), Esc goes back to the consent page, at most [`AI_RENEW_MAX`]
+//! times: the AI part's answer and everything made from it are
+//! dropped, the front closes its socket to that AI part and sends
+//! `AINW` ([`frame::AI_AGAIN`]) to the launcher, which stops that AI
+//! part, starts a new one and hands over the socket to it in `AISK`
+//! ([`frame::AI_SOCKET`], [`real::receive_ai_socket`]); the consent is
+//! asked again from "Do not send", and Send sends the request of step 7
+//! again, to the new AI part. Before the bundle is sent the pages end
 //! and the difference is written in line form, with no question: the
 //! one typed `y` before anything is written is the root writer's.
 //! Stopping (Ctrl-C) sends `STOP cancelled`.
@@ -180,6 +188,20 @@ pub const ANTHROPIC_ENDPOINT: &str = "https://api.anthropic.com/v1";
 /// typed at the model's question. The one place to change it; it passes
 /// `pezate_config::ai::model_name_ok` like a typed name.
 pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+
+/// How many times the front may ask the launcher for a new AI part
+/// ([`frame::AI_AGAIN`]): each time the person goes back from the page
+/// of the changes, the facts and the key are sent once more. The same
+/// number as the launcher's own limit
+/// (`pezate_setup_root::AI_RENEW_MAX`), which refuses one more.
+pub const AI_RENEW_MAX: usize = 3;
+
+/// The longest wait for the launcher's [`frame::AI_SOCKET`] after
+/// [`frame::AI_AGAIN`] (and never past [`FRONT_DEADLINE`]): it stops
+/// the old AI part, waits for it, starts the new one and checks it
+/// (`pezate_setup_root::REAP_TIMEOUT` and
+/// `pezate_setup_root::DUMPABLE_TIMEOUT`, 15 seconds in all).
+pub const AI_RENEW_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The front's own end, counted from its start: no read of the
 /// terminal or of the AI part's answer waits past it. Inside the
