@@ -360,6 +360,22 @@ pub const BACK_GO: &str = "Go back";
 /// ([`crate::AI_RENEW_WAIT`]).
 pub const RENEW_STARTING_LINE: &str = "Starting a new AI part. This can take up to 15 seconds.";
 
+/// On the `! ` line of the key's page after the AI service refused the
+/// key, `{status}` the HTTP status (401 or 403).
+pub const KEY_REFUSED_LINE: &str = "The AI service refused the API key (HTTP {status}). It may \
+     be incomplete, mistyped or revoked, or belong to another service. The key was erased and \
+     nothing was written.";
+/// The key's field after a refusal.
+pub const KEY_AGAIN_PROMPT: &str = "Type the API key again (shown as * while you type). If you \
+     chose the wrong service, press Esc to go back.";
+/// On the `! ` line when Enter was pressed there with no key typed.
+pub const KEY_AGAIN_EMPTY: &str =
+    "No key was typed. Type the API key, or press Ctrl-C to stop the setup.";
+/// On the consent page after a key was typed again (in place of
+/// [`ANSWER_DROPPED_LINE`]).
+pub const CONSENT_AFTER_REFUSED: &str = "The facts were sent once, and the AI service refused \
+     the key. Choose Send to send them again with the new key.";
+
 /// Above the key's field when a key was typed before and the person
 /// came back to it: Enter alone keeps that key (where it would stop the
 /// setup the first time).
@@ -414,6 +430,10 @@ pub const PAGES_ONLY: &[&str] = &[
     BACK_STAY,
     BACK_GO,
     RENEW_STARTING_LINE,
+    KEY_REFUSED_LINE,
+    KEY_AGAIN_PROMPT,
+    KEY_AGAIN_EMPTY,
+    CONSENT_AFTER_REFUSED,
     KEY_KEPT_LINE,
     KEY_ERASED_LINE,
     STOP_AFTER_SENT,
@@ -708,6 +728,10 @@ pub const ALL: &[&str] = &[
     BACK_STAY,
     BACK_GO,
     RENEW_STARTING_LINE,
+    KEY_REFUSED_LINE,
+    KEY_AGAIN_PROMPT,
+    KEY_AGAIN_EMPTY,
+    CONSENT_AFTER_REFUSED,
     KEY_KEPT_LINE,
     KEY_ERASED_LINE,
     STOP_AFTER_SENT,
@@ -839,6 +863,10 @@ pub const KEYED: &[(&str, &str)] = &[
     ("front.back_stay", BACK_STAY),
     ("front.back_go", BACK_GO),
     ("front.renew_starting", RENEW_STARTING_LINE),
+    ("front.key_refused", KEY_REFUSED_LINE),
+    ("front.key_again", KEY_AGAIN_PROMPT),
+    ("front.key_again_empty", KEY_AGAIN_EMPTY),
+    ("front.consent_after_refused", CONSENT_AFTER_REFUSED),
     ("front.key_kept", KEY_KEPT_LINE),
     ("front.key_erased", KEY_ERASED_LINE),
     ("front.stop_after_sent", STOP_AFTER_SENT),

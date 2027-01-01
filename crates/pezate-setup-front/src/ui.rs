@@ -174,6 +174,20 @@ pub trait Ui {
         let _ = back;
         self.secret(prompt, max).map(Some)
     }
+
+    /// [`Ui::secret_nav`] with `note` under the field (after `! `) until
+    /// something is typed: why the page is asked again. The line form
+    /// asks as [`Ui::secret_nav`] does.
+    fn secret_noted(
+        &mut self,
+        prompt: &str,
+        max: usize,
+        back: bool,
+        note: Option<&str>,
+    ) -> Result<Option<Secret>, Cancelled> {
+        let _ = note;
+        self.secret_nav(prompt, max, back)
+    }
     /// Show the changes and give, for each, whether it is taken.
     fn changes(&mut self, items: &[ChangeItem]) -> Result<Vec<bool>, Cancelled>;
     /// [`Ui::changes`] on a page that may be left by going back one

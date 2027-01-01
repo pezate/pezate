@@ -431,10 +431,24 @@ impl<D: Device> Ui for FullUi<D> {
         max: usize,
         back: bool,
     ) -> Result<Option<Secret>, Cancelled> {
+        self.secret_noted(prompt, max, back, None)
+    }
+
+    /// [`FullUi::secret_nav`]; `note`, when given, is the line under
+    /// the field in place of what was said since the page was asked
+    /// before.
+    fn secret_noted(
+        &mut self,
+        prompt: &str,
+        max: usize,
+        back: bool,
+        note: Option<&str>,
+    ) -> Result<Option<Secret>, Cancelled> {
         if !self.form.is_full() {
             return Err(Cancelled);
         }
-        let (page, note) = self.page(prompt, Some(prompt), true);
+        let (page, said) = self.page(prompt, Some(prompt), true);
+        let note = note.map(str::to_string).or(said);
         let mut sink = SecretSink {
             buf: Secret::zeroed(max + 1),
             len: 0,

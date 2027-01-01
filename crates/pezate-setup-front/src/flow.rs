@@ -466,6 +466,41 @@ fn read_key(
     .into())
 }
 
+/// The key's page after the AI service refused the key (HTTP `status`):
+/// the field starts empty, the reason is on its `! ` line, and Enter
+/// alone stays on the page (it neither stops nor goes on: no key is
+/// kept); Ctrl-C stops and Esc goes back one page. A key that is not
+/// of the form is refused and counted as on the first visit.
+fn read_key_again(ui: &mut dyn Ui, lang: Lang, status: &str, tries: &mut usize) -> Moved<Secret> {
+    let prompt = tr(lang, t::KEY_AGAIN_PROMPT);
+    let mut note = Some(fill(lang, t::KEY_REFUSED_LINE, &[("status", status)]));
+    while *tries < TRIES {
+        let typed = ui
+            .secret_noted(prompt, KEY_MAX, true, note.as_deref())
+            .map_err(cancelled)?;
+        let Some(key) = typed else {
+            return Err(Left::Back);
+        };
+        if key.is_empty() {
+            note = Some(tr(lang, t::KEY_AGAIN_EMPTY).to_string());
+            continue;
+        }
+        if key.len() <= KEY_MAX && key.as_ref().iter().all(|b| (0x21..=0x7e).contains(b)) {
+            return Ok(key);
+        }
+        drop(key);
+        *tries += 1;
+        note = None;
+        say(ui, tr(lang, t::KEY_BAD)).map_err(cancelled)?;
+    }
+    Err(end(
+        ui,
+        &[tr(lang, t::TOO_MANY_TRIES_LINE), tr(lang, t::MANUAL_WAY)],
+        stop::TOO_MANY_TRIES,
+    )
+    .into())
+}
+
 /// What the consent screen says: where the facts go and what is sent.
 fn consent_text(
     ui: &mut dyn Ui,
@@ -571,6 +606,10 @@ struct Shown<'a> {
     /// The person came back from the page of the changes: say first
     /// that the AI's answer was dropped ([`t::ANSWER_DROPPED_LINE`]).
     dropped: bool,
+    /// A key was typed again after the AI service refused the one
+    /// before: say first that the facts were sent once and that Send
+    /// sends them again ([`t::CONSENT_AFTER_REFUSED`]).
+    refused: bool,
     /// What the line under Send says ([`consent_menu_for`]).
     after: AfterSend,
 }
@@ -596,7 +635,10 @@ fn consent(
     let c = cancelled;
     heading(ui, lang, t::STEP_CONSENT).map_err(c)?;
     blank(ui).map_err(c)?;
-    if shown.dropped {
+    if shown.refused {
+        say(ui, tr(lang, t::CONSENT_AFTER_REFUSED)).map_err(c)?;
+        blank(ui).map_err(c)?;
+    } else if shown.dropped {
         say(ui, tr(lang, t::ANSWER_DROPPED_LINE)).map_err(c)?;
         blank(ui).map_err(c)?;
     }
@@ -1132,6 +1174,12 @@ struct Given {
     /// The person went back from the page of the changes: the AI's
     /// answer was dropped. Said once on the consent page.
     answer_dropped: bool,
+    /// The AI service refused the key (the HTTP status): the key's page
+    /// asks for it again ([`read_key_again`]) until one is typed.
+    key_refused: Option<String>,
+    /// A key was typed again after a refusal: said once on the consent
+    /// page ([`t::CONSENT_AFTER_REFUSED`]).
+    refused_sent: bool,
 }
 
 /// What [`ask_before_sending`] starts with: the answers so far and the
@@ -1285,25 +1333,39 @@ fn ask_before_sending(
                     heading(ui, lang, t::STEP_SERVICE).map_err(c)?;
                     blank(ui).map_err(c)?;
                 }
-                if g.key_erased {
-                    say(ui, tr(lang, t::KEY_ERASED_LINE)).map_err(c)?;
-                    blank(ui).map_err(c)?;
-                } else if g.key.is_some() {
-                    say(ui, tr(lang, t::KEY_KEPT_LINE)).map_err(c)?;
-                    blank(ui).map_err(c)?;
-                }
-                let prompt = tr(lang, service.key_prompt());
-                read_key(ui, lang, prompt, g.key.is_some(), tried).and_then(|typed| {
-                    if let Some(k) = typed {
-                        // The key before is wiped first: one copy.
+                if let Some(status) = g.key_refused.clone() {
+                    // No line that Enter keeps a key: the refused one
+                    // was wiped, and Enter alone stays on the page.
+                    read_key_again(ui, lang, &status, tried).and_then(|k| {
                         drop(g.key.take());
                         g.key = Some(k);
-                        g.key_erased = false;
+                        g.key_refused = None;
+                        g.refused_sent = true;
+                        say_fixed_endpoint(ui, lang, service).map_err(c)?;
+                        blank(ui).map_err(c)?;
+                        Ok(Page::Model)
+                    })
+                } else {
+                    if g.key_erased {
+                        say(ui, tr(lang, t::KEY_ERASED_LINE)).map_err(c)?;
+                        blank(ui).map_err(c)?;
+                    } else if g.key.is_some() {
+                        say(ui, tr(lang, t::KEY_KEPT_LINE)).map_err(c)?;
+                        blank(ui).map_err(c)?;
                     }
-                    say_fixed_endpoint(ui, lang, service).map_err(c)?;
-                    blank(ui).map_err(c)?;
-                    Ok(Page::Model)
-                })
+                    let prompt = tr(lang, service.key_prompt());
+                    read_key(ui, lang, prompt, g.key.is_some(), tried).and_then(|typed| {
+                        if let Some(k) = typed {
+                            // The key before is wiped first: one copy.
+                            drop(g.key.take());
+                            g.key = Some(k);
+                            g.key_erased = false;
+                        }
+                        say_fixed_endpoint(ui, lang, service).map_err(c)?;
+                        blank(ui).map_err(c)?;
+                        Ok(Page::Model)
+                    })
+                }
             }
             Page::Model => {
                 let service = g.service.unwrap_or(Service::Other);
@@ -1331,11 +1393,13 @@ fn ask_before_sending(
                     return Err(c(Cancelled).into());
                 };
                 let dropped = std::mem::take(&mut g.answer_dropped);
+                let refused = std::mem::take(&mut g.refused_sent);
                 let shown = Shown {
                     endpoint,
                     host,
                     model,
                     dropped,
+                    refused,
                     after,
                 };
                 match consent(ui, lang, &shown, facts, exact) {
@@ -1487,7 +1551,21 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
             // The first page does not go back.
             Err(Left::Back) => return Err(Outcome::Stop(stop::CANCELLED)),
         }
-        let proposal_bytes = send_and_receive(start, ui, lang, ai, &asked.given, exact)?;
+        let proposal_bytes = match send_and_receive(start, ui, lang, ai, &asked.given, exact)? {
+            Answer::Proposal(p) => p,
+            Answer::KeyRefused(status) => {
+                // The key is wiped at once: it is never sent again.
+                // The person types a new one on the key's page, with
+                // every other answer as it was, and is asked to
+                // consent again; a new AI part gets the request.
+                drop(asked.given.key.take());
+                asked.given.key_erased = false;
+                renew_ai(ui, lang, ai)?;
+                asked.given.key_refused = Some(status);
+                resume = Some(Page::Key);
+                continue;
+            }
+        };
         // Whether the page of the changes goes back: asked again now,
         // the launcher's limit may have been reached.
         let back = ui.full() && ai.can_renew();
@@ -1510,20 +1588,56 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
                 // launcher starts a new one; that takes a while, and
                 // the page says so meanwhile.
                 gone_back += 1;
-                say(ui, tr(lang, t::RENEW_STARTING_LINE)).map_err(cancelled)?;
-                ui.show().map_err(cancelled)?;
-                if ai.renew().is_err() {
-                    return Err(end(
-                        ui,
-                        &[tr(lang, t::RENEW_FAILED_LINE), manual],
-                        stop::AI_FAILED,
-                    ));
-                }
+                renew_ai(ui, lang, ai)?;
                 asked.given.answer_dropped = true;
                 resume = Some(Page::Consent);
             }
         }
     }
+}
+
+/// Ask the launcher for a new AI part in place of the one asked before
+/// ([`AiLink::renew`], which closes the socket to it first). That takes
+/// a while, and the page says so meanwhile. When none comes, the setup
+/// ends.
+fn renew_ai(ui: &mut dyn Ui, lang: Lang, ai: &mut dyn AiLink) -> Step<()> {
+    say(ui, tr(lang, t::RENEW_STARTING_LINE)).map_err(cancelled)?;
+    ui.show().map_err(cancelled)?;
+    if ai.renew().is_err() {
+        return Err(end(
+            ui,
+            &[tr(lang, t::RENEW_FAILED_LINE), tr(lang, t::MANUAL_WAY)],
+            stop::AI_FAILED,
+        ));
+    }
+    Ok(())
+}
+
+/// What [`send_and_receive`] got from the AI part.
+enum Answer {
+    /// The bytes of the proposal.
+    Proposal(Secret),
+    /// The AI service refused the API key (`ai_unauthorized`, HTTP 401
+    /// or 403, the status here), on the pages while the launcher can
+    /// start a new AI part: the key is typed again.
+    KeyRefused(String),
+}
+
+/// The HTTP status of an `ai_unauthorized` refusal (the form of
+/// [`frame::refusal_ok`]) when it is 401 or 403.
+fn key_refusal(p: &[u8]) -> Option<String> {
+    if !frame::refusal_ok(p) {
+        return None;
+    }
+    let s = std::str::from_utf8(p).ok()?;
+    let mut parts = s.split(' ');
+    if parts.next()? != "ai_unauthorized" {
+        return None;
+    }
+    parts
+        .find_map(|p| p.strip_prefix("status="))
+        .filter(|n| matches!(*n, "401" | "403"))
+        .map(str::to_string)
 }
 
 /// Send the answers and the facts to the AI part and read its answer:
@@ -1536,7 +1650,7 @@ fn send_and_receive(
     ai: &mut dyn AiLink,
     g: &Given,
     exact: &[u8],
-) -> Step<Secret> {
+) -> Step<Answer> {
     let c = cancelled;
     let manual = tr(lang, t::MANUAL_WAY);
     let Some(a) = g.to_send() else {
@@ -1582,7 +1696,21 @@ fn send_and_receive(
         }
     }
     match answer {
-        Some((tag, p)) if tag == frame::AI_PROPOSAL => Ok(p),
+        Some((tag, p)) if tag == frame::AI_PROPOSAL => Ok(Answer::Proposal(p)),
+        // The key was refused: on the pages, while a new AI part can be
+        // started, it is typed again. Otherwise (the line form, no
+        // launcher, the limit reached) the setup ends as for any
+        // refusal.
+        Some((tag, p))
+            if tag == frame::AI_REFUSED
+                && ui.full()
+                && ai.can_renew()
+                && key_refusal(p.as_ref()).is_some() =>
+        {
+            Ok(Answer::KeyRefused(
+                key_refusal(p.as_ref()).unwrap_or_default(),
+            ))
+        }
         // The AI part may have been taken over: its refusal is shown only
         // when it has the form of a fixed code, and then through ident.
         Some((tag, p)) if tag == frame::AI_REFUSED && frame::refusal_ok(p.as_ref()) => {

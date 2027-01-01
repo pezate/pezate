@@ -135,6 +135,13 @@
 //! again, to the new AI part. Before the bundle is sent the pages end
 //! and the difference is written in line form, with no question: the
 //! one typed `y` before anything is written is the root writer's.
+//! When the AI service refuses the API key (`ai_unauthorized`, HTTP
+//! 401 or 403), on the pages and while a new AI part can be started
+//! (the same [`AI_RENEW_MAX`]), the refused key is wiped, a new AI part
+//! is asked for in the same way, and the key's page asks for a new key
+//! with the reason under its field; Enter alone stays there. Every
+//! other answer is kept, and the consent is asked again from "Do not
+//! send". Otherwise the setup ends as for any refusal.
 //! Stopping (Ctrl-C) sends `STOP cancelled`.
 //!
 //! Deadlines: see [`FRONT_DEADLINE`] and [`ANSWER_TIMEOUT`].

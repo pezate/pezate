@@ -5780,6 +5780,262 @@ mod pages {
         }
     }
 
+    // -------------------------------------------- the key refused
+
+    const REFUSED_401: &[u8] = b"ai_unauthorized status=401";
+    const NEW_KEY: &str = "sk-test-new-key-after-a-refusal";
+
+    /// A launcher that starts up to `renews` new AI parts; the first AI
+    /// part refuses the key with `refusal`, the new ones answer `later`
+    /// in order (a refusal or a proposal).
+    fn refusing(refusal: &[u8], renews: usize, later: &[(&[u8; 4], &[u8])]) -> FakeAi {
+        let mut ai = FakeAi::answering(frame::AI_REFUSED, refusal);
+        ai.renews = renews;
+        ai.later = later.iter().map(|(t, p)| (**t, p.to_vec())).collect();
+        ai
+    }
+
+    /// The pages after the key was typed again: the model and the level
+    /// as they were (Enter keeps them), then Send and every change.
+    fn after_new_key() -> Vec<Step> {
+        [
+            vec![ty(key::END), ty(key::ENTER)],
+            vec![ty(key::END), ty(key::ENTER)],
+            send(),
+            take_all(),
+        ]
+        .concat()
+    }
+
+    /// HTTP 401: the setup goes back to the key's page with the reason
+    /// on its `! ` line, the field empty and no line that Enter keeps a
+    /// key; a new AI part is asked for (the old socket closed first);
+    /// the consent page starts on "Do not send" and says that the facts
+    /// are sent again; the new AI part gets the same request with the
+    /// new key only; every other answer is as it was.
+    #[test]
+    fn a_refused_key_is_typed_again_on_the_key_page() {
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_PROPOSAL, PROPOSAL.as_bytes())];
+        let script = [to_consent(), send(), field(NEW_KEY), after_new_key()].concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        let b = bundle_of(&r.outcome);
+        // One new AI part, asked for after the old one got the request.
+        assert_eq!(r.ai.rounds.len(), 1);
+        assert_eq!(sent_of(&r.ai.rounds[0], frame::AI_KEY), [KEY.as_bytes()]);
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_KEY), [NEW_KEY.as_bytes()]);
+        assert!(!contains(&r.ai.wire(), KEY.as_bytes()));
+        for tag in [
+            frame::AI_ENDPOINT,
+            frame::AI_MODEL,
+            frame::AI_LANGUAGE,
+            frame::AI_FACTS,
+        ] {
+            assert_eq!(sent_of(&r.ai.sent, tag), sent_of(&r.ai.rounds[0], tag));
+        }
+        let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
+        assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), NEW_KEY.as_bytes());
+        assert!(!contains(b.as_ref(), KEY.as_bytes()));
+        let all = r.term.borrow().plain();
+        let at = all.find("Type the API key again").unwrap();
+        let top = all[..at].rfind("pezate setup").unwrap_or(0);
+        let page = &all[top..];
+        let page = &page[..page[20..]
+            .find("pezate setup")
+            .map_or(page.len(), |e| e + 20)];
+        let refused = t::fill(Lang::En, t::KEY_REFUSED_LINE, &[("status", "401")]);
+        assert!(
+            bare(page).contains(&bare(&format!("! {refused}"))),
+            "{page}"
+        );
+        assert!(bare(page).contains(&bare(t::KEY_AGAIN_PROMPT)), "{page}");
+        assert!(!page.contains(t::KEY_KEPT_LINE), "{page}");
+        // The field starts empty: no star of the refused key.
+        assert!(!page.contains("> *"), "{page}");
+        // The consent page again: the refusal's line, not the one of
+        // going back, and "Do not send" first.
+        let again = &all[all.rfind("Type the API key again").unwrap()..];
+        assert!(
+            bare(again).contains(&bare(t::CONSENT_AFTER_REFUSED)),
+            "{again}"
+        );
+        assert!(
+            !bare(again).contains(&bare(t::ANSWER_DROPPED_LINE)),
+            "{again}"
+        );
+        let on = |x: &str| again.find(x).unwrap_or_else(|| panic!("{x}: {again}"));
+        assert!(on("> (*) Do not send") < on("> (*) Send"), "{again}");
+        assert!(bare(&all).contains(&bare(t::RENEW_STARTING_LINE)), "{all}");
+    }
+
+    /// 403 is refused the same way; the status is the one said.
+    #[test]
+    fn a_key_refused_with_403_is_typed_again() {
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_PROPOSAL, PROPOSAL.as_bytes())];
+        let script = [to_consent(), send(), field(NEW_KEY), after_new_key()].concat();
+        let r = run_renewing(refusing(b"ai_unauthorized status=403", 3, later), script);
+        bundle_of(&r.outcome);
+        let all = r.term.borrow().plain();
+        let refused = t::fill(Lang::En, t::KEY_REFUSED_LINE, &[("status", "403")]);
+        assert!(bare(&all).contains(&bare(&refused)), "{all}");
+    }
+
+    /// Enter alone on the key's page after a refusal neither stops nor
+    /// goes on: the page stays, says that no key was typed, and nothing
+    /// is sent to the new AI part. The refused key is never sent again.
+    #[test]
+    fn enter_alone_after_a_refusal_stays_on_the_key_page() {
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_PROPOSAL, PROPOSAL.as_bytes())];
+        let enters = vec![ty(key::ENTER); 5];
+        let script = [
+            to_consent(),
+            send(),
+            enters,
+            field(NEW_KEY),
+            after_new_key(),
+        ]
+        .concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        bundle_of(&r.outcome);
+        assert_eq!(r.ai.rounds.len(), 1);
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_KEY), [NEW_KEY.as_bytes()]);
+        let all = r.term.borrow().plain();
+        assert!(
+            bare(&all).contains(&bare(&format!("! {}", t::KEY_AGAIN_EMPTY))),
+            "{all}"
+        );
+        // Enter alone and nothing more: the setup is still on the page
+        // when the keys run out, and nothing went to the new AI part.
+        let script = [to_consent(), send(), vec![ty(key::ENTER); 3]].concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        assert!(r.ai.sent.is_empty(), "{:?}", r.ai.sent);
+        assert!(!matches!(r.outcome, Outcome::Stop(c) if c == stop::NO_KEY));
+    }
+
+    /// Esc on the key's page after a refusal goes back one page (the
+    /// endpoint, for another service) with the answers kept; going on
+    /// comes back to the key's page, still asking for a new key.
+    #[test]
+    fn esc_after_a_refusal_goes_back_and_keeps_the_answers() {
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_PROPOSAL, PROPOSAL.as_bytes())];
+        let script = [
+            to_consent(),
+            send(),
+            vec![esc()],
+            vec![ty(key::ENTER)],
+            field(NEW_KEY),
+            after_new_key(),
+        ]
+        .concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        bundle_of(&r.outcome);
+        assert_eq!(
+            sent_of(&r.ai.sent, frame::AI_ENDPOINT),
+            sent_of(&r.ai.rounds[0], frame::AI_ENDPOINT)
+        );
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_KEY), [NEW_KEY.as_bytes()]);
+        let all = r.term.borrow().plain();
+        let page = last_page_with(&all, "Type the API key again");
+        assert!(!page.contains(t::KEY_KEPT_LINE), "{page}");
+    }
+
+    /// A refusal counts toward the same limit of new AI parts: once it
+    /// is reached, a 401 ends the setup as before, with the code and the
+    /// status for the root part's line. So do the line form and the
+    /// other refusal codes.
+    #[test]
+    fn a_refusal_past_the_limit_ends_the_setup_as_before() {
+        let detail = |o: &Outcome| match o {
+            Outcome::StopDetail(c, d) => (c.to_string(), d.clone()),
+            other => panic!("{other:?}"),
+        };
+        // One new AI part only: the second refusal ends the setup.
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_REFUSED, REFUSED_401)];
+        let script = [to_consent(), send(), field(NEW_KEY), after_new_key()].concat();
+        let r = run_renewing(refusing(REFUSED_401, 1, later), script);
+        assert_eq!(
+            detail(&r.outcome),
+            (
+                stop::AI_REFUSED.to_string(),
+                "ai=ai_unauthorized status=401".to_string()
+            )
+        );
+        assert_eq!(r.ai.rounds.len(), 1);
+        // Gone back from the changes up to the limit: a refusal then ends.
+        let mut ai = renewing(1, &[]);
+        ai.later = vec![(frame::AI_REFUSED, REFUSED_401.to_vec())];
+        // The terminal stays while the AI part works.
+        let idle = || vec![Step::Idle(std::time::Duration::from_secs(1))];
+        let r = run_renewing(
+            ai,
+            [to_consent(), send(), back_out(), send(), idle()].concat(),
+        );
+        assert_eq!(detail(&r.outcome).1, "ai=ai_unauthorized status=401");
+        // Another code: as before, even while a new AI part could start.
+        let r = run_renewing(
+            refusing(b"ai_rate_limited status=429", 3, &[]),
+            [to_consent(), send(), idle()].concat(),
+        );
+        assert_eq!(detail(&r.outcome).1, "ai=ai_rate_limited status=429");
+        assert!(r.ai.rounds.is_empty());
+        // The line form ends as before.
+        let mut term = FakeTerm::new(KEY, &answers("y", &["", "", "", ""]));
+        let mut ai = refusing(REFUSED_401, 3, &[]);
+        let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
+        assert_eq!(detail(&o).1, "ai=ai_unauthorized status=401");
+        assert!(ai.rounds.is_empty());
+    }
+
+    /// The texts of a refused key, in English and in Japanese; the other
+    /// tables hold the English text. On the smallest terminal in
+    /// Japanese, the reason and the field's question are shown.
+    #[test]
+    fn the_texts_of_a_refused_key_are_exact() {
+        let cases = [
+            (
+                t::KEY_REFUSED_LINE,
+                "The AI service refused the API key (HTTP {status}). It may be incomplete, mistyped or revoked, or belong to another service. The key was erased and nothing was written.",
+                "AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{304c} API \u{30ad}\u{30fc}\u{3092}\u{65ad}\u{308a}\u{307e}\u{3057}\u{305f}\u{ff08}HTTP {status}\u{ff09}\u{3002}\u{30ad}\u{30fc}\u{304c}\u{9014}\u{4e2d}\u{3067}\u{5207}\u{308c}\u{3066}\u{3044}\u{308b}\u{3001}\u{6253}\u{3061}\u{9593}\u{9055}\u{3048}\u{305f}\u{3001}\u{53d6}\u{308a}\u{6d88}\u{3055}\u{308c}\u{305f}\u{3001}\u{5225}\u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{30ad}\u{30fc}\u{3067}\u{3042}\u{308b}\u{3001}\u{306e}\u{3069}\u{308c}\u{304b}\u{304c}\u{8003}\u{3048}\u{3089}\u{308c}\u{307e}\u{3059}\u{3002}\u{30ad}\u{30fc}\u{306f}\u{6d88}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{3093}\u{3067}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}",
+            ),
+            (
+                t::KEY_AGAIN_PROMPT,
+                "Type the API key again (shown as * while you type). If you chose the wrong service, press Esc to go back.",
+                "API \u{30ad}\u{30fc}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{ff08}\u{5165}\u{529b}\u{3057}\u{305f}\u{6587}\u{5b57}\u{306f} * \u{3067}\u{8868}\u{793a}\u{3057}\u{307e}\u{3059}\u{ff09}\u{3002}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{3092}\u{9078}\u{3073}\u{9593}\u{9055}\u{3048}\u{305f}\u{3068}\u{304d}\u{306f}\u{3001}Esc \u{3067}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}",
+            ),
+            (
+                t::KEY_AGAIN_EMPTY,
+                "No key was typed. Type the API key, or press Ctrl-C to stop the setup.",
+                "\u{30ad}\u{30fc}\u{304c}\u{5165}\u{529b}\u{3055}\u{308c}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}API \u{30ad}\u{30fc}\u{3092}\u{5165}\u{529b}\u{3059}\u{308b}\u{304b}\u{3001}Ctrl-C \u{3067}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3092}\u{3084}\u{3081}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+            ),
+            (
+                t::CONSENT_AFTER_REFUSED,
+                "The facts were sent once, and the AI service refused the key. Choose Send to send them again with the new key.",
+                "\u{4e8b}\u{5b9f}\u{306f}\u{4e00}\u{5ea6}\u{9001}\u{308a}\u{307e}\u{3057}\u{305f}\u{304c}\u{3001}AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{304c}\u{30ad}\u{30fc}\u{3092}\u{65ad}\u{308a}\u{307e}\u{3057}\u{305f}\u{3002}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3076}\u{3068}\u{3001}\u{65b0}\u{3057}\u{3044}\u{30ad}\u{30fc}\u{3067}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308a}\u{307e}\u{3059}\u{3002}",
+            ),
+        ];
+        for (text, en, ja) in cases {
+            assert_eq!(text, en);
+            assert_eq!(t::tr(Lang::Ja, text), ja);
+            assert_eq!(t::tr(Lang::De, text), en);
+        }
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_PROPOSAL, PROPOSAL.as_bytes())];
+        let script = [to_consent(), send(), vec![ty(key::ENTER)]].concat();
+        let r = run_with(
+            Language::Ja,
+            SMALLEST,
+            refusing(REFUSED_401, 3, later),
+            script,
+        );
+        let all = r.term.borrow().plain();
+        let refused = t::fill(Lang::Ja, t::KEY_REFUSED_LINE, &[("status", "401")]);
+        for text in [
+            refused.as_str(),
+            t::tr(Lang::Ja, t::KEY_AGAIN_PROMPT),
+            t::tr(Lang::Ja, t::KEY_AGAIN_EMPTY),
+        ] {
+            assert!(bare(&all).contains(&bare(text)), "{text}: {all}");
+        }
+    }
+
     /// The Japanese table calls the AI part "AI \u{306e}\u{90e8}\u{54c1}"
     /// (a part of pezate), never "AI \u{306e}\u{90e8}\u{5206}".
     #[test]
