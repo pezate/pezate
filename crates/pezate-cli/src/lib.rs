@@ -19,6 +19,7 @@ pub mod default_key;
 pub mod diff;
 pub mod hand_off;
 pub mod help;
+pub mod home_dir;
 pub mod install_message;
 pub mod integrity;
 pub mod list;

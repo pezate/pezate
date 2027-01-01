@@ -13,7 +13,7 @@
 //! line in `/etc/passwd`) have no default key and pass `--key`.
 //!
 //! The directories on the way are walked one at a time without following
-//! a link: `pw_dir` itself is opened with `O_PATH | O_NOFOLLOW` (a link
+//! a link ([`crate::home_dir`]): `pw_dir` itself is opened with `O_PATH | O_NOFOLLOW` (a link
 //! there is refused), then `.config` and `.config/pezate` each below the
 //! one before with `openat2(2)` and `RESOLVE_NO_SYMLINKS |
 //! RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH`. Each directory descriptor is
@@ -65,10 +65,13 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{FileType, Mode, OFlags, ResolveFlags};
+use rustix::fs::{FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use pezate_config::approval_key;
+
+use crate::home_dir::{self, Owner, Refusal, NO_LINKS};
+pub use crate::home_dir::{pw_dir, pw_dir_in, MAX_PASSWD, PASSWD};
 
 /// No entry with that uid and an absolute home directory in `/etc/passwd`.
 pub const NO_USER: &str = "approval_key_no_user";
@@ -184,10 +187,6 @@ pub fn advice(code: &str) -> &'static str {
         .map_or("", |(_, t)| *t)
 }
 
-/// The user database read for `pw_dir`.
-pub const PASSWD: &str = "/etc/passwd";
-/// Most bytes of [`PASSWD`] read.
-pub const MAX_PASSWD: u64 = 1 << 20;
 /// The approvers' directory when the configuration does not name another
 /// (`approval.signers`).
 pub const DEFAULT_SIGNERS: &str = "/etc/pezate/signers.d/";
@@ -253,36 +252,13 @@ pub fn find(p: &Places<'_>) -> Result<PathBuf, &'static str> {
 /// person as the key's fingerprint is what was compared.
 pub fn find_with_fingerprint(p: &Places<'_>) -> Result<(PathBuf, String), &'static str> {
     let home = pw_dir(p.passwd, p.uid).ok_or(NO_USER)?;
-    // pw_dir itself, not followed if it is a link.
-    let home_fd = rustix::fs::open(
-        &home,
-        OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|e| match e {
-        Errno::NOENT => MISSING,
-        _ => UNREADABLE,
-    })?;
-    check_dir(&home_fd, p)?;
-    // Then each directory below it, from the one before.
-    let mut dir = home_fd;
-    for part in approval_key::DIR.split('/') {
-        let next = pezate_safe_open::openat2(
-            &dir,
-            part,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            NO_LINKS,
-        )
-        .map_err(|e| match e {
-            Errno::NOENT => MISSING,
-            Errno::LOOP | Errno::XDEV => LINK,
-            Errno::NOTDIR => DIR_UNTRUSTED,
-            _ => UNREADABLE,
-        })?;
-        check_dir(&next, p)?;
-        dir = next;
-    }
+    // pw_dir itself, not followed if it is a link, then each directory
+    // below it, from the one before.
+    let who = Owner {
+        uid: p.uid,
+        root: p.root,
+    };
+    let dir = home_dir::walk(&home, approval_key::DIR, who).map_err(dir_code)?;
     // The private key: opened and checked, never read.
     let private = open_key(&dir, approval_key::NAME)?;
     check_key(&private, p.uid, 0o077)?;
@@ -391,55 +367,28 @@ fn given_public(key: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The home directory of the first entry of `uid` in the passwd file at
-/// `path`, read up to [`MAX_PASSWD`] bytes. `None` when the file cannot
-/// be read, has no well-formed entry for `uid`, or its directory is not
-/// an absolute path.
-pub fn pw_dir(path: &Path, uid: u32) -> Option<PathBuf> {
-    let f = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    f.take(MAX_PASSWD).read_to_end(&mut bytes).ok()?;
-    pw_dir_in(&bytes, uid)
-}
-
-/// [`pw_dir`] from the passwd text `bytes`.
-pub fn pw_dir_in(bytes: &[u8], uid: u32) -> Option<PathBuf> {
-    let want = uid.to_string();
-    bytes
-        .split(|b| *b == b'\n')
-        .filter(|l| !l.is_empty() && !l.starts_with(b"#") && !l.starts_with(b"+"))
-        .map(|l| l.split(|b| *b == b':').collect::<Vec<_>>())
-        .find(|f| f.len() == 7 && f[2] == want.as_bytes())
-        .map(|f| f[5])
-        .filter(|d| d.starts_with(b"/"))
-        .map(|d| PathBuf::from(OsStr::from_bytes(d)))
-}
-
-/// The resolve flags of every open below a directory descriptor.
-const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS
-    .union(ResolveFlags::NO_MAGICLINKS)
-    .union(ResolveFlags::BENEATH);
-
 /// The open flags of every file opened here.
 fn file_flags() -> OFlags {
     OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC
 }
 
-/// fstat the directory descriptor `fd`: [`LINK`] for a link, else
-/// [`DIR_UNTRUSTED`] unless it is a directory owned by `p.uid` or
-/// `p.root` and not writable by group or others.
-fn check_dir(fd: &OwnedFd, p: &Places<'_>) -> Result<(), &'static str> {
-    let st = rustix::fs::fstat(fd).map_err(|_| UNREADABLE)?;
-    check_dir_stat(st.st_mode, st.st_uid, p.uid, p.root)
+/// The refusal code for a directory on the way that
+/// [`crate::home_dir`] did not open.
+fn dir_code(r: Refusal) -> &'static str {
+    match r {
+        Refusal::Missing => MISSING,
+        Refusal::Link => LINK,
+        Refusal::Untrusted => DIR_UNTRUSTED,
+        Refusal::Unreadable => UNREADABLE,
+    }
 }
 
-/// The checks of [`check_dir`] on the values fstat gave.
+/// The check of a directory on the way, on the values fstat gave
+/// ([`home_dir::check_dir_stat`]): [`LINK`] for a link, else
+/// [`DIR_UNTRUSTED`] unless it is a directory owned by `uid` or `root`
+/// and not writable by group or others.
 pub fn check_dir_stat(mode: u32, owner: u32, uid: u32, root: u32) -> Result<(), &'static str> {
-    match FileType::from_raw_mode(mode) {
-        FileType::Symlink => Err(LINK),
-        FileType::Directory if (owner == uid || owner == root) && mode & 0o022 == 0 => Ok(()),
-        _ => Err(DIR_UNTRUSTED),
-    }
+    home_dir::check_dir_stat(mode, owner, Owner { uid, root }).map_err(dir_code)
 }
 
 /// Open the key file `name` below the key directory `dir`.
