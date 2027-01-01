@@ -335,6 +335,11 @@ impl Saves {
 
 /// Run with the language asked; the screens drawn and what was saved.
 fn ask(keys: Vec<Step>, saves: &Saves) -> Vec<Vec<String>> {
+    ask_in(Lang::En, keys, saves)
+}
+
+/// [`ask`] with the screens in `lang` at the start.
+fn ask_in(lang: Lang, keys: Vec<Step>, saves: &Saves) -> Vec<Vec<String>> {
     let tty = Tty::new(BIG, keys);
     let mut fake = Fake::one(waiting_status());
     let mut save = |l: Lang| {
@@ -342,7 +347,7 @@ fn ask(keys: Vec<Step>, saves: &Saves) -> Vec<Vec<String>> {
         saves.answer
     };
     let start = Start {
-        lang: Lang::En,
+        lang,
         colour: true,
         save_language: Some(&mut save),
     };
@@ -363,10 +368,10 @@ fn the_language_is_asked_first_and_saved_only_when_chosen() {
     let all = ask(script(&[b"\x1b[B", b"\r", b"?", b"q", b"q"]), &saves);
     assert_eq!(*saves.got.borrow(), [Lang::Ja]);
     let first = &all[0];
-    assert!(has(first, "- Language -"), "{first:#?}");
-    assert!(has(first, &format!("| > {}", crate::setup::LANG_NAMES[0])));
-    assert!(has(first, &format!("|   {}", crate::setup::LANG_NAMES[5])));
-    assert!(has(first, LANGUAGE_HEADING));
+    assert!(has(first, "- Language / "), "{first:#?}");
+    assert!(has(first, "| > English "), "{first:#?}");
+    assert!(has(first, "|   \u{65e5}\u{672c}\u{8a9e} "), "{first:#?}");
+    assert!(has(first, "Choose the language of the pezate screens."));
     assert_eq!(first.len(), 24);
     for r in first {
         assert!(pezate_i18n::width(r) <= 80, "{r}");
@@ -382,7 +387,7 @@ fn the_language_is_asked_first_and_saved_only_when_chosen() {
         .iter()
         .position(|f| has(f, "\u{66f4}\u{65b0} "))
         .unwrap();
-    assert!(!all[at..].iter().any(|f| has(f, "- Language -")));
+    assert!(!all[at..].iter().any(|f| has(f, "- Language / ")));
     // Enter alone: English, saved too (so that it is not asked again).
     let saves = Saves::new(Ok(()));
     ask(script(&[b"\r", b"q"]), &saves);
@@ -407,12 +412,12 @@ fn nothing_is_saved_without_a_choice_on_the_page() {
         let saves = Saves::new(Ok(()));
         let all = ask(keys, &saves);
         assert!(saves.got.borrow().is_empty());
-        assert!(has(&all[0], "- Language -"));
+        assert!(has(&all[0], "- Language / "));
         // Once the panes are shown, the page does not come back.
         assert!(!all
             .iter()
             .skip_while(|f| !has(f, "updated "))
-            .any(|f| has(f, "- Language -")));
+            .any(|f| has(f, "- Language / ")));
     }
 }
 
@@ -432,6 +437,181 @@ fn without_a_saver_the_language_is_never_asked() {
     let mut fake = Fake::one(waiting_status());
     go_start(&tty, &mut fake, coloured(Lang::En));
     let all = frames(no_sgr(&out_of(&tty)).as_bytes());
-    assert!(!all.iter().any(|f| has(f, "- Language -")));
+    assert!(!all.iter().any(|f| has(f, "- Language / ")));
     assert!(has(&all[0], "> Waiting for approval"));
+}
+
+/// The rows of the language page drawn with the screens in `lang`, and
+/// the cursor.
+fn language_page(lang: Lang, size: Size) -> (Vec<String>, Option<(u16, u16)>) {
+    let mut app = App::new(Model::new());
+    app.set_lang(lang);
+    assert!(app.ask_language(lang));
+    let (rows, cursor) = app.render(size, None);
+    (
+        rows.iter().map(|r| r.as_str().to_string()).collect(),
+        cursor,
+    )
+}
+
+#[test]
+fn the_language_page_starts_on_the_language_shown_now() {
+    for (lang, at, name) in [
+        (Lang::En, 0, "English"),
+        (Lang::Ja, 1, "\u{65e5}\u{672c}\u{8a9e}"),
+    ] {
+        assert_eq!(language_offered(lang), Some(at));
+        let (rows, cursor) = language_page(lang, BIG);
+        let (row, col) = cursor.unwrap();
+        // The cursor is on the row of that choice, whose mark is there,
+        // though the lines above it wrap at 80 columns.
+        let on = &rows[usize::from(row)];
+        assert!(on.starts_with(&format!("| > {name} ")), "{on}");
+        assert_eq!(col, 2);
+        assert_eq!(rows.iter().filter(|r| r.starts_with("| > ")).count(), 1);
+    }
+    // Enter alone keeps the language the screens are in: a person whose
+    // locale is Japanese saves Japanese and stays in it.
+    let saves = Saves::new(Ok(()));
+    let all = ask_in(Lang::Ja, script(&[b"\r", b"q"]), &saves);
+    assert_eq!(*saves.got.borrow(), [Lang::Ja]);
+    assert!(
+        has(&all[0], "| > \u{65e5}\u{672c}\u{8a9e} "),
+        "{:#?}",
+        all[0]
+    );
+    assert!(has(all.last().unwrap(), t(Lang::Ja, T_SERVER)));
+    // Up from Japanese, then Enter: English.
+    let saves = Saves::new(Ok(()));
+    ask_in(Lang::Ja, script(&[b"\x1b[A", b"\r", b"q"]), &saves);
+    assert_eq!(*saves.got.borrow(), [Lang::En]);
+}
+
+#[test]
+fn no_language_page_in_a_language_it_does_not_offer() {
+    for lang in [
+        Lang::De,
+        Lang::Fr,
+        Lang::Zh,
+        Lang::Es,
+        Lang::Ko,
+        Lang::Other,
+    ] {
+        assert_eq!(language_offered(lang), None, "{lang:?}");
+        let mut app = App::new(Model::new());
+        assert!(!app.ask_language(lang));
+        // Run with a saver: no page, and Enter and the rest save nothing.
+        let saves = Saves::new(Ok(()));
+        let all = ask_in(lang, script(&[b"\r", b"j", b"\r", b"q", b"q"]), &saves);
+        assert!(saves.got.borrow().is_empty(), "{lang:?}");
+        assert!(!all.iter().any(|f| has(f, "- Language / ")), "{lang:?}");
+        assert!(has(&all[0], t(lang, T_SERVER)), "{lang:?} {:#?}", all[0]);
+    }
+}
+
+#[test]
+fn the_language_page_texts_are_in_english_and_japanese() {
+    assert_eq!(LANGUAGE_TITLE, "Language / \u{8a00}\u{8a9e}");
+    assert_eq!(
+        LANGUAGE_HEADING,
+        "Choose the language of the pezate screens. To change it later, run pezate setup."
+    );
+    assert_eq!(
+        LANGUAGE_HEADING_JA,
+        "pezate \u{306e}\u{753b}\u{9762}\u{306b}\u{4f7f}\u{3046}\u{8a00}\u{8a9e}\u{3092}\u{9078}\u{3093}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{5f8c}\u{3067}\u{5909}\u{3048}\u{308b}\u{306b}\u{306f} pezate setup \u{3092}\u{5b9f}\u{884c}\u{3057}\u{307e}\u{3059}\u{3002}"
+    );
+    assert_eq!(
+        LANGUAGE_LATER,
+        "Esc: decide later. Nothing is saved, and you are asked again next time."
+    );
+    assert_eq!(
+        LANGUAGE_LATER_JA,
+        "Esc: \u{5f8c}\u{3067}\u{6c7a}\u{3081}\u{307e}\u{3059}\u{3002}\u{4f55}\u{3082}\u{4fdd}\u{5b58}\u{305b}\u{305a}\u{3001}\u{6b21}\u{306b}\u{958b}\u{3044}\u{305f}\u{3068}\u{304d}\u{306b}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{305f}\u{305a}\u{306d}\u{307e}\u{3059}\u{3002}"
+    );
+    assert_eq!(
+        KEYS_LANGUAGE,
+        "Up/Down Choose \u{9078}\u{3076}  Enter Save \u{4fdd}\u{5b58}  Esc Later \u{5f8c}\u{3067}"
+    );
+    assert_eq!(
+        LANGUAGE_CHOICES,
+        [
+            (Lang::En, "English"),
+            (Lang::Ja, "\u{65e5}\u{672c}\u{8a9e}")
+        ]
+    );
+    // No "asked only once": a person who chose wrong can change it.
+    for text in [LANGUAGE_HEADING, LANGUAGE_LATER] {
+        assert!(!text.contains("once"), "{text}");
+    }
+    // On a screen wide enough not to wrap, each English line has its
+    // Japanese line right under it, in the order of the page.
+    let (rows, _) = language_page(
+        Lang::En,
+        Size {
+            cols: 200,
+            rows: 24,
+        },
+    );
+    let inner: Vec<&str> = rows[1..rows.len() - 2]
+        .iter()
+        .map(|r| r.trim_start_matches("| ").trim_end_matches('|').trim_end())
+        .collect();
+    assert_eq!(
+        inner[..8],
+        [
+            LANGUAGE_HEADING,
+            LANGUAGE_HEADING_JA,
+            "",
+            "> English",
+            "  \u{65e5}\u{672c}\u{8a9e}",
+            "",
+            LANGUAGE_LATER,
+            LANGUAGE_LATER_JA,
+        ]
+    );
+    assert!(
+        rows[0].starts_with(&format!("+- {LANGUAGE_TITLE} -")),
+        "{}",
+        rows[0]
+    );
+    assert!(rows[rows.len() - 1].starts_with(&format!(" {KEYS_LANGUAGE}")));
+}
+
+#[test]
+fn the_language_page_fits_80_by_24() {
+    for lang in [Lang::En, Lang::Ja] {
+        let (rows, _) = language_page(lang, BIG);
+        assert_eq!(rows.len(), 24);
+        for r in &rows {
+            assert!(pezate_i18n::width(r) <= 80, "{r}");
+        }
+        // All of it is on the page: no "more", the keys whole, and every
+        // word of the texts in the rows (they wrap, nothing is cut).
+        assert!(
+            rows[0].starts_with(&format!("+- {LANGUAGE_TITLE} -")),
+            "{}",
+            rows[0]
+        );
+        assert!(!rows[0].contains("more"), "{}", rows[0]);
+        assert_eq!(rows[23], format!(" {KEYS_LANGUAGE}"));
+        let body: String = rows[1..22]
+            .iter()
+            .map(|r| r.trim_start_matches("| ").trim_end_matches('|').trim_end())
+            .collect::<Vec<_>>()
+            .join(" ");
+        for text in [LANGUAGE_HEADING, LANGUAGE_LATER] {
+            for word in text.split(' ') {
+                assert!(body.contains(word), "{word} in {body}");
+            }
+        }
+        let joined: String = rows[1..22]
+            .iter()
+            .map(|r| r.trim_start_matches("| ").trim_end_matches('|').trim_end())
+            .collect();
+        for text in [LANGUAGE_HEADING_JA, LANGUAGE_LATER_JA] {
+            for part in text.split(' ') {
+                assert!(joined.contains(part), "{part} in {joined}");
+            }
+        }
+    }
 }

@@ -1960,13 +1960,18 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
                 // As the person, with no language file: the language is
                 // asked once, and the one chosen is written as the setup
                 // writes it. Never as root; not when LC_ALL pins the
-                // screens to English, where a choice would not show.
+                // screens to English, where a choice would not show; not
+                // when the screens are in a language the page does not
+                // offer (nothing is written then).
                 let places = pezate_cli::language::Places::of_process();
                 let locale = pezate_cli::language::Locale::of_process();
+                let lang = display_language();
                 let mut save = |lang| pezate_cli::language::save_as_person(&places, lang);
-                let ask = !locale.pinned_to_english() && pezate_cli::language::missing(&places);
+                let ask = !locale.pinned_to_english()
+                    && d::language_offered(lang).is_some()
+                    && pezate_cli::language::missing(&places);
                 let start = d::Start {
-                    lang: display_language(),
+                    lang,
                     colour: d::colour_allowed(std::env::var_os("NO_COLOR").as_deref()),
                     save_language: if ask { Some(&mut save) } else { None },
                 };

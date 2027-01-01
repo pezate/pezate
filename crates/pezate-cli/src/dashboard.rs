@@ -23,10 +23,12 @@
 //! `show_rollback`, `show_keep`).
 //!
 //! This module writes no file but two. With [`Start::save_language`],
-//! when the person has no language file, the first page asks for the
-//! display language once, and the language chosen there is written as
-//! the setup writes it ([`crate::language::save_as_person`]; never as
-//! root, never from the locale, nothing on Esc). With a
+//! when the person has no language file and the screens are in English
+//! or Japanese, the first page asks for the display language once, in
+//! both, with the choice on the one shown now, and the language chosen
+//! there with Enter is written as the setup writes it
+//! ([`crate::language::save_as_person`]; never as root, nothing on
+//! Esc). In any other language nothing is asked or written. With a
 //! [`write_out::Writer`], a stored
 //! hand-off chosen in the Menu can be written out as files, after a
 //! folder typed and a yes in line form, by the functions of `pezate
@@ -339,24 +341,41 @@ const NOT_CURRENT: &str = "not current";
 const KEYS_MAIN: &str = "q Quit  Enter Open  Tab Pane  m Menu  ? Help";
 const KEYS_BACK: &str = "q Back  Up Down PgUp PgDn Scroll  ? Help";
 /// The title of the page that asks for the display language
-/// ([`App::ask_language`]). It and the other texts of that page are
-/// English: no language was chosen yet (as in the setup's language
-/// menu).
-pub const LANGUAGE_TITLE: &str = "Language";
-/// The first line of the language page.
+/// ([`App::ask_language`]). It and the other texts of that page are in
+/// English and Japanese, each English line with its Japanese line under
+/// it: no language was chosen yet, and these two are the ones offered.
+pub const LANGUAGE_TITLE: &str = "Language / \u{8a00}\u{8a9e}";
+/// The first line of the language page: what is chosen, and how to
+/// change it later.
 pub const LANGUAGE_HEADING: &str =
-    "Choose the language of the pezate screens. It is saved and asked only once.";
+    "Choose the language of the pezate screens. To change it later, run pezate setup.";
+/// [`LANGUAGE_HEADING`] in Japanese, the line under it.
+pub const LANGUAGE_HEADING_JA: &str = "pezate \u{306e}\u{753b}\u{9762}\u{306b}\u{4f7f}\u{3046}\u{8a00}\u{8a9e}\u{3092}\u{9078}\u{3093}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{5f8c}\u{3067}\u{5909}\u{3048}\u{308b}\u{306b}\u{306f} pezate setup \u{3092}\u{5b9f}\u{884c}\u{3057}\u{307e}\u{3059}\u{3002}";
 /// The line under the choices of the language page.
 pub const LANGUAGE_LATER: &str =
-    "Esc: not now. Nothing is saved, and this is asked again the next time.";
-/// The line of keys of the language page.
-pub const KEYS_LANGUAGE: &str = "Up Down Choose  Enter Save  Esc Not now";
-/// The languages the dashboard offers, with the setup's names for them
-/// ([`crate::setup::LANG_NAMES`]): English and Japanese in this version.
+    "Esc: decide later. Nothing is saved, and you are asked again next time.";
+/// [`LANGUAGE_LATER`] in Japanese, the line under it.
+pub const LANGUAGE_LATER_JA: &str = "Esc: \u{5f8c}\u{3067}\u{6c7a}\u{3081}\u{307e}\u{3059}\u{3002}\u{4f55}\u{3082}\u{4fdd}\u{5b58}\u{305b}\u{305a}\u{3001}\u{6b21}\u{306b}\u{958b}\u{3044}\u{305f}\u{3068}\u{304d}\u{306b}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{305f}\u{305a}\u{306d}\u{307e}\u{3059}\u{3002}";
+/// The line of keys of the language page, in both languages.
+pub const KEYS_LANGUAGE: &str =
+    "Up/Down Choose \u{9078}\u{3076}  Enter Save \u{4fdd}\u{5b58}  Esc Later \u{5f8c}\u{3067}";
+/// The languages the dashboard offers, each by its own name: English
+/// and Japanese in this version. A person whose display language is
+/// another one is not asked ([`language_offered`]).
 pub const LANGUAGE_CHOICES: [(Lang, &str); 2] = [
-    (Lang::En, crate::setup::LANG_NAMES[0]),
-    (Lang::Ja, crate::setup::LANG_NAMES[5]),
+    (Lang::En, "English"),
+    (Lang::Ja, "\u{65e5}\u{672c}\u{8a9e}"),
 ];
+
+/// Where `lang` is in [`LANGUAGE_CHOICES`]: the choice the language page
+/// starts on when the screens are shown in `lang`. `None` for a
+/// language the page does not offer: the page is then not shown and
+/// nothing is saved, so that the locale's language, when a later version
+/// has its texts, is not held back by a file naming English.
+pub fn language_offered(lang: Lang) -> Option<usize> {
+    LANGUAGE_CHOICES.iter().position(|(l, _)| *l == lang)
+}
+
 const UPDATED: &str = "updated {time}";
 const LEGEND: &str = "OK  WARN  STOP  - no data";
 const NOT_READ: &str = "The executor could not be read:";
@@ -1851,11 +1870,16 @@ impl App {
     }
 
     /// Ask for the display language first ([`LANGUAGE_CHOICES`]): the
-    /// choice is on [`LANGUAGE_CHOICES`]'s first, and only Enter on one
-    /// chooses it ([`Action::Language`]); Esc, `q` and Backspace go to
-    /// the panes without a choice.
-    pub fn ask_language(&mut self) {
-        self.screen = Screen::Language { at: 0 };
+    /// choice is on `now`, the language the screens are shown in, and
+    /// only Enter on one chooses it ([`Action::Language`]); Esc, `q` and
+    /// Backspace go to the panes without a choice. `false`, and nothing
+    /// asked, when `now` is not offered ([`language_offered`]).
+    pub fn ask_language(&mut self, now: Lang) -> bool {
+        let Some(at) = language_offered(now) else {
+            return false;
+        };
+        self.screen = Screen::Language { at };
+        true
     }
 
     /// The procedure chosen in the Apply and rollback pane.
@@ -2436,7 +2460,11 @@ impl App {
         match self.screen.clone() {
             Screen::Main => self.render_main(cols, rows, updated),
             Screen::Language { at } => {
-                let mut lines = vec![Text::own(LANGUAGE_HEADING), Text::own("")];
+                let mut lines = vec![
+                    Text::own(LANGUAGE_HEADING),
+                    Text::own(LANGUAGE_HEADING_JA),
+                    Text::own(""),
+                ];
                 let first = lines.len();
                 for (i, (_, name)) in LANGUAGE_CHOICES.iter().enumerate() {
                     let mark = if i == at { "> " } else { "  " };
@@ -2444,9 +2472,13 @@ impl App {
                 }
                 lines.push(Text::own(""));
                 lines.push(Text::own(LANGUAGE_LATER));
+                lines.push(Text::own(LANGUAGE_LATER_JA));
                 let (out, _) =
                     self.render_page(cols, rows, LANGUAGE_TITLE, &lines, 0, KEYS_LANGUAGE);
-                let row = u16::try_from(1 + first + at).unwrap_or(0);
+                // The texts above the choices wrap on a narrow screen:
+                // the cursor's row counts their rows as drawn.
+                let above = wrapped(&lines[..first + at], cols - 4).len();
+                let row = u16::try_from(1 + above).unwrap_or(0);
                 (out, Some((row, 2)))
             }
             Screen::Open {
@@ -2960,8 +2992,10 @@ pub struct Start<'a> {
     /// The pane in use in colour ([`App::set_colour`]); `false` with
     /// `NO_COLOR` ([`colour_allowed`]).
     pub colour: bool,
-    /// When given, the display language is asked first, once
-    /// ([`App::ask_language`]), and the language chosen there, and only
+    /// When given and [`Start::lang`] is offered ([`language_offered`]),
+    /// the display language is asked first, once, with the choice on
+    /// [`Start::lang`] ([`App::ask_language`]), and the language chosen
+    /// there, and only
     /// that, is given to it to be saved: the `pezate` command gives
     /// [`crate::language::save_as_person`] only when the caller is not
     /// root and has no language file ([`crate::language::missing`]).
@@ -3008,8 +3042,10 @@ pub fn run_full<
         app.allow_approvals();
     }
     app.after_read();
-    if save_language.is_some() {
-        app.ask_language();
+    // Asked only in a language the page offers; else the saver is
+    // dropped and nothing is ever saved in this run.
+    if save_language.is_some() && !app.ask_language(lang) {
+        save_language = None;
     }
     let mut last_read = now();
     let mut next = last_read + interval;
