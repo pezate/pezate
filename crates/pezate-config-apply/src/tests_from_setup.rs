@@ -700,6 +700,38 @@ fn run_with(env: &Env, sys: &Sys, bundle: &str) -> Outcome {
     }
 }
 
+/// How long a test waits for the setup lock a previous run on the same
+/// [`Env`] let go of. The lock belongs to the open file description
+/// (flock(2)): when another test of this binary starts a program
+/// (`Command`) at that moment, the child holds copies of every open
+/// descriptor, this one too, from fork(2) until its execve(2) closes the
+/// close-on-exec ones, so the lock can stay taken for a moment after the
+/// run closed its own descriptor. A run with an inherited descriptor
+/// can also be refused for a moment: it looks for its own lock in
+/// `/proc/locks`, which is read in several read(2) calls, and while the
+/// other tests take and let go of their locks in between, a line can be
+/// skipped (the text is made again from a position at each read).
+const LOCK_FREE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// [`run_with`] on an [`Env`] an earlier run in the same test used (or
+/// again in a loop), or with a descriptor it names in the variable,
+/// when the test expects the run to get the lock: a
+/// `setup_busy` is tried again until [`LOCK_FREE_WAIT`]. Nothing is
+/// read, asked or written before the lock is taken, so a refused try
+/// changes nothing. A lock that stays taken still ends in `setup_busy`.
+fn run_again(env: &Env, sys: &Sys, bundle: &str) -> Outcome {
+    let until = std::time::Instant::now() + LOCK_FREE_WAIT;
+    loop {
+        let o = run_with(env, sys, bundle);
+        match &o.result {
+            Err(e) if e.code == "setup_busy" && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => return o,
+        }
+    }
+}
+
 fn code(o: &Outcome) -> &'static str {
     match &o.result {
         Ok(_) => panic!("accepted:\n{}", o.out),
@@ -836,6 +868,38 @@ fn take(env: &Env, fd: Option<&str>, pid: u32) -> Result<lock::SetupLock, Error>
     )
 }
 
+/// [`take`] by this pid, when the test expects to get the lock: once a
+/// lock this test held was let go of (`fd` `None`), or with the
+/// variable naming the descriptor that holds it. A `setup_busy` is
+/// tried again until [`LOCK_FREE_WAIT`] (see there why either can be
+/// refused for a moment).
+fn take_again(env: &Env, fd: Option<&str>) -> Result<lock::SetupLock, Error> {
+    let until = std::time::Instant::now() + LOCK_FREE_WAIT;
+    loop {
+        match take(env, fd, std::process::id()) {
+            Err(e) if e.code == "setup_busy" && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// `LOCK_EX | LOCK_NB` on `f`, once a lock this test held on another
+/// descriptor of the same file was let go of, tried again until
+/// [`LOCK_FREE_WAIT`] while it answers `EWOULDBLOCK`.
+fn flock_again(f: &std::fs::File) {
+    let until = std::time::Instant::now() + LOCK_FREE_WAIT;
+    loop {
+        match rustix::fs::flock(f, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Err(rustix::io::Errno::WOULDBLOCK) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r.unwrap(),
+        }
+    }
+}
+
 #[test]
 fn the_lock_without_the_variable() {
     let env = Env::new(None);
@@ -849,7 +913,7 @@ fn the_lock_without_the_variable() {
         "setup_busy"
     );
     drop(held);
-    assert!(take(&env, None, std::process::id()).is_ok());
+    assert!(take_again(&env, None).is_ok());
 }
 
 #[test]
@@ -859,7 +923,7 @@ fn the_lock_held_by_the_inherited_descriptor() {
     rustix::fs::flock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     let n = f.as_raw_fd().to_string();
     // The variable names the descriptor that holds it, held by this pid.
-    let held = take(&env, Some(&n), std::process::id()).unwrap();
+    let held = take_again(&env, Some(&n)).unwrap();
     if held.moved() {
         // The lock moved to the tool's own descriptor, which is
         // close-on-exec: the inherited one (what usermod and gpasswd
@@ -867,12 +931,12 @@ fn the_lock_held_by_the_inherited_descriptor() {
         // gone, the file is free while the inherited descriptor is still
         // open.
         drop(held);
-        rustix::fs::flock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        flock_again(&f);
         let other = take(&env, None, std::process::id());
         assert_eq!(other.unwrap_err().code, "setup_busy", "f holds it again");
         rustix::fs::flock(&f, rustix::fs::FlockOperation::Unlock).unwrap();
         assert!(take(&env, None, std::process::id()).is_ok());
-        rustix::fs::flock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        flock_again(&f);
     } else {
         // pidfd_getfd(2) is not allowed here (an old kernel or a
         // sandbox): the inherited descriptor keeps the lock, as before.
@@ -980,7 +1044,7 @@ fn the_run_with_the_inherited_lock() {
     rustix::fs::flock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     let mut sys = Sys::all_yes();
     sys.env_fd = Some(OsString::from(f.as_raw_fd().to_string()));
-    let o = run_with(
+    let o = run_again(
         &env,
         &sys,
         &bundle_json(BASE_NONE, PROPOSED, Some(KEY), "en"),
@@ -1055,7 +1119,7 @@ fn the_marker_refuses_with_the_launchers_line() {
     // Even as a link or a directory.
     std::fs::remove_file(env.p("etc/pezate/polkit-applied")).unwrap();
     std::os::unix::fs::symlink("nowhere", env.p("etc/pezate/polkit-applied")).unwrap();
-    let o = run_with(
+    let o = run_again(
         &env,
         &sys,
         &bundle_json(&base_of(CURRENT), PROPOSED, None, "en"),
@@ -1073,7 +1137,7 @@ fn the_base_hash_must_be_the_current_file() {
         base_of("other"),
         format!("sha256:{}", "0".repeat(64)),
     ] {
-        let o = run_with(&env, &sys, &bundle_json(&base, PROPOSED, Some(KEY), "en"));
+        let o = run_again(&env, &sys, &bundle_json(&base, PROPOSED, Some(KEY), "en"));
         assert_eq!(code(&o), "config_changed_since_setup", "{base}");
     }
     assert_eq!(env.snapshot(), before);
@@ -1154,7 +1218,7 @@ fn a_proposal_the_parse_refuses_is_refused() {
             Some(pezate_config::ai::ENDPOINT_QUERY),
         ),
     ] {
-        let o = run_with(&env, &sys, &bundle_json(BASE_NONE, text, None, "en"));
+        let o = run_again(&env, &sys, &bundle_json(BASE_NONE, text, None, "en"));
         let e = o.result.unwrap_err();
         assert_eq!(e.code, "setup_config_invalid", "{text}");
         if detail.is_some() {
@@ -1194,7 +1258,7 @@ fn an_endpoint_without_any_key_is_refused() {
     // A key already placed is fine.
     std::fs::write(env.key_path(), "placed-before").unwrap();
     chmod(&env.key_path(), 0o600);
-    let o = run_with(
+    let o = run_again(
         &env,
         &Sys::all_yes(),
         &bundle_json(BASE_NONE, PROPOSED, None, "en"),
@@ -1289,7 +1353,7 @@ fn an_empty_diff_still_finishes_the_setup() {
         .out
         .contains(&format!("wrote {}\n", p("etc/pezate/pezate.toml"))));
     // So the next setup stops at the marker.
-    let o = run_with(
+    let o = run_again(
         &env,
         &sys,
         &bundle_json(&base_of(CURRENT), CURRENT, None, "en"),
@@ -1341,12 +1405,12 @@ fn more_than_20_marks_are_refused() {
     assert_eq!(env.snapshot(), before);
     // The executor's restart counts too: 20 and the restart are refused.
     let text = format!("[allow]\npackages = [{}]\n", names[..20].join(", "));
-    let o = run_with(&env, &sys, &bundle_json(BASE_NONE, &text, None, "en"));
+    let o = run_again(&env, &sys, &bundle_json(BASE_NONE, &text, None, "en"));
     assert_eq!(code(&o), "too_many_marks");
     assert!(!sys.term.borrow().opened);
     // 19 and the restart are asked one by one.
     let text = format!("[allow]\npackages = [{}]\n", names[..19].join(", "));
-    let o = run_with(&env, &sys, &bundle_json(BASE_NONE, &text, None, "en"));
+    let o = run_again(&env, &sys, &bundle_json(BASE_NONE, &text, None, "en"));
     assert!(o.result.is_ok(), "{:?}", o.result);
     assert_eq!(sys.shown().matches(MARK_PROMPT).count(), 20);
 }

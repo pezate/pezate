@@ -477,7 +477,7 @@ fn the_bundle_cannot_carry_automatic_approval() {
         r#""policy":"x","#,
     ] {
         let b = bundle_json(&base_of(PL0), PL0, None, "en").replacen('{', &format!("{{{extra}"), 1);
-        let o = run_with(&env, &Sys::all_yes(), &b);
+        let o = run_again(&env, &Sys::all_yes(), &b);
         assert_eq!(code(&o), "bundle_invalid", "{extra}");
     }
 }
