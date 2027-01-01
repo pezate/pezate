@@ -373,8 +373,8 @@ directly and does not need sudo.
 The binaries go to /usr/libexec/pezate/ (pezated-exec, pezated-plan,
 pezated-collect, pezate-fetch, pezate-rollback, pezate-hold,
 pezate-setup-root, pezate-setup-lower, pezate-setup-inspect,
-pezate-setup-front, pezate-setup-ai, pezate-healthcheck, pezate-notify,
-pezated-audit, pezated-scan, pezate-diffbackup) and
+pezate-setup-front, pezate-setup-ai, pezate-setup-draw, pezate-healthcheck,
+pezate-notify, pezated-audit, pezated-scan, pezate-diffbackup) and
 the command line tool to
 /usr/bin/pezate.
 pezate-config-apply goes to /usr/sbin/pezate-config-apply; root runs it as
@@ -582,6 +582,19 @@ test checks that no packaging script gives one):
       proposal or a fixed refusal code) to the socket and exits 0
       (proposal), 1 (refusal) or 2 (no answer could be written). It
       writes no file and logs nothing.
+  /usr/libexec/pezate/pezate-setup-draw
+      Started by pezate-setup-lower (from pezate-setup-root) only, as
+      the user pezate-setup, with no argument, the environment PATH and
+      maybe TERM, and one end of a socket pair as its standard input
+      and output. Root never starts it directly, and it never runs as
+      root. pezate-setup-root starts it only after the front and the
+      AI part have stopped, to show the setup's last screens on
+      full-screen pages: it draws what it is given and decides nothing.
+      It first makes itself not dumpable (PR_SET_DUMPABLE 0) with no
+      core file, and refuses with uid or gid 0, with supplementary
+      groups, with an argument, with any environment variable but PATH
+      and TERM, or with any descriptor above 2 open. It links no code
+      that speaks to the AI part or reads what the AI wrote.
 
 The user pezate-setup comes from sysusers.d with home / and shell
 /usr/sbin/nologin, both written out, a group of the same name and no
@@ -607,8 +620,9 @@ the sha256 of both its binaries recorded, and tested to link none of the executo
 the setup proposal (pezate-setup-proposal).
 pezate-setup-inspect is not a root-run crate: it never runs as root,
 so it is built with the rest of the workspace.
-pezate-setup-front and pezate-setup-ai are not root-run crates either,
-for the same reason, and no root-run crate links them.
+pezate-setup-front, pezate-setup-ai and pezate-setup-draw are not
+root-run crates either, for the same reason, and no root-run crate links
+them.
 
 
 Test package

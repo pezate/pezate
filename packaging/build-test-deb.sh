@@ -53,7 +53,7 @@ case "${1:-}" in
     *) echo "usage: $0 [--no-build]" >&2; exit 2 ;;
 esac
 
-LIBEXEC_BINS="pezated-exec pezated-plan pezated-collect pezate-fetch pezate-rollback pezate-hold pezate-setup-root pezate-setup-lower pezate-setup-inspect pezate-setup-front pezate-setup-ai pezate-healthcheck pezate-notify pezated-audit pezated-scan pezate-diffbackup"
+LIBEXEC_BINS="pezated-exec pezated-plan pezated-collect pezate-fetch pezate-rollback pezate-hold pezate-setup-root pezate-setup-lower pezate-setup-inspect pezate-setup-front pezate-setup-ai pezate-setup-draw pezate-healthcheck pezate-notify pezated-audit pezated-scan pezate-diffbackup"
 
 # The build: packaging/build-bins.sh builds the root-run helpers
 # (ROOT_CRATES there) each in its own cargo run, apart from the workspace
