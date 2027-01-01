@@ -5379,10 +5379,7 @@ opens the Menu;
 .B ?
 shows the help.
 No key on the panes changes the state of anything.
-The entries of the Menu that do, except
-.B "Look for updates now"
-(which only brings forward what the timers do), end in a question in
-line form, after the terminal was given back, that only
+The entries of the Menu that do end in a question in line form, after the terminal was given back, that only
 .BR y ,
 .B Y
 or
@@ -5435,7 +5432,8 @@ when it is
 .B done
 or
 .B needs_attention
-and no rollback of it was signed on this screen,
+and no rollback of it signed on this screen is left with its answer
+not seen,
 .B "Keep it as it is"
 when the last read shows it
 .B needs_attention
@@ -5463,8 +5461,18 @@ and, under it,
 For a plan being rolled back the line
 .B "This plan is being rolled back. Do not start it again."
 is shown under its entries; for a plan a rollback was signed for on
-this screen, once it is no longer being rolled back, the line is
-.BI "A rollback was signed on this screen; state now: " state .
+this screen whose answer was not seen, once it is no longer being
+rolled back, the line is
+.BI "You signed a rollback of this plan here. Its state now: " state ". To sign again, close and reopen the dashboard."
+For a plan whose rollback signed on this screen ended in
+.B needs_attention
+and that is still in it, the line
+.B "The rollback signed here did not complete. Before you sign a new one, open this plan to see why it stopped, and check the server by hand."
+is shown over
+.BR "Roll back this plan" .
+When a new read takes away the chosen entry, the choice falls on
+.BR "All plans" ,
+which sends nothing.
 .IP
 .B "Roll back this plan"
 and
@@ -5518,6 +5526,13 @@ or
 .BI "Signing key: " path
 and
 .BI "Key fingerprint: " fingerprint\fR.
+For a rollback of a plan in
+.BR needs_attention ,
+the line
+.BI "State now: " state " (" reason ")."
+follows, as that
+.B status
+gave them.
 The checks of the command's terminal come next, then its question,
 .B "Roll back this procedure? [y/N]"
 or
@@ -5526,6 +5541,11 @@ an answer other than yes prints
 .B "not rolled back"
 or
 .BR "not kept" .
+When the record's
+.B not_after
+has passed, before the question or after the answer, nothing is
+signed and it prints
+.BI "The time to sign this ended at " time ". Nothing was signed. Open it again from the Menu."
 On a yes it prints
 .B "ssh-keygen now asks for your passphrase. Nothing appears while you type."
 and ssh-keygen signs, as with the command (pezate does not read the
@@ -5538,13 +5558,13 @@ While
 is
 .BR other ,
 the first signature prints
-.B "Signed (1 of 2). A second person must sign within 10 minutes: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason."
+.B "Signed (1 of 2). A second person must sign before the time below: they open pezate on their own account, choose this plan, Keep it as it is, and the same reason."
 and
-.BI "Time left: " min " minutes (until " time ")."
+.BI "Time left: " min " min (until " time ")."
 The second person signs with another key.
 When the key to sign with has the fingerprint of the first signature,
 nothing is asked or signed and it prints
-.BR "The first signature was made with this key. The second person must sign with another key. Nothing was changed." ;
+.BR "This key already made the first signature. A second person must sign with their own key. Nothing was changed." ;
 the same line is printed above the executor's refusal
 .BR second_signer_must_differ .
 A keep refused with
@@ -5583,9 +5603,16 @@ or the refusal, or, when no answer came,
 and the error; it stays, with the keys
 .BR "Enter Back" ,
 until Enter.
-For as long as the screen runs, the Menu does not offer
+When the wait was closed before the answer, or no answer came, the
+Menu does not offer
 .B "Roll back this plan"
-again for that plan.
+again for that plan for as long as the screen runs.
+After a refusal (the executor changed nothing), or an end in
+.BR needs_attention ,
+it is offered again, with a new record and a new signature; the
+executor decides from the plan's state whether it takes it.
+A refusal is shown in Recent events as
+.BR "rollback refused" .
 .IP
 Then, under
 .BR "This server" :
@@ -5599,7 +5626,9 @@ is printed, then
 .BR "Pause new plans? [y/N]" .
 On a yes it sends what
 .B "pezate pause"
-sends, once, and prints the line it prints, or its error; otherwise it
+sends, once, and prints
+.BR Paused. ,
+or its error; otherwise it
 prints
 .BR "not paused" .
 .IP
@@ -5610,10 +5639,12 @@ The terminal is given back and, first,
 or, when the executor paused itself,
 .BI "pezate paused itself (" code "). Find out why before you resume."
 then
-.BR "Resume? [y/N]" .
+.BR "Resume? Approved plans can start right away. [y/N]" .
 On a yes it sends what
 .B "pezate resume"
-sends (no signature) and prints the line it prints, or its refusal;
+sends (no signature) and prints
+.BR Resumed. ,
+or its refusal;
 otherwise it prints
 .BR "not resumed" .
 When the executor refuses because plans hold this server, it prints
@@ -5622,9 +5653,13 @@ and the plans, one to a line, and the screen then lists them on a page
 where Enter opens the one chosen.
 .IP
 .B "Look for updates now"
-sends what
+(it only brings forward what the timers do).
+The terminal is given back and
+.B "Look for updates now? pezate downloads the security data and scans this server in the background. [y/N]"
+is printed.
+On a yes it sends what
 .B "pezate check"
-sends, at once, and shows the result on a page:
+sends, once, and prints
 .B "Started. The download and the scan run in the background; a new plan, if any, appears here by itself."
 and the text of
 .BR "pezate check" ,
@@ -5632,6 +5667,8 @@ or, when the executor refuses it with
 .BR check_rate_limited ,
 .B "Not started: this runs at most once in 10 minutes. Try again later."
 and the refusal line.
+Any other answer sends nothing and prints
+.BR "not started" .
 .IP
 .B "All plans"
 shows, under the title
@@ -5671,13 +5708,13 @@ The Menu ends with the line
 On a page the Menu opened,
 .BR q ,
 Esc or Backspace goes back to the Menu.
+The questions of an approval, a rejection, a rollback, a keep, a
+pause, a resume and a check, and the lines of a pause and a resume,
+are in the display language.
 After an entry that asked in line form, the line
-.B "Press Enter to go back."
-is printed and Enter brings back the full screen; after a rollback or a
-keep in line form the line is
-.BR "Press Enter to go back to the dashboard." ,
-except after a signed rollback, when the full screen comes back at once
-with the wait above.
+.B "Press Enter to go back to the dashboard."
+is printed and Enter brings back the full screen, except after a signed
+rollback, when the full screen comes back at once with the wait above.
 .TP
 .B setup
 Start the first-time setup.
