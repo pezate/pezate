@@ -13,6 +13,8 @@ entry.notice_3 = Si no tiene permiso para usar sudo, pida a un administrador que
 entry.not_started = pezate: la configuración no se inició: {code}; para configurar a mano, edite /etc/pezate/pezate.toml y ejecute: sudo pezate-config-apply
 entry.not_saved = pezate: the display language was not saved: {code}
 entry.already_done = pezate: a configuration already exists; to change it, edit /etc/pezate/pezate.toml and run: sudo pezate-config-apply
+entry.small = The terminal is {cols} columns by {rows} rows; the full-screen setup needs at least 80 by 24, so the setup continues here as text. For the full screen, press Ctrl-C now (nothing has been written), make the window or pane larger, and start the setup again.
+entry.no_size = The terminal did not report its size; the full-screen setup needs at least 80 columns by 24 rows, so the setup continues here as text. For the full screen, press Ctrl-C now (nothing has been written), run stty cols 80 rows 24 (or your real size), and start the setup again.
 
 front.title = Configuración de pezate
 front.step_service = Servicio de IA
@@ -339,3 +341,5 @@ dash.new_plan = A new plan was listed while you were reading. Go back to see it.
 dash.keys_open = a Read to approve  x Reject  q Back  ? Help
 dash.ev_approved = approved on this screen
 dash.ev_rejected = rejected on this screen
+dash.small = The terminal is {cols} columns by {rows} rows; the live view needs at least 80 by 24. Make the window or pane larger and run pezate dashboard again.
+dash.no_size = The terminal did not report its size; the live view needs at least 80 columns by 24 rows. Run stty cols 80 rows 24 (or your real size), then pezate dashboard again.

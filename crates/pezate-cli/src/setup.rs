@@ -123,6 +123,47 @@ pub fn not_started_line_in(lang: Lang, code: &str) -> String {
     pezate_i18n::subst(tr(lang, NOT_STARTED), &[("code", code)])
 }
 
+/// The line before the first question on a terminal smaller than 80x24
+/// whose size is known ([`small_terminal_line`]): the size now, the size
+/// needed, that the setup goes on as text, and how to get the full
+/// screen. It names no command: some type the setup with sudo.
+pub const SMALL_TERMINAL: &str = "The terminal is {cols} columns by {rows} rows; the full-screen \
+     setup needs at least 80 by 24, so the setup continues here as text. For the full screen, \
+     press Ctrl-C now (nothing has been written), make the window or pane larger, and start the \
+     setup again.";
+
+/// [`SMALL_TERMINAL`] for a terminal that did not report its size (0x0,
+/// or not readable): a larger window would not help, so it says how to
+/// set the size.
+pub const NO_SIZE: &str = "The terminal did not report its size; the full-screen setup needs at \
+     least 80 columns by 24 rows, so the setup continues here as text. For the full screen, press \
+     Ctrl-C now (nothing has been written), run stty cols 80 rows 24 (or your real size), and \
+     start the setup again.";
+
+/// The line said once before the first question when the setup will be
+/// text only because of the size, in `lang`: `None` when `term` (the
+/// value of `TERM`) is unset, empty, `dumb` or one the launcher would
+/// not pass on (text without a word, as before), and when the terminal
+/// of `size` can show the full screen. A size of 0 on a side is a size
+/// the terminal did not set: [`NO_SIZE`].
+pub fn small_terminal_line(
+    lang: Lang,
+    term: Option<&str>,
+    size: Option<pezate_term::Size>,
+) -> Option<String> {
+    let term = term.filter(|t| term_ok(t) && *t != "dumb")?;
+    if pezate_term::can_full_screen(Some(term), size) {
+        return None;
+    }
+    Some(match size.filter(|s| s.cols > 0 && s.rows > 0) {
+        Some(s) => pezate_i18n::subst(
+            tr(lang, SMALL_TERMINAL),
+            &[("cols", &s.cols.to_string()), ("rows", &s.rows.to_string())],
+        ),
+        None => tr(lang, NO_SIZE).to_string(),
+    })
+}
+
 /// The template of [`not_saved_line_in`].
 pub const NOT_SAVED: &str = "pezate: the display language was not saved: {code}";
 
@@ -182,7 +223,9 @@ pub fn rechoose_chosen(
 /// English text. `entry.self_name` is each language's own name, which
 /// [`LANG_NAMES`] shows in brackets. The lines before a language is
 /// chosen (the menu, its question, and the lines of [`Entry`] other than
-/// the setup) stay English.
+/// the setup) stay English; the line of [`small_terminal_line`], said
+/// before the menu, is in the display language the caller finds (the
+/// person's language file or the locale).
 pub const KEYED: &[(&str, &str)] = &[
     ("entry.self_name", "English"),
     ("entry.notice_1", NOTICE[0]),
@@ -191,6 +234,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("entry.not_started", NOT_STARTED),
     ("entry.not_saved", NOT_SAVED),
     ("entry.already_done", ALREADY_DONE_LINE),
+    ("entry.small", SMALL_TERMINAL),
+    ("entry.no_size", NO_SIZE),
 ];
 
 /// The ASCII texts each translation keeps as they are (checked by the
@@ -200,6 +245,8 @@ pub const VERBATIM: &[&str] = &[
     "sudo",
     "/etc/pezate/pezate.toml",
     "sudo pezate-config-apply",
+    "Ctrl-C",
+    "stty cols 80 rows 24",
 ];
 
 /// The fixed text `english` (one of [`KEYED`]) in `lang`.
@@ -1187,9 +1234,96 @@ mod tests {
         assert_eq!(language_on_terminal(Some("bad term")), None);
     }
 
+    /// The three sizes of the acceptance (too narrow, too low, no size):
+    /// each gets its own line before the first question, naming the size
+    /// now; with no size there is no advice to make the window larger.
+    /// Nothing is said on a terminal large enough, or without a usable
+    /// `TERM`.
+    #[test]
+    fn a_small_terminal_is_told_before_the_first_question() {
+        use pezate_term::Size;
+        let narrow = Size { cols: 74, rows: 48 };
+        let low = Size {
+            cols: 100,
+            rows: 20,
+        };
+        let zero = Size { cols: 0, rows: 0 };
+        let line = |lang, s| small_terminal_line(lang, Some("xterm"), s);
+        let tail = "the full-screen setup needs at least 80 by 24, so the setup continues here \
+                    as text. For the full screen, press Ctrl-C now (nothing has been written), \
+                    make the window or pane larger, and start the setup again.";
+        assert_eq!(
+            line(Lang::En, Some(narrow)).unwrap(),
+            format!("The terminal is 74 columns by 48 rows; {tail}")
+        );
+        assert_eq!(
+            line(Lang::En, Some(low)).unwrap(),
+            format!("The terminal is 100 columns by 20 rows; {tail}")
+        );
+        let unknown = "The terminal did not report its size; the full-screen setup needs at \
+                       least 80 columns by 24 rows, so the setup continues here as text. For \
+                       the full screen, press Ctrl-C now (nothing has been written), run stty \
+                       cols 80 rows 24 (or your real size), and start the setup again.";
+        for s in [Some(zero), Some(Size { cols: 90, rows: 0 }), None] {
+            let got = line(Lang::En, s).unwrap();
+            assert_eq!(got, unknown, "{s:?}");
+            assert!(!got.contains("larger"), "{s:?}");
+        }
+        // Japanese: the table's text (the exact words live there; this
+        // file is ASCII), with the size in words: yoko (columns) N keta,
+        // tate (rows) N gyou; and with no size, no hirogete (make larger).
+        for (s, words) in [
+            (narrow, ["\u{6a2a} 74 \u{6841}", "\u{7e26} 48 \u{884c}"]),
+            (low, ["\u{6a2a} 100 \u{6841}", "\u{7e26} 20 \u{884c}"]),
+        ] {
+            let ja = line(Lang::Ja, Some(s)).unwrap();
+            let want = pezate_i18n::subst(
+                pezate_i18n::tr(Lang::Ja, "entry.small", ""),
+                &[("cols", &s.cols.to_string()), ("rows", &s.rows.to_string())],
+            );
+            assert_eq!(ja, want);
+            assert_ne!(Some(&ja), line(Lang::En, Some(s)).as_ref());
+            for w in words {
+                assert!(ja.contains(w), "{w}: {ja}");
+            }
+            assert!(
+                ja.contains("Ctrl-C") && ja.contains("\u{5e83}\u{3052}"),
+                "{ja}"
+            );
+        }
+        let ja = line(Lang::Ja, Some(zero)).unwrap();
+        assert_eq!(ja, pezate_i18n::tr(Lang::Ja, "entry.no_size", ""));
+        assert!(
+            ja.contains("Ctrl-C") && ja.contains("stty cols 80 rows 24"),
+            "{ja}"
+        );
+        assert!(!ja.contains("\u{5e83}\u{3052}"), "{ja}");
+        // No command name: some type the setup with sudo.
+        for s in [Some(narrow), Some(low), None] {
+            for lang in [Lang::En, Lang::Ja] {
+                let got = line(lang, s).unwrap();
+                assert!(!got.contains("pezate") && !got.contains("sudo"), "{got}");
+            }
+        }
+        for lang in [Lang::De, Lang::Es, Lang::Fr, Lang::Ko, Lang::Zh] {
+            assert_eq!(line(lang, Some(low)), line(Lang::En, Some(low)));
+            assert_eq!(line(lang, None), line(Lang::En, None));
+        }
+        // Large enough, or no usable TERM: nothing.
+        let big = Some(Size { cols: 80, rows: 24 });
+        assert_eq!(line(Lang::En, big), None);
+        for term in [None, Some(""), Some("dumb"), Some("bad term")] {
+            assert_eq!(
+                small_terminal_line(Lang::En, term, Some(low)),
+                None,
+                "{term:?}"
+            );
+        }
+    }
+
     /// The `entry.` keys only the Japanese table translates for now; the
     /// other five tables carry their English text.
-    const ENGLISH_BUT_JA: [&str; 2] = [NOT_SAVED, ALREADY_DONE_LINE];
+    const ENGLISH_BUT_JA: [&str; 4] = [NOT_SAVED, ALREADY_DONE_LINE, SMALL_TERMINAL, NO_SIZE];
 
     /// The line when the language could not be saved keeps its code and
     /// its start in every language, and is translated in Japanese (in

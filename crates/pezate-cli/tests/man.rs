@@ -222,12 +222,7 @@ fn the_default_key_refusals_and_paths_are_listed() {
 fn the_dashboard_lines_are_listed() {
     let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
     let commands = words(&plain(&section(PAGE, "COMMANDS").join(" ")));
-    for line in [
-        pezate_cli::dashboard::NARROW_LINE,
-        "== Plans ==",
-        "== Waiting for approval ==",
-        "(not current)",
-    ] {
+    for line in ["== Plans ==", "== Waiting for approval ==", "(not current)"] {
         assert!(commands.contains(line), "{line}");
     }
     let options = words(&plain(&section(PAGE, "OPTIONS").join(" ")));

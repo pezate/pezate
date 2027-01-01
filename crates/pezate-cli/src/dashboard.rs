@@ -38,7 +38,9 @@
 //! status`: what `pezate status` prints, then the procedures as `pezate
 //! list` prints them and, for each one waiting for approval, the line to
 //! type ([`line_form`]). On a terminal smaller than 80x24 it does the
-//! same and ends with [`NARROW_LINE`].
+//! same, with the line of [`small_line`] both before and after it: at the
+//! start, so that the reason comes first; at the end, so that it is
+//! still on the screen after a long state.
 //!
 //! Otherwise the full screen of [`run`], drawn with pezate-term: five
 //! panes (Server, Flow, Waiting for approval, Apply and rollback, Recent
@@ -123,9 +125,35 @@ pub const REFRESH_MIN: Duration = Duration::from_secs(1);
 /// How many recent events are kept in memory.
 pub const EVENTS_KEPT: usize = 100;
 
-/// The last line of the line form on a terminal too small for the
-/// screen.
-pub const NARROW_LINE: &str = "The live view needs a terminal of at least 80x24.";
+/// The first and last line of the line form on a terminal smaller than
+/// 80x24 whose size is known: the size now, the size needed, and the
+/// next step.
+pub const SMALL_LINE: &str = "The terminal is {cols} columns by {rows} rows; the live view needs at least 80 by 24. Make the window or pane larger and run pezate dashboard again.";
+/// [`SMALL_LINE`] for a terminal that did not report its size (0x0, or
+/// not readable): a larger window would not help, so it says how to set
+/// the size.
+pub const NO_SIZE_LINE: &str = "The terminal did not report its size; the live view needs at least 80 columns by 24 rows. Run stty cols 80 rows 24 (or your real size), then pezate dashboard again.";
+
+/// The key and English text of the lines of this module that the tables
+/// of `pezate-i18n` carry (under `dash.`, with those of [`approve::KEYED`]).
+pub const KEYED: &[(&str, &str)] = &[("dash.small", SMALL_LINE), ("dash.no_size", NO_SIZE_LINE)];
+
+/// The ASCII words each translation of [`KEYED`] keeps as they are.
+pub const VERBATIM: &[&str] = &["pezate dashboard", "stty cols 80 rows 24", "80", "24"];
+
+/// The line the line form starts and ends with on a terminal of `size`
+/// too small for the screen, in `lang`: [`SMALL_LINE`] with the size, or
+/// [`NO_SIZE_LINE`] when the size is not known or is 0 on a side (the
+/// terminal did not set it).
+pub fn small_line(lang: pezate_i18n::Lang, size: Option<Size>) -> String {
+    match size.filter(|s| s.cols > 0 && s.rows > 0) {
+        Some(s) => pezate_i18n::subst(
+            pezate_i18n::tr_en(lang, KEYED, SMALL_LINE),
+            &[("cols", &s.cols.to_string()), ("rows", &s.rows.to_string())],
+        ),
+        None => pezate_i18n::tr_en(lang, KEYED, NO_SIZE_LINE).to_string(),
+    }
+}
 /// The one line drawn while the terminal is too small.
 pub const TOO_SMALL: &str = "The terminal is too small: the live view needs at least 80x24.";
 
@@ -285,7 +313,8 @@ fn interval_of(v: &str) -> Option<u64> {
 pub enum Form {
     /// The full screen ([`run`]).
     Live,
-    /// The line form, once; with `narrow`, [`NARROW_LINE`] at its end.
+    /// The line form, once; with `narrow`, [`small_line`] at its start
+    /// and at its end.
     Lines {
         /// The terminal is smaller than 80x24 (or does not tell).
         narrow: bool,

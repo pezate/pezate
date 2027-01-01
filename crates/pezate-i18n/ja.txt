@@ -13,6 +13,8 @@ entry.notice_3 = sudo を使えない場合は、管理者に pezate を実行�
 entry.not_started = pezate: セットアップを始められませんでした: {code}。手で設定するには、/etc/pezate/pezate.toml を編集して次を実行します: sudo pezate-config-apply
 entry.not_saved = pezate: 表示の言語を保存できませんでした: {code}
 entry.already_done = pezate: 設定はすでにあります。変えるには、/etc/pezate/pezate.toml を編集して次を実行します: sudo pezate-config-apply
+entry.small = 端末は横 {cols} 桁・縦 {rows} 行です。全画面のセットアップには横 80 桁・縦 24 行以上が要るので、ここから文字だけの形で続けます。全画面にするには、ここで Ctrl-C を押してやめ(まだ何も書き込んでいません)、ウィンドウかペインを広げて、もう一度セットアップを始めてください。
+entry.no_size = 端末の大きさが分かりません。全画面のセットアップには横 80 桁・縦 24 行以上が要るので、ここから文字だけの形で続けます。全画面にするには、ここで Ctrl-C を押してやめ(まだ何も書き込んでいません)、stty cols 80 rows 24(実際の大きさ)を実行して、もう一度セットアップを始めてください。
 
 front.title = pezate のセットアップ
 front.step_service = AI サービス
@@ -339,3 +341,5 @@ dash.new_plan = 読んでいる間に新しい計画が一覧に出ました。�
 dash.keys_open = a 読んで承認  x 却下  q 戻る  ? ヘルプ
 dash.ev_approved = この画面で承認した
 dash.ev_rejected = この画面で却下した
+dash.small = 端末は横 {cols} 桁・縦 {rows} 行です。全画面の表示には横 80 桁・縦 24 行以上が要ります。ウィンドウかペインを広げて、もう一度 pezate dashboard を実行してください。
+dash.no_size = 端末の大きさが分かりません。全画面の表示には横 80 桁・縦 24 行以上が要ります。stty cols 80 rows 24(実際の大きさ)を実行してから、もう一度 pezate dashboard を実行してください。

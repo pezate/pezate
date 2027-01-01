@@ -361,10 +361,86 @@ fn the_form_is_decided_from_the_top() {
         form(false, false, Some("xterm"), Some(small[0])),
         Form::Lines { narrow: false }
     );
+}
+
+/// The three sizes of the acceptance: too narrow, too low, and no size.
+/// Each is the line form with its own line, and the line names the size
+/// now, so the short side is plain in words; with no size there is no
+/// advice to make the window larger.
+#[test]
+fn a_small_terminal_is_told_its_size_and_the_next_step() {
+    use pezate_i18n::Lang;
+    let narrow = Size { cols: 74, rows: 48 };
+    let low = Size {
+        cols: 100,
+        rows: 20,
+    };
+    let zero = Size { cols: 0, rows: 0 };
+    for s in [Some(narrow), Some(low), Some(zero), None] {
+        assert_eq!(
+            form(false, true, Some("xterm"), s),
+            Form::Lines { narrow: true },
+            "{s:?}"
+        );
+    }
     assert_eq!(
-        NARROW_LINE,
-        "The live view needs a terminal of at least 80x24."
+        small_line(Lang::En, Some(narrow)),
+        "The terminal is 74 columns by 48 rows; the live view needs at least 80 by 24. \
+         Make the window or pane larger and run pezate dashboard again."
     );
+    assert_eq!(
+        small_line(Lang::En, Some(low)),
+        "The terminal is 100 columns by 20 rows; the live view needs at least 80 by 24. \
+         Make the window or pane larger and run pezate dashboard again."
+    );
+    let unknown = "The terminal did not report its size; the live view needs at least 80 \
+                   columns by 24 rows. Run stty cols 80 rows 24 (or your real size), then \
+                   pezate dashboard again.";
+    for s in [Some(zero), Some(Size { cols: 0, rows: 30 }), None] {
+        let line = small_line(Lang::En, s);
+        assert_eq!(line, unknown, "{s:?}");
+        assert!(!line.contains("larger"), "{s:?}");
+    }
+    // Japanese: the table's text (the exact words live there; this file
+    // is ASCII), with the size in words: yoko (columns) N keta, tate
+    // (rows) N gyou; and with no size, no hirogete (make larger).
+    let ja_of = |key: &str, s: Size| {
+        pezate_i18n::subst(
+            pezate_i18n::tr(Lang::Ja, key, ""),
+            &[("cols", &s.cols.to_string()), ("rows", &s.rows.to_string())],
+        )
+    };
+    for (s, words) in [
+        (narrow, ["\u{6a2a} 74 \u{6841}", "\u{7e26} 48 \u{884c}"]),
+        (low, ["\u{6a2a} 100 \u{6841}", "\u{7e26} 20 \u{884c}"]),
+    ] {
+        let ja = small_line(Lang::Ja, Some(s));
+        assert_eq!(ja, ja_of("dash.small", s));
+        assert_ne!(ja, small_line(Lang::En, Some(s)));
+        for w in words {
+            assert!(ja.contains(w), "{w}: {ja}");
+        }
+        assert!(ja.contains("\u{5e83}\u{3052}") && ja.contains("pezate dashboard"));
+    }
+    let ja = small_line(Lang::Ja, Some(zero));
+    assert_eq!(ja, pezate_i18n::tr(Lang::Ja, "dash.no_size", ""));
+    assert!(ja.contains("stty cols 80 rows 24") && ja.contains("pezate dashboard"));
+    assert!(!ja.contains("\u{5e83}\u{3052}"), "{ja}");
+    // The other tables carry the English for now.
+    for lang in [
+        Lang::De,
+        Lang::Es,
+        Lang::Fr,
+        Lang::Ko,
+        Lang::Zh,
+        Lang::Other,
+    ] {
+        assert_eq!(
+            small_line(lang, Some(narrow)),
+            small_line(Lang::En, Some(narrow))
+        );
+        assert_eq!(small_line(lang, None), unknown);
+    }
 }
 
 #[test]

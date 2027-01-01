@@ -1604,7 +1604,22 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
             let term = std::env::var("TERM").ok();
             let chosen = match s::language_on_terminal(term.as_deref()) {
                 Some(chosen) => chosen,
-                None => s::choose_language(std::io::stdin().lock(), &mut out),
+                None => {
+                    // Too small for pages: say so once, before the first
+                    // question, while nothing has been written.
+                    let size = rustix::termios::tcgetwinsize(std::io::stdout())
+                        .ok()
+                        .map(|w| pezate_term::Size {
+                            cols: w.ws_col,
+                            rows: w.ws_row,
+                        });
+                    if let Some(line) =
+                        s::small_terminal_line(display_language(), term.as_deref(), size)
+                    {
+                        let _ = writeln!(out, "{line}");
+                    }
+                    s::choose_language(std::io::stdin().lock(), &mut out)
+                }
             };
             let Some(lang) = chosen else {
                 eprintln!("{}", s::not_started_line("no_language"));
@@ -1723,9 +1738,11 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
             rows: w.ws_row,
         });
     let term = std::env::var("TERM").ok();
-    let mut narrow = false;
+    let mut narrow = None;
     match d::form(o.plain, terminal, term.as_deref(), size) {
-        d::Form::Lines { narrow: n } => narrow = n,
+        // Said before the state and again after it.
+        d::Form::Lines { narrow: true } => narrow = Some(d::small_line(display_language(), size)),
+        d::Form::Lines { narrow: false } => {}
         d::Form::Live => {
             let mut src = DashboardSource {
                 socket: socket.clone(),
@@ -1760,6 +1777,9 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
             }
         }
     }
+    if let Some(line) = &narrow {
+        println!("{line}");
+    }
     let r = show_status(&as_status, &socket);
     if r.is_ok() {
         if let Ok(plans) =
@@ -1768,8 +1788,8 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
             print!("{}", d::line_form(&plans, status::now()));
         }
     }
-    if narrow {
-        println!("{}", d::NARROW_LINE);
+    if let Some(line) = &narrow {
+        println!("{line}");
     }
     match r {
         Ok(()) => ExitCode::SUCCESS,
