@@ -33,7 +33,8 @@
 //!   been, and Ctrl-C stops the setup; Esc does nothing there.
 //! - On the page of the changes, after the facts were sent, Esc goes
 //!   back to the consent page while the launcher can still start a new
-//!   AI part ([`crate::flow::AiLink::can_renew`]): the AI's answer is
+//!   AI part ([`crate::flow::AiLink::can_renew`]), after one question
+//!   whose first choice stays on the page: the AI's answer is
 //!   dropped, and Send sends the facts again to a new AI part. When it
 //!   cannot, Esc opens the question before stopping, with a line that
 //!   says why there is no way back.
@@ -51,7 +52,9 @@
 use std::time::Duration;
 
 use pezate_i18n::Lang;
-use pezate_setup_screen::{Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped};
+use pezate_setup_screen::{
+    BackAsk, Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped,
+};
 use pezate_term::Device;
 
 use crate::secret::Secret;
@@ -497,8 +500,15 @@ impl<D: Device> Ui for FullUi<D> {
             .collect();
         let mut taken = vec![true; items.len()];
         if back {
-            // Esc goes back one page: nothing of this page is taken.
+            // Esc goes back one page, after one question whose first
+            // choice stays: the answer and the boxes would be lost.
+            // Nothing of this page is taken.
             self.form.set_back(true);
+            self.form.set_back_ask(Some(BackAsk {
+                question: tr(self.lang, t::BACK_QUESTION).to_string(),
+                stay: tr(self.lang, t::BACK_STAY).to_string(),
+                go: tr(self.lang, t::BACK_GO).to_string(),
+            }));
         } else {
             // No way back: Esc opens the question before stopping,
             // with a line that says why there is no way back.
@@ -507,6 +517,7 @@ impl<D: Device> Ui for FullUi<D> {
         }
         let answered = self.form.checks(&page, &choices, &mut taken);
         self.form.set_stop_note(None);
+        self.form.set_back_ask(None);
         self.form.set_back(false);
         if answered.is_err() && self.gone_back() {
             return Ok(None);

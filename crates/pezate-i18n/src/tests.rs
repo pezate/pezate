@@ -834,3 +834,15 @@ fn key_line_form_is_english_then_the_translation_in_parentheses() {
     assert!(!key_line_form("", " (x)"));
     assert!(!key_line_form("a ", "a  (x)"));
 }
+
+/// The Japanese table calls the AI part "AI \u{306e}\u{90e8}\u{54c1}",
+/// never "AI \u{306e}\u{90e8}\u{5206}".
+#[test]
+fn the_japanese_table_calls_it_the_ai_part() {
+    let table = parse(include_str!("../ja.txt")).unwrap();
+    for (key, text) in &table {
+        assert!(!text.contains("AI \u{306e}\u{90e8}\u{5206}"), "{key}");
+    }
+    let generic = table.get("root.ai_generic").unwrap();
+    assert!(generic.contains("AI \u{306e}\u{90e8}\u{54c1}"), "{generic}");
+}

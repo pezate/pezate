@@ -513,18 +513,32 @@ fn consent_text(
 /// is no way back after it; and the key `v` for the exact bytes. Enter alone does not send on a page. (In line form
 /// Enter alone sends, as before.)
 pub fn consent_menu(lang: Lang) -> Menu {
-    consent_menu_for(lang, false)
+    consent_menu_for(lang, AfterSend::NoBack)
 }
 
-/// [`consent_menu`]; with `back`, the line under "Send" says instead
-/// that going back is still possible after it and drops the AI's
-/// answer ([`t::CONSENT_BACK_AGAIN`]): the launcher can still start a
-/// new AI part ([`AiLink::can_renew`]).
-pub fn consent_menu_for(lang: Lang, back: bool) -> Menu {
-    let after_send = if back {
-        t::CONSENT_BACK_AGAIN
-    } else {
-        t::CONSENT_NO_BACK
+/// Whether the page of the changes will go back after Send: what the
+/// line under "Send" on the consent page says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterSend {
+    /// No way back, in line form or with no launcher to ask
+    /// ([`t::CONSENT_NO_BACK`]).
+    NoBack,
+    /// The launcher can still start a new AI part
+    /// ([`AiLink::can_renew`]): going back stays possible and drops
+    /// the AI's answer ([`t::CONSENT_BACK_AGAIN`]).
+    BackAgain,
+    /// The person went back [`crate::AI_RENEW_MAX`] times, the most
+    /// one setup allows: no way back this time
+    /// ([`t::CONSENT_NO_BACK_USED`]).
+    BackUsed,
+}
+
+/// [`consent_menu`], with the line under "Send" that `after` says.
+pub fn consent_menu_for(lang: Lang, after: AfterSend) -> Menu {
+    let after_send = match after {
+        AfterSend::NoBack => t::CONSENT_NO_BACK,
+        AfterSend::BackAgain => t::CONSENT_BACK_AGAIN,
+        AfterSend::BackUsed => t::CONSENT_NO_BACK_USED,
     };
     Menu {
         question: Some(tr(lang, t::CONSENT_QUESTION).to_string()),
@@ -557,8 +571,8 @@ struct Shown<'a> {
     /// The person came back from the page of the changes: say first
     /// that the AI's answer was dropped ([`t::ANSWER_DROPPED_LINE`]).
     dropped: bool,
-    /// Going back is still possible after Send ([`consent_menu_for`]).
-    back: bool,
+    /// What the line under Send says ([`consent_menu_for`]).
+    after: AfterSend,
 }
 
 /// The consent screen. `Ok(())` only when the answer was Enter alone
@@ -587,7 +601,7 @@ fn consent(
         blank(ui).map_err(c)?;
     }
     consent_text(ui, lang, shown.endpoint, shown.host, shown.model, facts).map_err(c)?;
-    let menu = consent_menu_for(lang, shown.back);
+    let menu = consent_menu_for(lang, shown.after);
     let nav = Nav {
         back: true,
         prefill: "",
@@ -1171,7 +1185,7 @@ impl Given {
 /// `asked` holds the answers from the round before: after the person
 /// went back from the page of the changes (the facts were sent), the
 /// dialogue comes here again at the consent page (`at`), with every
-/// answer as it was, and asks every page from there on again. `back`
+/// answer as it was, and asks every page from there on again. `after`
 /// says whether the consent page offers a way back after Send (the
 /// line under it).
 #[allow(clippy::too_many_arguments)]
@@ -1184,7 +1198,7 @@ fn ask_before_sending(
     exact: &[u8],
     asked: &mut Asked,
     resume: Option<Page>,
-    back: bool,
+    after: AfterSend,
 ) -> Moved<()> {
     let c = cancelled;
     let first = if start.language == Language::Other {
@@ -1322,7 +1336,7 @@ fn ask_before_sending(
                     host,
                     model,
                     dropped,
-                    back,
+                    after,
                 };
                 match consent(ui, lang, &shown, facts, exact) {
                     Ok(()) => break,
@@ -1453,10 +1467,20 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
         tries: [0; 7],
     };
     let mut resume = None;
+    // How many times the person went back from the page of the
+    // changes.
+    let mut gone_back = 0usize;
     loop {
-        let back = ui.full() && ai.can_renew();
+        let used = ui.full() && gone_back >= crate::AI_RENEW_MAX;
+        let after = if ui.full() && ai.can_renew() {
+            AfterSend::BackAgain
+        } else if used {
+            AfterSend::BackUsed
+        } else {
+            AfterSend::NoBack
+        };
         match ask_before_sending(
-            start, ui, lang, declared, &facts, exact, &mut asked, resume, back,
+            start, ui, lang, declared, &facts, exact, &mut asked, resume, after,
         ) {
             Ok(()) => {}
             Err(Left::Out(o)) => return Err(o),
@@ -1474,6 +1498,7 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
             current: current.as_ref(),
             facts: &facts,
             back,
+            used: used && !back,
         };
         match after_answer(&shown, ui, &mut asked.given, proposal_bytes) {
             Ok(o) => return Ok(o),
@@ -1482,7 +1507,11 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
                 // Nothing of the answer is kept: the proposal, the
                 // changes and the choices were dropped with the round.
                 // The socket to this AI part is closed before the
-                // launcher starts a new one.
+                // launcher starts a new one; that takes a while, and
+                // the page says so meanwhile.
+                gone_back += 1;
+                say(ui, tr(lang, t::RENEW_STARTING_LINE)).map_err(cancelled)?;
+                ui.show().map_err(cancelled)?;
                 if ai.renew().is_err() {
                     return Err(end(
                         ui,
@@ -1591,6 +1620,10 @@ struct After<'a> {
     facts: &'a Facts,
     /// Esc goes back from the page of the changes.
     back: bool,
+    /// The person went back [`crate::AI_RENEW_MAX`] times: the page
+    /// of the changes says why there is no way back
+    /// ([`t::NO_BACK_LEFT_LINE`]).
+    used: bool,
 }
 
 /// From the AI part's answer to the bundle: read the proposal again,
@@ -1662,6 +1695,11 @@ fn after_answer(
     // then each change.
     heading(ui, lang, t::STEP_CHANGES).map_err(c)?;
     blank(ui).map_err(c)?;
+    // First, so that it is seen at once: why Esc does not go back.
+    if w.used {
+        say(ui, tr(lang, t::NO_BACK_LEFT_LINE)).map_err(c)?;
+        blank(ui).map_err(c)?;
+    }
     // The note right above the AI's lines, with no empty line between.
     say(ui, tr(lang, t::AI_LINES_NOTE)).map_err(c)?;
     ai_lines(ui, &propose.summary).map_err(c)?;

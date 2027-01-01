@@ -125,8 +125,9 @@
 //! answers that depend on a changed one dropped, the key wiped when the
 //! service or the endpoint changes). On the page of the changes (step
 //! 8), Esc goes back to the consent page, at most [`AI_RENEW_MAX`]
-//! times: the AI part's answer and everything made from it are
-//! dropped, the front closes its socket to that AI part and sends
+//! times, after one question whose first choice stays on the page
+//! (nothing is sent to the launcher while it is open): the AI part's
+//! answer and everything made from it are dropped, the front closes its socket to that AI part and sends
 //! `AINW` ([`frame::AI_AGAIN`]) to the launcher, which stops that AI
 //! part, starts a new one and hands over the socket to it in `AISK`
 //! ([`frame::AI_SOCKET`], [`real::receive_ai_socket`]); the consent is

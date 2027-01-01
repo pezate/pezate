@@ -321,17 +321,44 @@ pub const CONSENT_NO_BACK: &str = "After this you cannot go back to the earlier 
 /// part for this setup: going back from the page of the changes drops
 /// the AI's answer.
 pub const CONSENT_BACK_AGAIN: &str =
-    "You can still go back after this; the AI service's answer is then dropped.";
+    "You can still go back after this, but the AI service's answer is then dropped.";
 
 /// On the consent page after the person went back from the page of the
 /// changes: the answer was dropped, and Send sends the facts again to a
 /// new AI part.
-pub const ANSWER_DROPPED_LINE: &str = "The AI service's answer was dropped. To get a new one, \
-     choose Send: the facts are sent again.";
+pub const ANSWER_DROPPED_LINE: &str = "You went back, so the AI service's answer was dropped. \
+     Choose Send to send the facts again and get a new one.";
 
 /// When the launcher did not give the socket of a new AI part after
 /// the person went back from the page of the changes.
-pub const RENEW_FAILED_LINE: &str = "A new AI part could not be started. Nothing was written.";
+pub const RENEW_FAILED_LINE: &str =
+    "A new AI part could not be started, so the setup stops here. Nothing was written.";
+
+/// Under [`CONSENT_SEND`] on the pages once the person went back
+/// [`crate::AI_RENEW_MAX`] times (in place of [`CONSENT_NO_BACK`]):
+/// this time there is no way back after Send.
+pub const CONSENT_NO_BACK_USED: &str = "You have gone back 3 times, the most one setup allows. \
+     After you choose Send this time, you cannot go back.";
+
+/// On the page of the changes once the person went back
+/// [`crate::AI_RENEW_MAX`] times: why its key line has no `Esc Back`.
+pub const NO_BACK_LEFT_LINE: &str = "You cannot go back from here: 3 times is the most one setup \
+     allows, because each time the facts are sent again. To change an earlier answer, press \
+     Ctrl-C to stop (nothing is written), then run pezate setup again.";
+
+/// The question asked once before Esc goes back from the page of the
+/// changes, over it.
+pub const BACK_QUESTION: &str = "Go back? The AI service's answer and your choices on this page \
+     are dropped. To get a new answer, the facts are sent again, and your AI service may charge \
+     for it.";
+/// Its first choice, where the cursor starts: stay on the page.
+pub const BACK_STAY: &str = "Stay on this page";
+/// Its second choice: go back to the consent page.
+pub const BACK_GO: &str = "Go back";
+
+/// Shown while the launcher starts a new AI part
+/// ([`crate::AI_RENEW_WAIT`]).
+pub const RENEW_STARTING_LINE: &str = "Starting a new AI part. This can take up to 15 seconds.";
 
 /// Above the key's field when a key was typed before and the person
 /// came back to it: Enter alone keeps that key (where it would stop the
@@ -381,6 +408,12 @@ pub const PAGES_ONLY: &[&str] = &[
     CONSENT_BACK_AGAIN,
     ANSWER_DROPPED_LINE,
     RENEW_FAILED_LINE,
+    CONSENT_NO_BACK_USED,
+    NO_BACK_LEFT_LINE,
+    BACK_QUESTION,
+    BACK_STAY,
+    BACK_GO,
+    RENEW_STARTING_LINE,
     KEY_KEPT_LINE,
     KEY_ERASED_LINE,
     STOP_AFTER_SENT,
@@ -669,6 +702,12 @@ pub const ALL: &[&str] = &[
     CONSENT_BACK_AGAIN,
     ANSWER_DROPPED_LINE,
     RENEW_FAILED_LINE,
+    CONSENT_NO_BACK_USED,
+    NO_BACK_LEFT_LINE,
+    BACK_QUESTION,
+    BACK_STAY,
+    BACK_GO,
+    RENEW_STARTING_LINE,
     KEY_KEPT_LINE,
     KEY_ERASED_LINE,
     STOP_AFTER_SENT,
@@ -794,6 +833,12 @@ pub const KEYED: &[(&str, &str)] = &[
     ("front.consent_back_again", CONSENT_BACK_AGAIN),
     ("front.answer_dropped", ANSWER_DROPPED_LINE),
     ("front.renew_failed", RENEW_FAILED_LINE),
+    ("front.consent_no_back_used", CONSENT_NO_BACK_USED),
+    ("front.no_back_left", NO_BACK_LEFT_LINE),
+    ("front.back_question", BACK_QUESTION),
+    ("front.back_stay", BACK_STAY),
+    ("front.back_go", BACK_GO),
+    ("front.renew_starting", RENEW_STARTING_LINE),
     ("front.key_kept", KEY_KEPT_LINE),
     ("front.key_erased", KEY_ERASED_LINE),
     ("front.stop_after_sent", STOP_AFTER_SENT),

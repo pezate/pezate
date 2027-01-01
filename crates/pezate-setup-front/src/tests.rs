@@ -5256,6 +5256,12 @@ mod pages {
         ai
     }
 
+    /// Esc on the page of the changes, then "Go back" at the question
+    /// before going back (one under "Stay on this page").
+    fn back_out() -> Vec<Step> {
+        vec![esc(), ty(key::DOWN), ty(key::ENTER)]
+    }
+
     fn run_renewing(ai: FakeAi, script: Vec<Step>) -> Ran {
         run_with(Language::En, SMALLEST, ai, script)
     }
@@ -5279,7 +5285,7 @@ mod pages {
     /// into the bundle.
     #[test]
     fn esc_after_sending_drops_the_answer_and_asks_a_new_ai_part() {
-        let script = [to_consent(), send(), vec![esc()], send(), take_all()].concat();
+        let script = [to_consent(), send(), back_out(), send(), take_all()].concat();
         let r = run_renewing(renewing(3, &[PROPOSAL_B]), script);
         // One new AI part; the old one got the request once, the new one
         // the same bytes again.
@@ -5323,7 +5329,7 @@ mod pages {
     /// before going back is not kept: every box is checked again.
     #[test]
     fn the_consent_is_asked_again_and_no_choice_of_the_old_answer_is_kept() {
-        let script = [to_consent(), send(), vec![esc()], pick(0)].concat();
+        let script = [to_consent(), send(), back_out(), pick(0)].concat();
         let r = run_renewing(renewing(3, &[PROPOSAL]), script);
         stopped_with(&r, stop::DECLINED);
         assert_eq!(r.ai.rounds.len(), 1);
@@ -5333,7 +5339,8 @@ mod pages {
         let script = [
             to_consent(),
             send(),
-            vec![ty(key::END), ty(b" "), esc()],
+            vec![ty(key::END), ty(b" ")],
+            back_out(),
             send(),
             take_all(),
         ]
@@ -5358,7 +5365,8 @@ mod pages {
             to_consent(),
             send(),
             // The changes, the consent, the level: back to the model.
-            vec![esc(), esc(), esc()],
+            back_out(),
+            vec![esc(), esc()],
             vec![ty(key::END), ty(key::BACKSPACE), ty(b"9"), ty(key::ENTER)],
             vec![ty(key::END), ty(key::ENTER)],
             send(),
@@ -5388,7 +5396,8 @@ mod pages {
         let to_endpoint = [
             to_consent(),
             send(),
-            vec![esc(), esc(), esc(), esc(), esc()],
+            back_out(),
+            vec![esc(), esc(), esc(), esc()],
         ]
         .concat();
         let changed = [
@@ -5471,7 +5480,7 @@ mod pages {
             Step::Fast(b"\x1b".to_vec()),
             hour(),
         ];
-        let script = [to_consent(), send(), vec![esc()], send(), escs, take_all()].concat();
+        let script = [to_consent(), send(), back_out(), send(), escs, take_all()].concat();
         let r = run_renewing(ai, script);
         bundle_of(&r.outcome);
         assert_eq!(r.ai.rounds.len(), 1);
@@ -5488,7 +5497,7 @@ mod pages {
         let script = [
             to_consent(),
             send(),
-            vec![esc()],
+            back_out(),
             send(),
             vec![esc(), ty(key::ENTER)],
             take_all(),
@@ -5526,7 +5535,7 @@ mod pages {
         let mut ai = renewing(3, &[PROPOSAL]);
         ai.renew_fails = true;
         let idle = Step::Idle(std::time::Duration::from_secs(1));
-        let r = run_renewing(ai, [to_consent(), send(), vec![esc(), idle]].concat());
+        let r = run_renewing(ai, [to_consent(), send(), back_out(), vec![idle]].concat());
         stopped_with(&r, stop::AI_FAILED);
         assert_eq!(r.term.borrow().mode, COOKED);
         let after = r.term.borrow().after_leaving();
@@ -5553,22 +5562,53 @@ mod pages {
     /// Japanese; the other tables hold the English text.
     #[test]
     fn the_texts_of_going_back_after_sending_are_exact() {
+        // The texts say 3: the limit of the launcher.
+        assert_eq!(crate::AI_RENEW_MAX, 3);
         let cases = [
             (
                 t::CONSENT_BACK_AGAIN,
-                "You can still go back after this; the AI service's answer is then dropped.",
-                "\u{9001}\u{3063}\u{305f}\u{5f8c}\u{3082}\u{623b}\u{308c}\u{307e}\u{3059}\u{3002}\u{305d}\u{306e}\u{3068}\u{304d}\u{306f} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{3092}\u{6368}\u{3066}\u{307e}\u{3059}\u{3002}",
+                "You can still go back after this, but the AI service's answer is then dropped.",
+                "\u{9001}\u{3063}\u{305f}\u{5f8c}\u{3082}\u{623b}\u{308c}\u{307e}\u{3059}\u{304c}\u{3001}\u{305d}\u{306e}\u{3068}\u{304d}\u{306f} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{304c}\u{6d88}\u{3048}\u{307e}\u{3059}\u{3002}",
             ),
             (
                 t::ANSWER_DROPPED_LINE,
-                "The AI service's answer was dropped. To get a new one, choose Send: the facts \
-                 are sent again.",
-                "AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6368}\u{3066}\u{307e}\u{3057}\u{305f}\u{3002}\u{65b0}\u{3057}\u{3044}\u{7b54}\u{3048}\u{3092}\u{5f97}\u{308b}\u{306b}\u{306f}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3073}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308a}\u{307e}\u{3059}\u{3002}",
+                "You went back, so the AI service's answer was dropped. Choose Send to send the facts again and get a new one.",
+                "\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{3063}\u{305f}\u{306e}\u{3067}\u{3001}AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6d88}\u{3048}\u{307e}\u{3057}\u{305f}\u{3002}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3076}\u{3068}\u{3001}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{3063}\u{3066}\u{65b0}\u{3057}\u{3044}\u{7b54}\u{3048}\u{3092}\u{53d7}\u{3051}\u{53d6}\u{308a}\u{307e}\u{3059}\u{3002}",
             ),
             (
                 t::RENEW_FAILED_LINE,
-                "A new AI part could not be started. Nothing was written.",
-                "\u{65b0}\u{3057}\u{3044} AI \u{306e}\u{90e8}\u{5206}\u{3092}\u{8d77}\u{52d5}\u{3067}\u{304d}\u{307e}\u{305b}\u{3093}\u{3067}\u{3057}\u{305f}\u{3002}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{3093}\u{3067}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}",
+                "A new AI part could not be started, so the setup stops here. Nothing was written.",
+                "\u{65b0}\u{3057}\u{3044} AI \u{306e}\u{90e8}\u{54c1}\u{3092}\u{8d77}\u{52d5}\u{3067}\u{304d}\u{306a}\u{304b}\u{3063}\u{305f}\u{306e}\u{3067}\u{3001}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3092}\u{3053}\u{3053}\u{3067}\u{6b62}\u{3081}\u{307e}\u{3059}\u{3002}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{3093}\u{3067}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}",
+            ),
+            (
+                t::CONSENT_NO_BACK_USED,
+                "You have gone back 3 times, the most one setup allows. After you choose Send this time, you cannot go back.",
+                "1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067}\u{623b}\u{308c}\u{308b} 3 \u{56de}\u{3092}\u{4f7f}\u{3044}\u{307e}\u{3057}\u{305f}\u{3002}\u{4eca}\u{56de}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3093}\u{3060}\u{5f8c}\u{306f}\u{3001}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}",
+            ),
+            (
+                t::NO_BACK_LEFT_LINE,
+                "You cannot go back from here: 3 times is the most one setup allows, because each time the facts are sent again. To change an earlier answer, press Ctrl-C to stop (nothing is written), then run pezate setup again.",
+                "\u{3053}\u{3053}\u{304b}\u{3089}\u{306f}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}\u{623b}\u{308b}\u{305f}\u{3073}\u{306b}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308b}\u{305f}\u{3081}\u{3001}1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067} 3 \u{56de}\u{307e}\u{3067}\u{306b}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}\u{524d}\u{306e}\u{7b54}\u{3048}\u{3092}\u{5909}\u{3048}\u{308b}\u{306b}\u{306f}\u{3001}Ctrl-C \u{3067}\u{3084}\u{3081}\u{3066}\u{ff08}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093}\u{ff09}\u{3001}\u{3082}\u{3046}\u{4e00}\u{5ea6} pezate setup \u{3092}\u{5b9f}\u{884c}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+            ),
+            (
+                t::BACK_QUESTION,
+                "Go back? The AI service's answer and your choices on this page are dropped. To get a new answer, the facts are sent again, and your AI service may charge for it.",
+                "\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{304b}? AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{3068}\u{3001}\u{3053}\u{306e}\u{753b}\u{9762}\u{3067}\u{9078}\u{3093}\u{3060}\u{5185}\u{5bb9}\u{306f}\u{6d88}\u{3048}\u{307e}\u{3059}\u{3002}\u{65b0}\u{3057}\u{3044}\u{7b54}\u{3048}\u{3092}\u{5f97}\u{308b}\u{306b}\u{306f}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308b}\u{305f}\u{3081}\u{3001}AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{6599}\u{91d1}\u{304c}\u{307e}\u{305f}\u{304b}\u{304b}\u{308b}\u{3053}\u{3068}\u{304c}\u{3042}\u{308a}\u{307e}\u{3059}\u{3002}",
+            ),
+            (
+                t::BACK_STAY,
+                "Stay on this page",
+                "\u{3053}\u{306e}\u{753b}\u{9762}\u{306b}\u{6b8b}\u{308b}",
+            ),
+            (
+                t::BACK_GO,
+                "Go back",
+                "\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308b}",
+            ),
+            (
+                t::RENEW_STARTING_LINE,
+                "Starting a new AI part. This can take up to 15 seconds.",
+                "\u{65b0}\u{3057}\u{3044} AI \u{306e}\u{90e8}\u{54c1}\u{3092}\u{8d77}\u{52d5}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}15 \u{79d2}\u{307b}\u{3069}\u{304b}\u{304b}\u{308b}\u{3053}\u{3068}\u{304c}\u{3042}\u{308a}\u{307e}\u{3059}\u{3002}",
             ),
         ];
         for (text, en, ja) in cases {
@@ -5576,14 +5616,14 @@ mod pages {
             assert_eq!(t::tr(Lang::Ja, text), ja);
             assert_eq!(t::tr(Lang::De, text), en);
         }
-        let menu = flow::consent_menu_for(Lang::Ja, true);
+        let menu = flow::consent_menu_for(Lang::Ja, flow::AfterSend::BackAgain);
         let sending = menu.choices.iter().find(|c| c.answer == "y").unwrap();
         assert_eq!(
             sending.detail,
             [t::tr(Lang::Ja, t::CONSENT_BACK_AGAIN).to_string()]
         );
         // In Japanese on the pages: the line and the hints.
-        let script = [to_consent(), send(), vec![esc(), ty(key::END)]].concat();
+        let script = [to_consent(), send(), back_out(), vec![ty(key::END)]].concat();
         let r = run_with(Language::Ja, SMALLEST, renewing(3, &[PROPOSAL]), script);
         let all = r.term.borrow().plain();
         assert!(
@@ -5594,5 +5634,170 @@ mod pages {
             all.contains(st::tr(Lang::Ja, st::KEYS_CHECKS_BACK)),
             "{all}"
         );
+    }
+
+    /// Esc on the page of the changes asks first, over the page, in
+    /// the form of the question before stopping: "Stay on this page"
+    /// first. Staying keeps the answer and the boxes as they were and
+    /// asks nothing of the launcher; only "Go back" asks it, once.
+    #[test]
+    fn esc_on_the_changes_asks_first_and_staying_keeps_everything() {
+        // The last box unchecked, Esc, Enter on "Stay on this page",
+        // Enter: the bundle of the same page answered without Esc.
+        let unchecked = vec![ty(key::END), ty(b" ")];
+        let script = [
+            to_consent(),
+            send(),
+            unchecked.clone(),
+            vec![esc(), ty(key::ENTER), ty(key::ENTER)],
+        ]
+        .concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL]), script);
+        let plain = run_renewing(
+            renewing(3, &[PROPOSAL]),
+            [to_consent(), send(), unchecked, vec![ty(key::ENTER)]].concat(),
+        );
+        assert_eq!(
+            bundle_of(&r.outcome).as_ref(),
+            bundle_of(&plain.outcome).as_ref()
+        );
+        assert!(r.ai.rounds.is_empty(), "nothing went to root");
+        let all = r.term.borrow().plain();
+        let asked = last_page_with(&all, "Go back?");
+        assert!(bare(&asked).contains(&bare(t::BACK_QUESTION)), "{asked}");
+        let on = |x: &str| asked.find(x).unwrap_or_else(|| panic!("{x}: {asked}"));
+        assert!(
+            on(&format!("> (*) {}", t::BACK_STAY)) < on(&format!("( ) {}", t::BACK_GO)),
+            "{asked}"
+        );
+        assert!(!all.contains(st::STOP_QUESTION), "{all}");
+        assert!(!all.contains(t::RENEW_STARTING_LINE), "{all}");
+        // "Go back": the launcher is asked once for a new AI part.
+        let script = [to_consent(), send(), back_out(), pick(0)].concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL]), script);
+        stopped_with(&r, stop::DECLINED);
+        assert_eq!(r.ai.rounds.len(), 1);
+        assert_eq!(r.ai.renews, 2);
+    }
+
+    /// While root starts the new AI part, the page says so.
+    #[test]
+    fn a_line_shows_while_the_new_ai_part_starts() {
+        let script = [to_consent(), send(), back_out(), send(), take_all()].concat();
+        let r = run_renewing(renewing(3, &[PROPOSAL]), script);
+        bundle_of(&r.outcome);
+        let all = r.term.borrow().plain();
+        let starting = all
+            .find(t::RENEW_STARTING_LINE)
+            .unwrap_or_else(|| panic!("{all}"));
+        let dropped = all.find("answer was dropped").unwrap();
+        assert!(starting < dropped, "{all}");
+        // Not on the consent page that follows.
+        let again = last_page_with(&all, "answer was dropped");
+        assert!(!again.contains(t::RENEW_STARTING_LINE), "{again}");
+    }
+
+    /// After the third time back, the consent page says that Send has
+    /// no way back this time, and the page of the changes says first
+    /// why its key line has no Esc Back; before that, neither shows.
+    /// On the smallest terminal.
+    #[test]
+    fn after_three_times_back_the_pages_say_why_there_is_no_way_back() {
+        let max = crate::AI_RENEW_MAX;
+        let mut script = [to_consent(), send()].concat();
+        for _ in 0..max {
+            script.extend(back_out());
+            script.extend(send());
+        }
+        script.extend(vec![esc(), ty(key::ENTER)]);
+        script.extend(take_all());
+        let r = run_renewing(renewing(max, &[PROPOSAL; 3]), script);
+        bundle_of(&r.outcome);
+        assert_eq!(r.ai.rounds.len(), max);
+        let all = r.term.borrow().plain();
+        let last = &all[all.rfind("answer was dropped").unwrap()..];
+        let before = &all[..all.rfind("answer was dropped").unwrap()];
+        assert!(
+            bare(last).contains(&bare(t::CONSENT_NO_BACK_USED)),
+            "{last}"
+        );
+        assert!(!bare(last).contains(&bare(t::CONSENT_BACK_AGAIN)), "{last}");
+        assert!(!bare(last).contains(&bare(t::CONSENT_NO_BACK)), "{last}");
+        let changes = &last[last.find("You cannot go back from here").unwrap()..];
+        assert!(
+            bare(changes).starts_with(&bare(t::NO_BACK_LEFT_LINE)),
+            "{changes}"
+        );
+        assert!(changes.contains(st::KEYS_CHECKS), "{changes}");
+        assert!(!changes.contains(st::KEYS_CHECKS_BACK), "{changes}");
+        // Esc there asks before stopping, as before.
+        assert!(changes.contains(st::STOP_QUESTION), "{changes}");
+        assert!(!changes.contains("Go back?"), "{changes}");
+        for text in [t::CONSENT_NO_BACK_USED, t::NO_BACK_LEFT_LINE] {
+            assert!(!bare(before).contains(&bare(text)), "{text}");
+        }
+        // Each row within 80 columns.
+        for row in all.lines() {
+            assert!(pezate_i18n::width(row) <= 80, "{row}");
+        }
+    }
+
+    /// In Japanese: the question before going back and the lines after
+    /// the third time.
+    #[test]
+    fn going_back_in_japanese() {
+        let max = crate::AI_RENEW_MAX;
+        let mut script = [to_consent(), send(), vec![esc(), ty(key::END)]].concat();
+        let r = run_with(
+            Language::Ja,
+            SMALLEST,
+            renewing(max, &[PROPOSAL]),
+            script.clone(),
+        );
+        let all = r.term.borrow().plain();
+        for text in [t::BACK_QUESTION, t::BACK_STAY, t::BACK_GO] {
+            assert!(bare(&all).contains(&bare(t::tr(Lang::Ja, text))), "{all}");
+        }
+        script.truncate(script.len() - 2);
+        for _ in 0..max {
+            script.extend(back_out());
+            script.extend(send());
+        }
+        script.push(ty(key::END));
+        let r = run_with(
+            Language::Ja,
+            SMALLEST,
+            renewing(max, &[PROPOSAL; 3]),
+            script,
+        );
+        let all = r.term.borrow().plain();
+        for text in [
+            t::RENEW_STARTING_LINE,
+            t::CONSENT_NO_BACK_USED,
+            t::NO_BACK_LEFT_LINE,
+        ] {
+            assert!(bare(&all).contains(&bare(t::tr(Lang::Ja, text))), "{text}");
+        }
+    }
+
+    /// The Japanese table calls the AI part "AI \u{306e}\u{90e8}\u{54c1}"
+    /// (a part of pezate), never "AI \u{306e}\u{90e8}\u{5206}".
+    #[test]
+    fn the_japanese_texts_call_it_the_ai_part() {
+        let part = "AI \u{306e}\u{90e8}\u{54c1}";
+        let old = "AI \u{306e}\u{90e8}\u{5206}";
+        for text in [
+            t::CONSENT_SYSTEM_PROMPT,
+            t::REFUSED_SENTENCE,
+            t::AI_FAILED_LINE,
+            t::RENEW_FAILED_LINE,
+            t::RENEW_STARTING_LINE,
+        ] {
+            let ja = t::tr(Lang::Ja, text);
+            assert!(ja.contains(part), "{ja}");
+        }
+        for (_, text) in t::KEYED {
+            assert!(!t::tr(Lang::Ja, text).contains(old), "{text}");
+        }
     }
 }

@@ -8,7 +8,7 @@ use pezate_term::Size;
 
 use crate::fake::{fake, key, paste, typed, Fake, Shared, Step, COOKED};
 use crate::texts as t;
-use crate::{Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped, Until};
+use crate::{BackAsk, Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped, Until};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1243,6 +1243,97 @@ fn a_lone_esc_goes_back_where_going_back_is_on() {
 /// (the page ends as going back; the caller takes none of its boxes),
 /// the hints offer `Esc Back`, and the key after it is left for the next
 /// page. Off, Esc asks before stopping and the hints do not offer it.
+fn back_ask() -> BackAsk {
+    BackAsk {
+        question: "Drop the answer?".to_string(),
+        stay: "Stay here".to_string(),
+        go: "Leave".to_string(),
+    }
+}
+
+/// With a question before going back, a lone Esc asks it once; its
+/// first choice (where the cursor starts) stays, and the page goes on
+/// as it was: its boxes and its cursor. Going back needs the second
+/// choice. Esc at the question stays too.
+#[test]
+fn a_question_before_going_back_stays_first() {
+    let c = choices(&["One", "Two"]);
+    // Down to the second box and uncheck it, Esc, Enter on "Stay
+    // here"; Space now acts on the second box again (checked back),
+    // then Up, Space unchecks the first; Enter answers.
+    let (mut f, s) = form(typed(&[
+        key::DOWN,
+        key::SPACE,
+        b"\x1b",
+        key::ENTER,
+        key::SPACE,
+        key::UP,
+        key::SPACE,
+        key::ENTER,
+    ]));
+    f.set_back(true);
+    f.set_back_ask(Some(back_ask()));
+    let mut checked = [true, true];
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert!(!f.went_back());
+    assert_eq!(checked, [false, true]);
+    let all = s.borrow().plain();
+    assert!(all.contains("Drop the answer?"), "{all}");
+    let asked = &all[all.find("Drop the answer?").unwrap()..];
+    let on = |x: &str| asked.find(x).unwrap_or_else(|| panic!("{x}: {asked}"));
+    assert!(on("> (*) Stay here") < on("( ) Leave"), "{asked}");
+    assert!(!all.contains(t::STOP_QUESTION), "{all}");
+    // Esc at the question stays as well.
+    let (mut f, _) = form(typed(&[b"\x1b", b"\x1b", key::ENTER]));
+    f.set_back(true);
+    f.set_back_ask(Some(back_ask()));
+    let mut checked = [true, true];
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert!(!f.went_back());
+    // The second choice goes back; the key after it is left.
+    let (mut f, s) = form(typed(&[b"\x1b", key::DOWN, key::ENTER, key::ENTER]));
+    f.set_back(true);
+    f.set_back_ask(Some(back_ask()));
+    let mut checked = [true, true];
+    assert_eq!(
+        f.checks(&page(&["Changes."]), &c, &mut checked),
+        Err(Stopped)
+    );
+    assert!(f.went_back());
+    assert_eq!(s.borrow().script, [Step::Type(key::ENTER.to_vec())]);
+}
+
+/// Ctrl-C at the question before going back opens the question
+/// before stopping; going on comes back to it, and stopping stops.
+#[test]
+fn ctrl_c_at_the_question_before_going_back_asks_before_stopping() {
+    let c = choices(&["One"]);
+    let (mut f, s) = form(typed(&[
+        b"\x1b",
+        key::CTRL_C,
+        key::ENTER,
+        key::ENTER,
+        key::ENTER,
+    ]));
+    f.set_back(true);
+    f.set_back_ask(Some(back_ask()));
+    let mut checked = [true];
+    assert_eq!(f.checks(&page(&["Changes."]), &c, &mut checked), Ok(()));
+    assert!(!f.went_back());
+    let all = s.borrow().plain();
+    let stop = all.find(t::STOP_QUESTION).unwrap();
+    assert!(all[stop..].contains("Drop the answer?"), "{all}");
+    let (mut f, _) = form(typed(&[b"\x1b", key::CTRL_C, key::CTRL_C]));
+    f.set_back(true);
+    f.set_back_ask(Some(back_ask()));
+    let mut checked = [true];
+    assert_eq!(
+        f.checks(&page(&["Changes."]), &c, &mut checked),
+        Err(Stopped)
+    );
+    assert!(!f.went_back());
+}
+
 #[test]
 fn a_page_with_boxes_goes_back_where_going_back_is_on() {
     let c = choices(&["One", "Two"]);
@@ -1315,8 +1406,9 @@ fn the_back_and_stop_texts_are_exact() {
     );
     assert_eq!(
         t::HELP_BACK,
-        "Esc goes back one screen and keeps your answers. After the facts were sent, going back \
-         drops the AI service's answer; to get a new one, the facts are sent again."
+        "Esc goes back one screen and keeps your answers. After the facts were sent, you can go \
+         back up to 3 times; each time the AI service's answer is dropped and the facts must be \
+         sent again."
     );
     assert_eq!(
         t::KEYS_CHECKS,
@@ -1349,7 +1441,7 @@ fn the_back_and_stop_texts_are_exact() {
     );
     assert_eq!(
         ja(t::HELP_BACK),
-        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306b}\u{623b}\u{308b}\u{3068}\u{3001}AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6368}\u{3066}\u{307e}\u{3059}\u{3002}\u{65b0}\u{3057}\u{3044}\u{7b54}\u{3048}\u{3092}\u{5f97}\u{308b}\u{306b}\u{306f}\u{3001}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308a}\u{307e}\u{3059}\u{3002}"
+        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306b}\u{623b}\u{308c}\u{308b}\u{306e}\u{306f} 3 \u{56de}\u{307e}\u{3067}\u{3067}\u{3001}\u{623b}\u{308b}\u{305f}\u{3073}\u{306b} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6d88}\u{3048}\u{3001}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308b}\u{3053}\u{3068}\u{306b}\u{306a}\u{308a}\u{307e}\u{3059}\u{3002}"
     );
     assert_eq!(
         ja(t::KEYS_CHECKS),

@@ -144,6 +144,9 @@ enum Mode {
     Help,
     /// The question before stopping, over a page.
     StopAsk,
+    /// The question before going back ([`Form::set_back_ask`]), over a
+    /// page.
+    BackAsk,
     /// Drawn once and not waited on.
     Shown,
 }
@@ -213,6 +216,21 @@ pub struct Form<D: Device> {
     went_back: bool,
     /// Shown above the question before stopping ([`Form::set_stop_note`]).
     stop_note: Option<String>,
+    /// Asked before Esc goes back ([`Form::set_back_ask`]).
+    back_ask: Option<BackAsk>,
+}
+
+/// The question asked before Esc goes back from a page where going
+/// back drops something that cannot be got back ([`Form::set_back_ask`]).
+/// Every text is pezate's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackAsk {
+    /// The question: what going back drops.
+    pub question: String,
+    /// The first choice, where the cursor starts: stay on the page.
+    pub stay: String,
+    /// The second choice: go back.
+    pub go: String,
 }
 
 /// `s`, a text of pezate's own, as rows of at most `width` columns
@@ -323,6 +341,7 @@ impl<D: Device> Form<D> {
             back: false,
             went_back: false,
             stop_note: None,
+            back_ask: None,
         })
     }
 
@@ -351,6 +370,18 @@ impl<D: Device> Form<D> {
     /// (why there is no way back from here), or none.
     pub fn set_stop_note(&mut self, note: Option<String>) {
         self.stop_note = note;
+    }
+
+    /// A question asked once before Esc goes back from the pages shown
+    /// from now on where going back is on ([`Form::set_back`]), or none
+    /// (Esc goes back at once, the default). It has the form of the
+    /// question before stopping: a page over the page, whose first
+    /// choice, where the cursor starts, stays on the page (nothing is
+    /// lost on that side). Staying, or Esc at the question, leaves the
+    /// page as it was: its boxes, its cursor and its window. Ctrl-C and
+    /// its kin at the question open the question before stopping.
+    pub fn set_back_ask(&mut self, ask: Option<BackAsk>) {
+        self.back_ask = ask;
     }
 
     /// Whether the pages are on the full screen (not given back yet).
@@ -740,6 +771,8 @@ impl<D: Device> Form<D> {
                     _ if !stop_key => continue,
                     Mode::Page if back && !ctrl_stop => continue,
                     Mode::Help => return Ok(()),
+                    // Staying, as Esc at the question does.
+                    Mode::BackAsk if !ctrl_stop => return Ok(()),
                     _ => return Err(Stopped),
                 }
             };
@@ -753,10 +786,33 @@ impl<D: Device> Form<D> {
                 // keys that stop, pressed again, stop.
                 Mode::StopAsk if ctrl_stop => return Err(Stopped),
                 Mode::StopAsk if stop_key => return Ok(()),
+                // At the question before going back, Esc closes it
+                // (staying); Ctrl-C and its kin open the question
+                // before stopping over it, and going on comes back to
+                // the question.
+                Mode::BackAsk if ctrl_stop => {
+                    self.ask_stop()?;
+                    fresh = true;
+                    dropped = self.dropped();
+                    continue;
+                }
+                Mode::BackAsk if stop_key => return Ok(()),
                 // A lone Esc (the key reader waited to tell it from a
                 // sequence, and it did not come with dropped input):
-                // one page back. Nothing of this page is answered.
+                // one page back, after the question when there is one.
+                // Nothing of this page is answered.
                 Mode::Page if back && key == Key::Esc => {
+                    if let Some(ask) = self.back_ask.clone() {
+                        if !self.ask_back(&ask)? {
+                            // Staying: the page as it was, its boxes,
+                            // cursor and window; the Enter that
+                            // answered the question is not a key of
+                            // this page.
+                            fresh = true;
+                            dropped = self.dropped();
+                            continue;
+                        }
+                    }
                     self.went_back = true;
                     return Err(Stopped);
                 }
@@ -931,6 +987,35 @@ impl<D: Device> Form<D> {
         } else {
             Err(Stopped)
         }
+    }
+
+    /// The question before going back, as a page over the page that
+    /// was open: staying is the first choice and where the cursor
+    /// starts. `Ok(true)` to go back.
+    fn ask_back(&mut self, ask: &BackAsk) -> Result<bool, Stopped> {
+        let page = Page {
+            step: String::new(),
+            body: vec![Block::Own(ask.question.clone())],
+            help: String::new(),
+        };
+        let choices = [
+            Choice {
+                label: ask.stay.clone(),
+                detail: Vec::new(),
+            },
+            Choice {
+                label: ask.go.clone(),
+                detail: Vec::new(),
+            },
+        ];
+        let mut kind = Kind::Radio {
+            choices: &choices,
+            extra: None,
+            keyed: false,
+        };
+        self.picked = 0;
+        self.run(&page, &mut kind, Mode::BackAsk, 0)?;
+        Ok(std::mem::take(&mut self.picked) == 1)
     }
 
     fn help(&mut self, page: &Page) -> Result<(), Stopped> {

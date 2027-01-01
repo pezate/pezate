@@ -90,7 +90,7 @@ mod until;
 pub mod fake;
 
 pub use form::{
-    Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped, DROP_LOOK, MAX_COLS,
+    BackAsk, Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped, DROP_LOOK, MAX_COLS,
 };
 pub use until::Until;
 
