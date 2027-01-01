@@ -858,6 +858,12 @@ struct Fake {
     ai_ok: bool,
     /// What `start_ai` answers.
     ai_start: Result<(), &'static str>,
+    /// What `start_ai` answers, in order; then `ai_start`.
+    ai_starts: VecDeque<Result<(), &'static str>>,
+    /// What `ai_not_dumpable` answers, in order; then `ai_ok`.
+    ai_checks: VecDeque<bool>,
+    /// What `stop_ai` answers, in order; then `Ok`.
+    ai_stop: VecDeque<Result<(), &'static str>>,
     log: Vec<String>,
     said: Vec<String>,
     handed: Option<Vec<u8>>,
@@ -974,6 +980,9 @@ impl Fake {
             front_ok: true,
             ai_ok: true,
             ai_start: Ok(()),
+            ai_stop: VecDeque::new(),
+            ai_starts: VecDeque::new(),
+            ai_checks: VecDeque::new(),
             log: Vec::new(),
             said: Vec::new(),
             handed: None,
@@ -1185,11 +1194,24 @@ impl Host for Fake {
     }
     fn start_ai(&mut self, _: SetupUser) -> Result<(), &'static str> {
         self.log.push("ai".into());
-        self.ai_start
+        self.ai_starts.pop_front().unwrap_or(self.ai_start)
     }
     fn ai_not_dumpable(&mut self, _: SetupUser) -> bool {
         self.log.push("check ai".into());
-        self.ai_ok
+        self.ai_checks.pop_front().unwrap_or(self.ai_ok)
+    }
+    fn stop_ai(&mut self, u: SetupUser) -> Result<(), &'static str> {
+        assert_eq!(u, user());
+        self.log.push("stop ai".into());
+        self.ai_stop.pop_front().unwrap_or(Ok(()))
+    }
+    fn new_ai_socket(&mut self) -> Result<(), &'static str> {
+        self.log.push("new ai socket".into());
+        Ok(())
+    }
+    fn front_send_ai(&mut self) -> Result<(), &'static str> {
+        self.log.push("send ai".into());
+        Ok(())
     }
     fn draw_wanted(&mut self, term: Option<&str>) -> bool {
         assert_eq!(term, self.want_term);
@@ -1370,6 +1392,160 @@ impl Host for Fake {
     fn set_language(&mut self, lang: &'static str) {
         self.lang = crate::texts::lang_of(lang);
     }
+}
+
+/// The front's frames: not dumpable, `AINW` `n` times, then the bundle.
+fn renewing_frames(n: usize) -> VecDeque<Result<Frame, ReadError>> {
+    let bundle = format!(r#"{{"ai_key":"{KEY}"}}"#).into_bytes();
+    let mut v: VecDeque<Result<Frame, ReadError>> =
+        [Ok((ctl::DUMPABLE, ctl::PROTOCOL.as_bytes().to_vec()))].into();
+    for _ in 0..n {
+        v.push_back(Ok((ctl::AI_AGAIN, Vec::new())));
+    }
+    v.push_back(Ok((ctl::BUNDLE, bundle)));
+    v
+}
+
+/// The log from the first AI role's check to the next stop of every
+/// child.
+fn conversation(h: &Fake) -> Vec<&str> {
+    let log: Vec<&str> = h.log.iter().map(String::as_str).collect();
+    let from = log.iter().position(|l| *l == "hello ja").unwrap();
+    let to = from + log[from..].iter().position(|l| *l == "kill").unwrap();
+    log[from..to].to_vec()
+}
+
+/// The front asked for a new AI role after the person went back from
+/// the page of the changes: the old one is stopped and gone (with the
+/// front the only process of the setup user) before the new one is
+/// started, the new one is checked as the first was, and only then the
+/// front gets its socket. The run then goes on as before, and the
+/// bundle is handed over once.
+#[test]
+fn a_new_ai_role_replaces_the_old_one_only_after_it_is_gone() {
+    let mut h = Fake::new();
+    h.frames = renewing_frames(2);
+    let end = run(&mut h, &os(&["ja"]));
+    assert_eq!(end, End::Refused("handoff_failed"));
+    let renew = ["stop ai", "new ai socket", "ai", "check ai", "send ai"];
+    let mut want = vec!["hello ja", "ai", "check ai", "recv 3600s"];
+    for _ in 0..2 {
+        want.extend(renew);
+        want.push("recv");
+    }
+    let got: Vec<String> = conversation(&h)
+        .iter()
+        .map(|l| match l.strip_prefix("recv ") {
+            // Later reads wait for what is left of the hour.
+            Some(secs) if *l != "recv 3600s" => {
+                let n: u64 = secs.trim_end_matches('s').parse().unwrap();
+                assert!((3590..=3600).contains(&n), "{l}");
+                "recv".to_string()
+            }
+            _ => l.to_string(),
+        })
+        .collect();
+    assert_eq!(got, want);
+    assert!(h.handed.is_some());
+}
+
+/// One `AINW` more than the limit: protocol_error, every child
+/// stopped, nothing handed over, no new AI role.
+#[test]
+fn one_new_ai_role_more_than_the_limit_is_a_protocol_error() {
+    let mut h = Fake::new();
+    h.frames = renewing_frames(crate::AI_RENEW_MAX + 1);
+    let end = run(&mut h, &os(&["ja"]));
+    assert_eq!(end, End::Refused("protocol_error"));
+    assert!(h.handed.is_none());
+    let log = conversation(&h);
+    assert_eq!(
+        log.iter().filter(|l| **l == "send ai").count(),
+        crate::AI_RENEW_MAX
+    );
+    assert_eq!(
+        log.iter().filter(|l| **l == "ai").count(),
+        crate::AI_RENEW_MAX + 1
+    );
+    // Every child stopped right after the read.
+    let last = h.log.iter().rposition(|l| l.starts_with("recv ")).unwrap();
+    assert_eq!(h.log[last + 1], "kill");
+    // AINW with a payload is refused by the frame's limit.
+    assert_eq!(ctl::limit(ctl::AI_AGAIN), Some(0));
+    assert_eq!(ctl::limit(ctl::AI_SOCKET), Some(0));
+}
+
+/// When the old AI role does not go, or the new one cannot be started
+/// or confirmed not dumpable, nothing is handed over, the front gets no
+/// socket, and every child is stopped.
+#[test]
+fn a_new_ai_role_that_cannot_be_trusted_stops_the_setup() {
+    type Setup = fn(&mut Fake);
+    let cases: [(Setup, &str, &[&str]); 3] = [
+        (
+            |h| h.ai_stop = [Err("setup_child_survived")].into(),
+            "setup_child_survived",
+            &["stop ai"],
+        ),
+        (
+            |h| h.ai_starts = [Ok(()), Err("child_failed")].into(),
+            "child_failed",
+            &["stop ai", "new ai socket", "ai"],
+        ),
+        (
+            |h| h.ai_checks = [true, false].into(),
+            "dumpable_not_confirmed",
+            &["stop ai", "new ai socket", "ai", "check ai"],
+        ),
+    ];
+    for (setup, code, tail) in cases {
+        let mut h = Fake::new();
+        h.frames = renewing_frames(1);
+        setup(&mut h);
+        let end = run(&mut h, &os(&["ja"]));
+        assert_eq!(end, End::Refused(code));
+        assert!(h.handed.is_none(), "{code}");
+        let log = conversation(&h);
+        assert!(log.ends_with(tail), "{code}: {log:?}");
+        assert!(!h.log.iter().any(|l| l == "send ai"), "{code}");
+        // Every child stopped after it.
+        let at = h
+            .log
+            .iter()
+            .rposition(|l| l == tail[tail.len() - 1])
+            .unwrap();
+        assert_eq!(h.log[at + 1], "kill", "{code}");
+    }
+}
+
+/// Once the bundle came, the launcher reads the front no more: an
+/// `AINW` behind it is never read, no new AI role is started, and the
+/// root writer's last check follows with no way back.
+#[test]
+fn no_new_ai_role_after_the_bundle() {
+    let mut h = Fake::new();
+    let mut frames = renewing_frames(0);
+    frames.push_back(Ok((ctl::AI_AGAIN, Vec::new())));
+    h.frames = frames;
+    let end = run(&mut h, &os(&["ja"]));
+    assert_eq!(end, End::Refused("handoff_failed"));
+    assert!(h.handed.is_some());
+    assert_eq!(h.frames.len(), 1, "the AINW behind the bundle is not read");
+    assert_eq!(h.log.iter().filter(|l| *l == "ai").count(), 1);
+    assert!(!h.log.iter().any(|l| l == "stop ai"));
+}
+
+/// The real host makes a new AI socket pair only when it holds no end
+/// of one, sends it only on a control socket, and stops an AI role
+/// only when it has one. Nothing is started here.
+#[test]
+fn the_real_host_replaces_the_ai_role_only_in_order() {
+    let mut h = crate::real::RealHost::new(Paths::production());
+    assert_eq!(h.stop_ai(user()), Err("setup_child_survived"));
+    assert_eq!(h.new_ai_socket(), Ok(()));
+    assert_eq!(h.new_ai_socket(), Err("child_failed"));
+    // No control socket: nothing to send it on.
+    assert_eq!(h.front_send_ai(), Err("front_failed"));
 }
 
 #[test]

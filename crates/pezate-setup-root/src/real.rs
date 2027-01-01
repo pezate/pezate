@@ -1004,6 +1004,30 @@ pub fn send_draw_hello(sock: &OwnedFd, lang: &str, tty: &OwnedFd) -> Result<(), 
     FdWriter(sock).write_all(&frame[sent..]).map_err(|_| ())
 }
 
+/// Send the [`ctl::AI_SOCKET`] frame with exactly one descriptor, the
+/// front's end of the socket pair to a new AI role.
+pub fn send_ai_socket(sock: &OwnedFd, ai: &OwnedFd) -> Result<(), ()> {
+    let frame = ctl::header(ctl::AI_SOCKET, 0).map_err(|_| ())?;
+    let fds = [ai.as_fd()];
+    let mut space = [0u8; rustix::cmsg_space!(ScmRights(1))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
+        return Err(());
+    }
+    let sent = loop {
+        match rustix::net::sendmsg(
+            sock,
+            &[io::IoSlice::new(&frame)],
+            &mut control,
+            SendFlags::NOSIGNAL,
+        ) {
+            Err(Errno::INTR) => continue,
+            r => break r.map_err(|_| ())?,
+        }
+    };
+    FdWriter(sock).write_all(&frame[sent..]).map_err(|_| ())
+}
+
 /// Whether the launcher holds nothing a new part could reach or meet:
 /// none of `sockets` (its ends of the socket pairs of the front, of the
 /// AI role and of an earlier draw-only role) is open, and no child it
@@ -1493,6 +1517,50 @@ impl crate::flow::Host for RealHost {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn stop_ai(&mut self, user: SetupUser) -> Result<(), &'static str> {
+        let survived = "setup_child_survived";
+        let pid = self.ai.take().ok_or(survived)?;
+        // Only a pid not yet waited for: it cannot have been reused.
+        if self.known.contains(&pid) {
+            if let Some(p) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+                let _ = rustix::process::kill_process(p, Signal::Kill);
+            }
+            let deadline = Instant::now() + crate::REAP_TIMEOUT;
+            if self.wait_for(pid, deadline).is_none() {
+                return Err(survived);
+            }
+        }
+        // Whatever the old role left (a child of its own, or a process
+        // that took its uid) keeps the new one from starting.
+        let front = self.front.ok_or(survived)?;
+        match procs::uid_pids(self.proc(), user.uid, None) {
+            Ok(pids) if pids == [front] => Ok(()),
+            _ => Err(survived),
+        }
+    }
+
+    fn new_ai_socket(&mut self) -> Result<(), &'static str> {
+        if self.ai_front.is_some() || self.ai_child.is_some() || self.ai.is_some() {
+            return Err("child_failed");
+        }
+        let (ai_front, ai_child) = socketpair(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .map_err(|_| "child_failed")?;
+        self.ai_front = Some(ai_front);
+        self.ai_child = Some(ai_child);
+        Ok(())
+    }
+
+    fn front_send_ai(&mut self) -> Result<(), &'static str> {
+        let sock = self.ctl.as_ref().ok_or("front_failed")?;
+        let ai = self.ai_front.take().ok_or("front_failed")?;
+        send_ai_socket(sock, &ai).map_err(|()| "front_failed")
     }
 
     fn draw_wanted(&mut self, term: Option<&str>) -> bool {

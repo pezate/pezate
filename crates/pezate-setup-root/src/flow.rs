@@ -115,6 +115,24 @@ pub trait Host: Stopper {
     /// running [`Paths::ai`] (not the helper before its exec) within
     /// [`crate::DUMPABLE_TIMEOUT`].
     fn ai_not_dumpable(&mut self, user: SetupUser) -> bool;
+    /// Stop the AI role the front asked to replace ([`ctl::AI_AGAIN`]):
+    /// SIGKILL it (a pid not yet waited for, so not reused), wait for it
+    /// (at most [`crate::REAP_TIMEOUT`]), and then check in `/proc`
+    /// that the front is the only process with `user`'s uid as any of
+    /// its ids ([`crate::procs::uid_pids`]). The launcher's ends of the
+    /// old AI socket pair are closed already (the front's was handed
+    /// on, the role's given to it). `Err` (`setup_child_survived`)
+    /// when the role did not go or another process of `user` is left;
+    /// the caller then stops every child and writes nothing.
+    fn stop_ai(&mut self, user: SetupUser) -> Result<(), &'static str>;
+    /// A new socket pair for a new AI role, made only when no end of an
+    /// earlier pair is held (`child_failed`): one end for
+    /// [`Host::start_ai`], the other for [`Host::front_send_ai`].
+    fn new_ai_socket(&mut self) -> Result<(), &'static str>;
+    /// Send [`ctl::AI_SOCKET`] with exactly one descriptor, the front's
+    /// end of the pair [`Host::new_ai_socket`] made, and close it here
+    /// (`front_failed`).
+    fn front_send_ai(&mut self) -> Result<(), &'static str>;
     /// Whether the draw-only role is started at all
     /// ([`crate::draw::wanted`]): `term` is not `dumb`, the terminal on
     /// stdout is large enough for the full-screen pages, and
@@ -708,6 +726,21 @@ fn refused_or_stopped<H: Host + ?Sized>(h: &mut H, refused: &'static str) -> End
     }
 }
 
+/// Replace the AI role, as the front asked ([`ctl::AI_AGAIN`]): the old
+/// one is stopped and gone, and the front the only process of the
+/// setup user, before the new one starts; the new one is checked as the
+/// first was before the front gets its socket. No two AI roles are ever
+/// alive at once, and the root reads nothing of either.
+fn renew_ai<H: Host + ?Sized>(h: &mut H, user: SetupUser) -> Result<(), &'static str> {
+    h.stop_ai(user)?;
+    h.new_ai_socket()?;
+    h.start_ai(user)?;
+    if !h.ai_not_dumpable(user) {
+        return Err("dumpable_not_confirmed");
+    }
+    h.front_send_ai()
+}
+
 fn with_children<H: Host + ?Sized>(h: &mut H, c: Checked) -> End {
     let Checked {
         lang,
@@ -756,7 +789,29 @@ fn with_children<H: Host + ?Sized>(h: &mut H, c: Checked) -> End {
         let end = refused_or_stopped(h, "dumpable_not_confirmed");
         return finish(h, user, end);
     }
-    let bundle = match h.front_recv(&[ctl::BUNDLE, ctl::STOP], crate::FRONT_TIMEOUT) {
+    // The whole conversation has FRONT_TIMEOUT from here, however
+    // often the AI role is replaced.
+    let until = std::time::Instant::now() + crate::FRONT_TIMEOUT;
+    let mut wait = crate::FRONT_TIMEOUT;
+    let mut renewed = 0usize;
+    let bundle = loop {
+        let got = h.front_recv(&[ctl::BUNDLE, ctl::STOP, ctl::AI_AGAIN], wait);
+        match got {
+            Ok((tag, p)) if tag == ctl::AI_AGAIN && p.is_empty() => {
+                renewed += 1;
+                if renewed > crate::AI_RENEW_MAX {
+                    return finish(h, user, End::Refused("protocol_error"));
+                }
+                if let Err(code) = renew_ai(h, user) {
+                    return finish(h, user, End::Refused(code));
+                }
+                wait = until.saturating_duration_since(std::time::Instant::now());
+                continue;
+            }
+            other => break other,
+        }
+    };
+    let bundle = match bundle {
         Ok((tag, p)) if tag == ctl::BUNDLE && !p.is_empty() => p,
         Ok((tag, p)) if tag == ctl::STOP => {
             let end = match ctl::parse_stop(p.as_ref()) {

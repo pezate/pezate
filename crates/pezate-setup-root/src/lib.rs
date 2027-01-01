@@ -34,7 +34,13 @@
 //!    `pezate-setup-lower` ([`lower`]): the inspector (facts on a pipe),
 //!    then the front (control socket, [`ctl`]), and, only after the front
 //!    has reported that it is not dumpable, the AI role;
-//! 7. receives the bundle (or a stop reason) from the front, then kills
+//! 7. while the front asks for it (the person went back from the page
+//!    of the changes, after the facts were sent; at most
+//!    [`AI_RENEW_MAX`] times), replaces the AI role: stops it and waits
+//!    for it, checks that the front is the only `pezate-setup` process
+//!    left, starts a new AI role on a new socket pair, checks it as the
+//!    first, and only then gives the front its end ([`ctl`], item 5);
+//!    then receives the bundle (or a stop reason) from the front, kills
 //!    every child, waits until no child is left and checks `/proc` that no
 //!    `pezate-setup` process remains ([`stop`]); if one remains it writes
 //!    nothing;
@@ -359,6 +365,13 @@ pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the front has to report that it is not dumpable, and the AI
 /// role to become not dumpable.
 pub const DUMPABLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How many times the front may have the AI role replaced
+/// ([`ctl::AI_AGAIN`]): each new AI role is sent the facts and the key
+/// once more. The front stops asking at the same number
+/// (`pezate_setup_front::AI_RENEW_MAX`); one more is `protocol_error`.
+pub const AI_RENEW_MAX: usize = 3;
+
 /// How long the launcher waits for the draw-only role's first frame
 /// before it prints [`draw::OPENING_LINE`] (the wait goes on, up to
 /// [`DUMPABLE_TIMEOUT`] in all).

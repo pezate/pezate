@@ -39,7 +39,18 @@
 //!    unchanged, at most [`crate::CONFIG_MAX`] bytes, sent only when the
 //!    file is readable by group and others, see [`crate::Paths::config`]) or
 //!    [`NO_CONFIG`] (empty payload) when there is no such file.
-//! 5. front -> root exactly one of: [`BUNDLE`] (the bundle
+//! 5. front -> root at most [`crate::AI_RENEW_MAX`] times
+//!    [`AI_AGAIN`] (empty): the person went back from the page of the
+//!    changes after the facts were sent, and the front closed its end of
+//!    the socket to the AI role. The root then stops that AI role (SIGKILL
+//!    and `waitpid`), checks in `/proc` that the front is the only
+//!    `pezate-setup` process left, makes a new socket pair, starts a new
+//!    AI role on it, checks it as in item 1, and only then sends root ->
+//!    front [`AI_SOCKET`] (empty) with, in the same `sendmsg`,
+//!    `SCM_RIGHTS` with exactly one descriptor: the front's end of the new
+//!    pair. Any failure there stops every child and nothing is written;
+//!    one [`AI_AGAIN`] more than the limit is `protocol_error`. Then
+//! 6. front -> root exactly one of: [`BUNDLE`] (the bundle
 //!    `pezate-setup-bundle/1`, 1 to [`crate::BUNDLE_MAX`] bytes), or
 //!    [`STOP`] with a reason code `[a-z0-9_]{1,64}` (for example
 //!    `no_key`, `declined`, `ai_unreachable`, `proposal_invalid`,
@@ -71,6 +82,10 @@ pub const NO_CONFIG: [u8; 4] = *b"NOCF";
 pub const BUNDLE: [u8; 4] = *b"BNDL";
 /// front -> root: the setup stopped; the payload is the reason code.
 pub const STOP: [u8; 4] = *b"STOP";
+/// front -> root: stop the AI role and start a new one (empty).
+pub const AI_AGAIN: [u8; 4] = *b"AINW";
+/// root -> front: the socket to the new AI role (empty, one descriptor).
+pub const AI_SOCKET: [u8; 4] = *b"AISK";
 
 /// The largest payload of `tag` that the root accepts or sends.
 pub fn limit(tag: [u8; 4]) -> Option<usize> {
@@ -82,6 +97,7 @@ pub fn limit(tag: [u8; 4]) -> Option<usize> {
         b"NOCF" => Some(0),
         b"BNDL" => Some(crate::BUNDLE_MAX),
         b"STOP" => Some(64),
+        b"AINW" | b"AISK" => Some(0),
         _ => None,
     }
 }
