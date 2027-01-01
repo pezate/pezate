@@ -5270,8 +5270,11 @@ four spaces.
 The exit status is that of
 .BR status .
 On a terminal smaller than 80 columns by 24 rows it does the same and
-ends with the line
-.BR "The live view needs a terminal of at least 80x24." .
+starts and ends with the line
+.BI "The terminal is " cols " columns by " rows " rows; the live view needs at least 80 by 24. Make the window or pane larger and run pezate dashboard again."
+When the terminal does not report its size (0 on a side, or not
+readable), that line is
+.BR "The terminal did not report its size; the live view needs at least 80 columns by 24 rows. Run stty cols 80 rows 24 (or your real size), then pezate dashboard again." .
 A user the socket refuses gets the refusal of
 .B status
 .RB ( "pezate: cannot connect to the executor: permission denied on" ...)
