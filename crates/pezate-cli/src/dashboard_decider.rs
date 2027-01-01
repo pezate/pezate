@@ -590,4 +590,14 @@ impl pezate_cli::dashboard::write_out::Writer for Tui {
         let (folder, files) = super::hand_off_export(&self.socket, dest, plan_id)?;
         Ok(pezate_cli::hand_off::screen(&folder, &files))
     }
+
+    fn hand_off_state(
+        &mut self,
+        plan_id: &str,
+    ) -> Result<Option<pezate_ipc::hand_off::HandOffState>, String> {
+        // One `status`, as `still_listed` reads it for a plan; the
+        // rejection is then the one of `pezate reject` (Decider::reject).
+        let s: ExecStatus = super::call(&self.socket, &AdminRequest::Status {})?;
+        Ok(status::find_hand_off(&s, plan_id).map(|x| x.state))
+    }
 }

@@ -718,7 +718,7 @@ fn reject_asks_a_reason_and_a_yes() {
     assert_eq!(fake.reasons, ["not now"]);
     let out = tty.out();
     let ask =
-        "Plan: pp-1\nWhy are you rejecting this plan? (saved in the audit log, up to 512 bytes): ";
+        "Plan: pp-1\nWhy are you rejecting this plan? Only a hash of this text goes to the audit log; the text itself is not kept. (up to 512 bytes): ";
     assert!(out.contains(ask), "{out}");
     assert!(out.contains("Reject this plan? [y/N] Rejected.\n"), "{out}");
     assert!(!out.contains("not now"), "{out}");

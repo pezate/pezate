@@ -26,7 +26,7 @@
 //!    ([`pezate_term::Lent::ask_text`]: what was typed before the
 //!    question is dropped, at most [`crate::hand_off::MAX_DEST`] bytes).
 //!    An empty answer, or the end of input, goes back with nothing
-//!    written. A path that does not start with `/` (`~` included) is
+//!    written ([`NOT_WRITTEN`]). A path that does not start with `/` (`~` included) is
 //!    not taken ([`NOT_ABSOLUTE`]) and the question comes again: the
 //!    folder the dashboard was started in would decide where it goes.
 //! 4. The checks that need nothing fetched ([`Writer::before`], the
@@ -64,7 +64,8 @@ pub const ASK_DIR: &str = "Write into which folder? Give the full path of a fold
 pub const NOT_ABSOLUTE: &str = "Give the full path, starting with /.";
 /// The question after the full path of the folder to create.
 pub const CREATE_ASK: &str = "Create the folder above and write the files there?";
-/// Any answer but a yes to [`CREATE_ASK`].
+/// Any answer but a yes to [`CREATE_ASK`], and an empty answer to
+/// [`ASK_DIR`].
 pub const NOT_WRITTEN: &str = "Not written.";
 /// The first line of the result.
 pub const WRITTEN: &str = "Written. Nothing was run. Read run.sh and each step before you run them; pezate cannot undo what they do.";
@@ -127,6 +128,14 @@ pub trait Writer {
     /// ([`ho::export`], with the command's request and configuration):
     /// the text the command prints after writing.
     fn write(&mut self, dest: &str, plan_id: &str) -> Result<String, ho::Failed>;
+
+    /// The state of the hand-off `plan_id` as one new `status` lists it
+    /// among its hand-offs, `None` when it is not listed; the executor's
+    /// error line when it could not be asked. No other request.
+    fn hand_off_state(
+        &mut self,
+        plan_id: &str,
+    ) -> Result<Option<pezate_ipc::hand_off::HandOffState>, String>;
 }
 
 impl Writer for super::approve::ReadOnly {
@@ -137,6 +146,12 @@ impl Writer for super::approve::ReadOnly {
         match *self {}
     }
     fn write(&mut self, _: &str, _: &str) -> Result<String, ho::Failed> {
+        match *self {}
+    }
+    fn hand_off_state(
+        &mut self,
+        _: &str,
+    ) -> Result<Option<pezate_ipc::hand_off::HandOffState>, String> {
         match *self {}
     }
 }
@@ -177,8 +192,8 @@ fn write_folded<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
 }
 
 /// Ask for the folder until it passes [`Writer::before`]: the folder, or
-/// `None` to go back (an empty answer, the end of input, another
-/// refusal, said before).
+/// `None` to go back (an empty answer or the end of input, after
+/// [`NOT_WRITTEN`]; another refusal, said before).
 fn ask_dest<D: Device, W: Writer>(
     lent: &mut Lent<D>,
     w: &mut W,
@@ -188,7 +203,10 @@ fn ask_dest<D: Device, W: Writer>(
     let ask = Text::own(t(lang, ASK_DIR));
     loop {
         let dest = match lent.ask_text(&ask, ho::MAX_DEST) {
-            Typed::Gone => return Ok(None),
+            Typed::Gone => {
+                write_folded(lent, t(lang, NOT_WRITTEN))?;
+                return Ok(None);
+            }
             Typed::TooLong => {
                 let f = ho::Failed::Refused(crate::Stop {
                     code: ho::DEST_UNSAFE,
@@ -199,6 +217,7 @@ fn ask_dest<D: Device, W: Writer>(
             Typed::Line(l) => l.trim().to_string(),
         };
         if dest.is_empty() {
+            write_folded(lent, t(lang, NOT_WRITTEN))?;
             return Ok(None);
         }
         if !dest.starts_with('/') {

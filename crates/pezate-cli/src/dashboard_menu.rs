@@ -52,8 +52,9 @@
 //! record`. A stored hand-off (Depth-B, prepared for a person to run),
 //! chosen from `Plans prepared for you to run` ([`HAND_OFFS`], offered
 //! when the last `status` lists one), has `Write it out as files`
-//! ([`super::write_out`]) and `Show the planner's record`, under what
-//! `status` says of it. The Menu ends with [`SETUP_LINE`]: the screen
+//! ([`super::write_out`]) and `Reject`
+//! ([`super::approve::reject_hand_off`]) while it is `stored`, then
+//! `Show the planner's record`, under what `status` says of it. The Menu ends with [`SETUP_LINE`]: the screen
 //! never raises its rights. When a new read takes away the chosen
 //! entry, the choice falls on `All plans`, which sends nothing.
 //!
@@ -381,8 +382,8 @@ pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec
 
 /// [`items`], with [`Item::HandOffs`] when `hand_offs` (the last read
 /// lists a stored hand-off) and the commands are offered. For a chosen
-/// hand-off, its entries only: `Write it out as files` (while it is
-/// `stored`) and the planner's record.
+/// hand-off, its entries only: `Write it out as files` and `Reject`
+/// (while it is `stored`), then the planner's record.
 pub fn items_with(
     plan: Option<&Chosen>,
     paused: Option<bool>,
@@ -392,7 +393,7 @@ pub fn items_with(
     let mut out = Vec::new();
     if let (Some(x), true) = (plan.and_then(|p| p.hand_off.as_ref()), commands) {
         if x.stored {
-            out.push(Item::WriteOut);
+            out.extend([Item::WriteOut, Item::Reject]);
         }
         out.push(Item::Planner);
     } else if let (Some(p), true) = (plan, commands) {

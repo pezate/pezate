@@ -177,6 +177,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.t_flow", T_FLOW),
     ("dash.t_waiting", T_WAITING),
     ("dash.t_waiting_unread", T_WAITING_UNREAD),
+    ("dash.t_hand_offs", T_HAND_OFFS),
     ("dash.t_apply", T_APPLY),
     ("dash.t_events", T_EVENTS),
     ("dash.t_help", T_HELP),
@@ -312,6 +313,10 @@ const T_SERVER: &str = "Server";
 const T_FLOW: &str = "Flow";
 const T_WAITING: &str = "Waiting for approval ({n})";
 const T_WAITING_UNREAD: &str = "Waiting for approval";
+/// Under the plans waiting for approval, while the last read lists a
+/// hand-off in `stored` and the Menu offers them: how many, and where
+/// they are (they are not plans to approve, so not in the list).
+const T_HAND_OFFS: &str = "Prepared for you to run: {n}. Press m to open them.";
 const T_APPLY: &str = "Apply and rollback";
 const T_EVENTS: &str = "Recent events (seen by this screen)";
 const T_HELP: &str = "Help";
@@ -960,6 +965,14 @@ impl Model {
             .map_or(&[], |(s, _)| s.hand_offs.as_slice())
     }
 
+    /// How many hand-offs of the last good read are `stored`.
+    fn stored_hand_offs(&self) -> usize {
+        self.hand_offs()
+            .iter()
+            .filter(|x| x.state == pezate_ipc::hand_off::HandOffState::Stored)
+            .count()
+    }
+
     fn plan(&self, id: &str) -> Option<&PlanStatus> {
         self.good.as_ref().and_then(|(s, _)| st::find(s, id).ok())
     }
@@ -1582,6 +1595,8 @@ pub enum Action {
     /// Reject this procedure, opened under this plan_hash
     /// ([`approve::reject`]).
     Reject(String, String),
+    /// Reject this stored hand-off ([`approve::reject_hand_off`]).
+    RejectHandOff(String),
     /// Roll this procedure back, read to the end and signed
     /// ([`signed::rollback`]).
     Rollback(String),
@@ -2091,6 +2106,13 @@ impl App {
                 let id = plan.as_ref().map(|p| p.plan_id.clone());
                 return match (item, plan) {
                     (menu::Item::ReadInFull, Some(p)) => Action::ReadApprove(p.plan_id),
+                    (menu::Item::Reject, Some(p)) if p.hand_off.is_some() => {
+                        if p.hand_off.as_ref().is_some_and(|x| x.stored) {
+                            Action::RejectHandOff(p.plan_id)
+                        } else {
+                            Action::None
+                        }
+                    }
                     (menu::Item::Reject, Some(p)) => Action::Reject(p.plan_id, p.plan_hash),
                     (menu::Item::Rollback, Some(p)) => Action::Rollback(p.plan_id),
                     (menu::Item::Keep, Some(p)) => Action::Keep(p.plan_id),
@@ -2532,7 +2554,21 @@ impl App {
             .iter()
             .map(|r| Text::own(&format!("  {}", r.as_str())))
             .collect();
-        let body_h = wh.saturating_sub(head_rows.len()).max(1);
+        // The line of the stored hand-offs, under the list; one row of
+        // the list is always kept.
+        let stored = if self.approvals {
+            self.model.stored_hand_offs()
+        } else {
+            0
+        };
+        let note = if stored > 0 {
+            Text::own(&fill(t(lang, T_HAND_OFFS), &[("n", &stored.to_string())])).wrap(full)
+        } else {
+            Vec::new()
+        };
+        let head_h = head_rows.len().min(wh);
+        let note_h = note.len().min((wh - head_h).saturating_sub(1));
+        let body_h = wh.saturating_sub(head_rows.len() + note_h).max(1);
         self.heights[Pane::Waiting as usize] = body_h;
         let mut top = self.tops[Pane::Waiting as usize];
         if let (true, Some(&(s, len))) = (listed, spans.get(self.selected)) {
@@ -2562,7 +2598,7 @@ impl App {
         for r in head_rows.iter().take(wh) {
             out.push(Text::own(&format!("| {} |", padded(r, full))));
         }
-        let shown = wh - head_rows.len().min(wh);
+        let shown = wh - head_h - note_h;
         for (k, r) in window(&content, top, shown).iter().enumerate() {
             if listed
                 && self.focus == Pane::Waiting
@@ -2571,6 +2607,9 @@ impl App {
                 let row = out.len();
                 cursor = Some((u16::try_from(row).unwrap_or(0), 2));
             }
+            out.push(Text::own(&format!("| {} |", padded(r, full))));
+        }
+        for r in note.iter().take(note_h) {
             out.push(Text::own(&format!("| {} |", padded(r, full))));
         }
 
@@ -2749,6 +2788,14 @@ pub fn run_with<
                     Action::Reject(id, hash) => {
                         if let Some(d) = dec.as_deref_mut() {
                             let (t, out) = approve::reject(term, d, &id, &hash, lang)?;
+                            term = t;
+                            app.after_decision(&id, out);
+                        }
+                        read_now = true;
+                    }
+                    Action::RejectHandOff(id) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let (t, out) = approve::reject_hand_off(term, d, &id, lang)?;
                             term = t;
                             app.after_decision(&id, out);
                         }

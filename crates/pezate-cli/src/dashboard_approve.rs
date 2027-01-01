@@ -58,7 +58,17 @@
 //! the question for the reason (one line, [`pezate_ipc::MAX_FIELD`]
 //! bytes at most, not empty, nothing unsafe on a terminal), `Reject this
 //! plan? [y/N]`, then [`Decider::reject`], which sends what `pezate
-//! reject --reason` sends. The reason typed is not shown again.
+//! reject --reason` sends. The reason typed is not shown again; the
+//! executor keeps only its SHA-256 (`reason_hash`), and [`REASON_ASK`]
+//! says so.
+//!
+//! `Reject` in the Menu of a stored hand-off ([`reject_hand_off`]) is the
+//! same way and the same request. Only the check differs: the latest
+//! `status` must list the same plan_id among its hand-offs as `stored`
+//! ([`super::write_out::Writer::hand_off_state`]), before the terminal
+//! is given back and again right after the yes; otherwise nothing is
+//! sent ([`HAND_OFF_NOT_WAITING`], or the line of a plan no longer
+//! listed). [`HAND_OFF_REJECT_NOTE`] comes before the reason.
 //!
 //! Nothing is written to a file, and nothing of the record is kept after
 //! the flow ends.
@@ -98,8 +108,9 @@ pub const APPROVE_ASK: &str = "Approve this procedure?";
 /// The answer was not yes: the words of `pezate approve`.
 pub const NOT_APPROVED: &str = "not approved";
 /// The question for the reason of a rejection.
-pub const REASON_ASK: &str =
-    "Why are you rejecting this plan? (saved in the audit log, up to {max} bytes):";
+/// Only its SHA-256 (`reason_hash`) goes to the audit log; the text is
+/// not kept anywhere.
+pub const REASON_ASK: &str = "Why are you rejecting this plan? Only a hash of this text goes to the audit log; the text itself is not kept. (up to {max} bytes):";
 /// The question of a rejection.
 pub const REJECT_ASK: &str = "Reject this plan?";
 /// The answer to the rejection was not yes.
@@ -124,6 +135,14 @@ pub const KEYS_OPEN: &str = "a Read to approve  x Reject  q Back  ? Help";
 /// one for: not a line to type, as the second approval is in the Menu.
 pub const NEEDS_SECOND: &str =
     "This plan needs a second approval. Go back, press m, and choose Second approval.";
+/// Before the reason of the rejection of a stored hand-off: what the
+/// rejection does not undo.
+pub const HAND_OFF_REJECT_NOTE: &str =
+    "After this, pezate no longer writes this plan out. Files already written stay where they are.";
+/// A hand-off the latest `status` lists, but no longer as `stored`:
+/// nothing is sent.
+pub const HAND_OFF_NOT_WAITING: &str =
+    "This plan is no longer waiting for you (now {state}). Nothing was sent.";
 /// The event of an approval sent from this screen.
 pub const EV_APPROVED: &str = "approved on this screen";
 /// The event of a rejection sent from this screen.
@@ -154,6 +173,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.not_approved", NOT_APPROVED),
     ("dash.rejected_done", REJECTED),
     ("dash.needs_second", NEEDS_SECOND),
+    ("dash.hand_off_reject_note", HAND_OFF_REJECT_NOTE),
+    ("dash.hand_off_not_waiting", HAND_OFF_NOT_WAITING),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -741,9 +762,68 @@ pub fn reject<D: Device, A: Decider>(
     if let Err(r) = dec.still_listed(plan_id, plan_hash) {
         return Ok((term, reopen(r, lang)));
     }
-    let mut lent = term.hand_back()?;
+    let lent = term.hand_back()?;
+    reject_in_line(lent, dec, plan_id, lang, &[], |_| Ok(()))
+}
+
+/// Whether the latest `status` lists the hand-off `plan_id` as `stored`:
+/// `Err` with the lines that say why not (nothing is sent then).
+fn hand_off_stored<W: super::write_out::Writer>(
+    w: &mut W,
+    plan_id: &str,
+    lang: Lang,
+) -> Result<(), Vec<String>> {
+    use pezate_ipc::hand_off::HandOffState;
+    match w.hand_off_state(plan_id) {
+        Err(e) => Err(lines_of(&e)),
+        Ok(None) => Err(vec![super::t(lang, super::OPEN_GONE).to_string()]),
+        Ok(Some(HandOffState::Stored)) => Ok(()),
+        Ok(Some(other)) => Err(vec![pezate_i18n::subst(
+            t(lang, HAND_OFF_NOT_WAITING),
+            &[("state", other.code())],
+        )]),
+    }
+}
+
+/// Reject the stored hand-off `plan_id` on `term`, the texts in `lang`:
+/// the way of [`reject`] and its request ([`Decider::reject`], what
+/// `pezate reject --reason` sends), but checked against the hand-offs of
+/// the latest `status` instead of its plans, once before the terminal is
+/// given back and once more right after the yes. A hand-off that is no
+/// longer `stored` (or no longer listed) is not sent.
+pub fn reject_hand_off<D: Device, A: Decider + super::write_out::Writer>(
+    term: Term<D>,
+    dec: &mut A,
+    plan_id: &str,
+    lang: Lang,
+) -> io::Result<(Term<D>, Outcome)> {
+    if let Err(lines) = hand_off_stored(dec, plan_id, lang) {
+        return Ok((term, Outcome::Notice(lines)));
+    }
+    let lent = term.hand_back()?;
+    let note = pezate_i18n::wrap(t(lang, HAND_OFF_REJECT_NOTE), pezate_i18n::WRAP_WIDTH, &[]);
+    reject_in_line(lent, dec, plan_id, lang, &note, |d| {
+        hand_off_stored(d, plan_id, lang).map_err(|l| l.join("\n"))
+    })
+}
+
+/// The reject of [`reject`] in line form on `lent`: the plan line, the
+/// lines of `before`, the reason, `Reject this plan? [y/N]`, then, on a
+/// yes and when `recheck` passes, [`Decider::reject`]. A refusal of
+/// `recheck` is written and nothing is sent.
+fn reject_in_line<D: Device, A: Decider>(
+    mut lent: Lent<D>,
+    dec: &mut A,
+    plan_id: &str,
+    lang: Lang,
+    before: &[String],
+    recheck: impl FnOnce(&mut A) -> Result<(), String>,
+) -> io::Result<(Term<D>, Outcome)> {
     let plan = pezate_i18n::subst(PLAN_LINE, &[("plan", &pezate_render::ident(plan_id))]);
     lent.write_line(&Text::own(&plan))?;
+    for l in before {
+        lent.write_line(&Text::own(l))?;
+    }
     let mut event = None;
     let ask = Text::own(&max_filled(t(lang, REASON_ASK)));
     match lent.ask_text(&ask, pezate_ipc::MAX_FIELD) {
@@ -756,7 +836,7 @@ pub fn reject<D: Device, A: Decider>(
                 None if !lent.confirm(t(lang, REJECT_ASK)) => {
                     write_lines(&mut lent, t(lang, NOT_REJECTED))?
                 }
-                None => match dec.reject(plan_id, reason) {
+                None => match recheck(dec).and_then(|()| dec.reject(plan_id, reason)) {
                     Ok(()) => {
                         write_lines(&mut lent, t(lang, REJECTED))?;
                         event = Some(EV_REJECTED);

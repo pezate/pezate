@@ -54,6 +54,12 @@ impl Writer for FakeW {
         self.calls.push(format!("write {dest} {plan_id}"));
         self.write.clone()
     }
+    fn hand_off_state(
+        &mut self,
+        _: &str,
+    ) -> Result<Option<pezate_ipc::hand_off::HandOffState>, String> {
+        panic!("not asked when writing out")
+    }
 }
 
 /// `line` as the line form writes it: folded at its width.
@@ -146,14 +152,28 @@ fn nothing_is_written_without_a_yes() {
     let mut w = FakeW::new();
     go(&tty, &mut w, Lang::En);
     assert_eq!(w.writes(), 0);
-    // An empty folder, or the end of input: back, nothing checked.
+    // An empty folder, or the end of input: `Not written.`, then back,
+    // nothing checked.
     for s in [script(vec![typed(b"\n"), typed(b"\n")]), script(vec![])] {
         let tty = Tty::new(s);
         let mut w = FakeW::new();
         go(&tty, &mut w, Lang::En);
         assert!(w.calls.is_empty(), "{:?}", w.calls);
         assert!(!tty.out().contains("[y/N]"));
+        assert!(
+            tty.out().contains("Not written.\nPress Enter to go back"),
+            "{}",
+            tty.out()
+        );
     }
+    let tty = Tty::new(script(vec![typed(b"\n"), typed(b"\n")]));
+    go(&tty, &mut FakeW::new(), Lang::Ja);
+    assert!(
+        tty.out().contains(wo::t(Lang::Ja, wo::NOT_WRITTEN)),
+        "{}",
+        tty.out()
+    );
+    assert_ne!(wo::t(Lang::Ja, wo::NOT_WRITTEN), wo::NOT_WRITTEN);
     for yes in [&b"y\n"[..], b"Y\n", b"yes\n", b" y \n"] {
         let tty = Tty::new(script(vec![
             typed(b"/home/u/out\n"),
@@ -298,7 +318,8 @@ fn the_texts_of_the_write_out() {
         (wo::DEST_UNSAFE, "\u{3053}\u{306e}\u{30d5}\u{30a9}\u{30eb}\u{30c0}\u{306f}\u{4f7f}\u{3048}\u{307e}\u{305b}\u{3093}\u{3002}\u{3059}\u{3067}\u{306b}\u{3042}\u{308a}\u{3001}\u{3042}\u{306a}\u{305f}\u{306e}\u{3082}\u{306e}\u{3067}\u{3001}\u{307b}\u{304b}\u{306e}\u{4eba}\u{304c}\u{66f8}\u{3051}\u{305a}\u{3001}\u{9014}\u{4e2d}\u{306b}\u{30ea}\u{30f3}\u{30af}\u{304c}\u{7121}\u{3044}\u{3053}\u{3068}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}\u{3002}\u{30d1}\u{30b9}\u{306b}\u{4f7f}\u{3048}\u{308b}\u{306e}\u{306f}\u{82f1}\u{6570}\u{5b57}\u{3068} . _ - / \u{3060}\u{3051}\u{3067}\u{3059}\u{3002}"),
         (wo::DEST_EXISTS, "\u{305d}\u{3053}\u{306b}\u{306f}\u{3001}\u{3053}\u{306e}\u{8a08}\u{753b}\u{306e}\u{540d}\u{524d}\u{306e}\u{3082}\u{306e}\u{304c}\u{3059}\u{3067}\u{306b}\u{3042}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e0a}\u{66f8}\u{304d}\u{306f}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{5225}\u{306e}\u{30d5}\u{30a9}\u{30eb}\u{30c0}\u{3092}\u{9078}\u{3076}\u{304b}\u{3001}\u{53e4}\u{3044}\u{3082}\u{306e}\u{3092}\u{81ea}\u{5206}\u{3067}\u{6d88}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}"),
         (wo::AS_ROOT, "root \u{3067}\u{306f}\u{4f7f}\u{3048}\u{307e}\u{305b}\u{3093}\u{3002}\u{81ea}\u{5206}\u{306e}\u{30a2}\u{30ab}\u{30a6}\u{30f3}\u{30c8}\u{3067}\u{30c0}\u{30c3}\u{30b7}\u{30e5}\u{30dc}\u{30fc}\u{30c9}\u{3092}\u{958b}\u{3044}\u{3066}\u{304b}\u{3089}\u{66f8}\u{304d}\u{51fa}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}"),
-        (wo::WRITTEN, "\u{66f8}\u{304d}\u{51fa}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}\u{307e}\u{3060}\u{4f55}\u{3082}\u{5b9f}\u{884c}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{5b9f}\u{884c}\u{3059}\u{308b}\u{524d}\u{306b} run.sh \u{3068}\u{5404}\u{624b}\u{9806}\u{3092}\u{8aad}\u{3093}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{5b9f}\u{884c}\u{3057}\u{305f}\u{7d50}\u{679c}\u{3092} pezate \u{306f}\u{5143}\u{306b}\u{623b}\u{305b}\u{307e}\u{305b}\u{3093}\u{3002}"),
+        (wo::TEMPLATE_MISSING, "\u{3053}\u{306e}\u{8a08}\u{753b}\u{306b}\u{306f}\u{3001}\u{3053}\u{306e}\u{30d0}\u{30fc}\u{30b8}\u{30e7}\u{30f3}\u{3067}\u{306f}\u{66f8}\u{304d}\u{51fa}\u{305b}\u{306a}\u{3044}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{304c}\u{3042}\u{308a}\u{307e}\u{3059}\u{3002}"),
+        (wo::WRITTEN, "\u{66f8}\u{304d}\u{51fa}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}\u{307e}\u{3060}\u{4f55}\u{3082}\u{5b9f}\u{884c}\u{3057}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{5b9f}\u{884c}\u{3059}\u{308b}\u{524d}\u{306b} run.sh \u{3068}\u{5404}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{3092}\u{8aad}\u{3093}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{5b9f}\u{884c}\u{3057}\u{305f}\u{7d50}\u{679c}\u{3092} pezate \u{306f}\u{5143}\u{306b}\u{623b}\u{305b}\u{307e}\u{305b}\u{3093}\u{3002}"),
     ];
     for (en, want) in ja {
         assert_eq!(wo::t(Lang::Ja, en), want, "{en}");

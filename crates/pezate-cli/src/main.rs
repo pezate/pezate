@@ -4265,6 +4265,73 @@ mod tests {
         assert_eq!(super::run(&a).unwrap_err(), "--reason needed");
     }
 
+    /// The dashboard's rejection of a hand-off: its check is one `status`
+    /// read for the hand-offs (the state of the same plan_id, `None` when
+    /// it is not listed), and what it sends is the request of `pezate
+    /// reject --reason`, byte for byte.
+    #[test]
+    fn a_hand_off_is_rejected_with_the_commands_request() {
+        use pezate_cli::dashboard::approve::Decider;
+        use pezate_cli::dashboard::write_out::Writer;
+        use pezate_ipc::hand_off::HandOffState;
+        let t = KeyTree::new("dash-ho-reject");
+        let with = |state: &str| {
+            ok_answer(&serde_json::json!({
+                "version": "0.6.0",
+                "host_id": "0123456789abcdef0123456789abcdef",
+                "paused": false,
+                "log": {"file": "audit.jsonl", "seq": 1, "hash": ID_B},
+                "plans": [],
+                "hand_offs": [{
+                    "plan_id": "pp-1",
+                    "plan_hash": ID_B,
+                    "state": state,
+                    "reasons": ["outside_restore_scope"],
+                    "causes": ["outside_snapshot"],
+                    "stored_at": "2026-11-21T03:00:05Z",
+                    "expires_at": "2099-01-01T00:00:00Z",
+                }],
+            }))
+        };
+        let cli = FakeExec::start(
+            &t.0,
+            "ho-rj-cli.sock",
+            vec![ok_answer(&serde_json::json!({}))],
+        );
+        let sock = cli.sock.to_str().unwrap();
+        let a = args(&["reject", "pp-1", "--reason", "not wanted", "--socket", sock]).unwrap();
+        super::run(&a).unwrap();
+        let by_cli = cli.seen();
+        assert_eq!(by_cli.len(), 1, "{by_cli:?}");
+        let tui = FakeExec::start(
+            &t.0,
+            "ho-rj-tui.sock",
+            vec![
+                with("stored"),
+                with("rejected"),
+                with("expired"),
+                with("stored"),
+                ok_answer(&serde_json::json!({})),
+            ],
+        );
+        let mut d = super::dashboard_decider::Tui::new(tui.sock.clone());
+        assert_eq!(d.hand_off_state("pp-1"), Ok(Some(HandOffState::Stored)));
+        assert_eq!(d.hand_off_state("pp-1"), Ok(Some(HandOffState::Rejected)));
+        assert_eq!(d.hand_off_state("pp-1"), Ok(Some(HandOffState::Expired)));
+        assert_eq!(d.hand_off_state("pp-2"), Ok(None));
+        d.reject("pp-1", "not wanted".into()).unwrap();
+        let by_tui = tui.seen();
+        assert_eq!(by_tui.len(), 5, "{by_tui:?}");
+        let status = pezate_ipc::encode_request(&super::AdminRequest::Status {}).unwrap();
+        for r in &by_tui[..4] {
+            assert_eq!(r.as_bytes(), status);
+        }
+        assert_eq!(by_tui[4], by_cli[0]);
+        let v: serde_json::Value = serde_json::from_str(by_tui[4].trim_end()).unwrap();
+        assert_eq!(v["op"], "reject");
+        let _ = std::fs::remove_dir_all(&t.0);
+    }
+
     /// The Menu of the dashboard sends, for pause, resume and check,
     /// the same bytes as `pezate pause`, `pezate resume` and `pezate
     /// check`, one request each; their answers and refusals come back

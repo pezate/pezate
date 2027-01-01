@@ -11,6 +11,7 @@ use pezate_review::CheckValue;
 use super::*;
 use crate::dashboard::approve::{Decider, Listed, Reopen};
 use crate::dashboard::menu::{self, Commands, Item};
+use pezate_ipc::hand_off::HandOffState;
 
 /// The commands of the Menu, recorded; the deciding part of the
 /// approval is not reached in these tests (`prepare` refuses).
@@ -22,6 +23,9 @@ struct Cmds {
     integrity: Result<String, String>,
     audit: (String, u8),
     planner: Option<(String, u8)>,
+    /// The answers of the next `hand_off_state` calls; `stored` after
+    /// them.
+    hand_off_states: Vec<Result<Option<HandOffState>, String>>,
 }
 
 impl Cmds {
@@ -34,6 +38,7 @@ impl Cmds {
             integrity: Ok("Scan: finished\nPackage checks are a hint.".into()),
             audit: ("Chain is internally consistent.".into(), 0),
             planner: None,
+            hand_off_states: Vec::new(),
         }
     }
 }
@@ -103,8 +108,9 @@ impl Decider for Cmds {
     fn sign_send(&mut self, _: (), _: &CheckValue) -> Result<String, String> {
         panic!("nothing is signed from the Menu")
     }
-    fn reject(&mut self, _: &str, _: String) -> Result<(), String> {
-        panic!("no rejection")
+    fn reject(&mut self, plan_id: &str, reason: String) -> Result<(), String> {
+        self.calls.push(format!("reject {plan_id} {reason}"));
+        Ok(())
     }
 }
 
@@ -175,6 +181,14 @@ impl crate::dashboard::write_out::Writer for Cmds {
     fn write(&mut self, dest: &str, plan_id: &str) -> Result<String, crate::hand_off::Failed> {
         self.calls.push(format!("hand_off_write {dest} {plan_id}"));
         Ok(format!("Written to: {dest}/{plan_id}\n"))
+    }
+    fn hand_off_state(&mut self, plan_id: &str) -> Result<Option<HandOffState>, String> {
+        self.calls.push(format!("hand_off_state {plan_id}"));
+        if self.hand_off_states.is_empty() {
+            Ok(Some(HandOffState::Stored))
+        } else {
+            self.hand_off_states.remove(0)
+        }
     }
 }
 
@@ -1448,11 +1462,15 @@ fn write_out_is_offered_only_for_a_stored_hand_off() {
 #[test]
 fn the_menu_of_a_hand_off_fits_80x24() {
     for (lang, write, title) in [
-        (Lang::En, "> Write it out as files", "Plans prepared for you to run"),
+        (
+            Lang::En,
+            "> Write it out as files",
+            "Plans prepared for you to run",
+        ),
         (
             Lang::Ja,
             "> \u{30d5}\u{30a1}\u{30a4}\u{30eb}\u{306b}\u{66f8}\u{304d}\u{51fa}\u{3059}",
-            "\u{3042}\u{306a}\u{305f}\u{304c}\u{5b9f}\u{884c}\u{3059}\u{308b}\u{305f}\u{3081}\u{306b}\u{7528}\u{610f}\u{3057}\u{305f}\u{8a08}\u{753b}",
+            "\u{81ea}\u{5206}\u{3067}\u{5b9f}\u{884c}\u{3059}\u{308b}\u{8a08}\u{753b}",
         ),
     ] {
         let mut app = menu_app(with_hand_offs(true), lang);
@@ -1461,10 +1479,20 @@ fn the_menu_of_a_hand_off_fits_80x24() {
             assert_eq!(app.key(k), Action::None);
         }
         let (rows, _) = app.render(BIG, Some(T0));
-        assert!(rows[0].as_str().starts_with(&format!("+- {title} -")), "{}", rows[0].as_str());
+        assert!(
+            rows[0].as_str().starts_with(&format!("+- {title} -")),
+            "{}",
+            rows[0].as_str()
+        );
         let body = pane_rows(&rows, title);
-        assert!(body[0].starts_with(&format!("> {HO}  stored  reasons=outside_restore_scope")), "{body:?}");
-        assert!(body[2].starts_with(&format!("  {ID_C}  expired")), "{body:?}");
+        assert!(
+            body[0].starts_with(&format!("> {HO}  stored  reasons=outside_restore_scope")),
+            "{body:?}"
+        );
+        assert!(
+            body[2].starts_with(&format!("  {ID_C}  expired")),
+            "{body:?}"
+        );
         assert_eq!(app.key(Key::Enter), Action::None);
         let (rows, _) = app.render(BIG, Some(T0));
         assert_eq!(rows.len(), 24);
@@ -1479,9 +1507,18 @@ fn the_menu_of_a_hand_off_fits_80x24() {
         };
         assert_eq!(body[0], head);
         assert!(body.contains(&"  State: stored".to_string()), "{body:?}");
-        assert!(body.contains(&"  Reasons: outside_restore_scope".to_string()), "{body:?}");
-        assert!(body.iter().any(|l| l.starts_with("  Expires at: ")), "{body:?}");
-        assert!(!body.iter().any(|l| l.contains("pezate hand-off")), "{body:?}");
+        assert!(
+            body.contains(&"  Reasons: outside_restore_scope".to_string()),
+            "{body:?}"
+        );
+        assert!(
+            body.iter().any(|l| l.starts_with("  Expires at: ")),
+            "{body:?}"
+        );
+        assert!(
+            !body.iter().any(|l| l.contains("pezate hand-off")),
+            "{body:?}"
+        );
         assert!(body.contains(&write.to_string()), "{body:?}");
         assert_eq!(app.key(Key::Enter), Action::WriteOut(HO.to_string()));
         // An expired one: no entry to write it out.
@@ -1524,5 +1561,198 @@ fn write_out_from_the_menu_calls_the_writer_once() {
             want.push(format!("hand_off_write /home/u/out {HO}"));
         }
         assert_eq!(cmds.calls, want, "{}", out(&tty));
+    }
+}
+
+/// The Menu of a stored hand-off: `Write it out as files`, `Reject`,
+/// then the planner's record; of one no longer stored, only the record.
+/// `Reject` of a hand-off is its own action, never the one of a plan.
+#[test]
+fn reject_is_offered_only_for_a_stored_hand_off() {
+    let chosen = |stored: bool| menu::Chosen {
+        plan_id: HO.into(),
+        state: State::Superseded,
+        plan_hash: HASH.into(),
+        keepable: false,
+        rolled_here: false,
+        stopped_here: false,
+        hand_off: Some(menu::HandOffShown {
+            lines: Vec::new(),
+            stored,
+        }),
+    };
+    let got = menu::items_with(Some(&chosen(true)), Some(false), true, true);
+    assert_eq!(got[..3], [Item::WriteOut, Item::Reject, Item::Planner]);
+    let got = menu::items_with(Some(&chosen(false)), Some(false), true, true);
+    assert_eq!(got[0], Item::Planner);
+    assert!(!got.contains(&Item::Reject));
+    // Without the commands, nothing about it.
+    let got = menu::items_with(Some(&chosen(true)), Some(false), false, true);
+    assert_eq!(got, [Item::AllPlans]);
+    // From the list: Enter on Reject is the hand-off's rejection.
+    let mut app = menu_app(with_hand_offs(false), Lang::En);
+    app.open_menu();
+    for k in [
+        Key::End,
+        Key::Up,
+        Key::Up,
+        Key::Enter,
+        Key::Enter,
+        Key::Down,
+    ] {
+        assert_eq!(app.key(k), Action::None);
+    }
+    assert_eq!(app.key(Key::Enter), Action::RejectHandOff(HO.to_string()));
+}
+
+/// The way from the panes to a rejected hand-off: the Menu, the list,
+/// the hand-off, Reject, the reason and the answer.
+fn reject_hand_off_with(cmds: &mut Cmds, answer: &[u8], lang: Lang) -> Tty {
+    let mut steps = script(&[b"m"]);
+    steps.extend(key(b"G"));
+    steps.extend(script(&[b"k", b"k", ENTER, ENTER, DOWN, ENTER]));
+    steps.extend(typed(b"not wanted\n"));
+    steps.extend(typed(answer));
+    steps.extend(typed(b"\n"));
+    steps.extend(script(&[b"q", b"q"]));
+    let tty = Tty::new(BIG, steps);
+    let mut fake = Fake::one(with_hand_offs(false));
+    go_with(&tty, &mut fake, cmds, lang);
+    assert!(not_reads(&fake).is_empty(), "{:?}", fake.requests);
+    tty
+}
+
+/// Reject of a stored hand-off: what it does not undo, the reason
+/// question (only a hash is kept), one yes, then the rejection of
+/// `pezate reject`, after the hand-offs of a new `status` still list it
+/// as stored. n or Enter alone send nothing.
+#[test]
+fn a_stored_hand_off_is_rejected_after_a_yes() {
+    let state = format!("hand_off_state {HO}");
+    let mut cmds = Cmds::new();
+    let tty = reject_hand_off_with(&mut cmds, b"y\n", Lang::En);
+    assert_eq!(
+        cmds.calls,
+        [
+            state.clone(),
+            state.clone(),
+            format!("reject {HO} not wanted")
+        ],
+        "{}",
+        out(&tty)
+    );
+    let text = out(&tty);
+    assert!(text.contains(&format!("Plan: {HO}")), "{text}");
+    assert!(
+        text.contains(&folded(approve::HAND_OFF_REJECT_NOTE)),
+        "{text}"
+    );
+    assert!(
+        text.contains("Only a hash of this text goes to the audit log"),
+        "{text}"
+    );
+    assert!(text.contains("Reject this plan? [y/N] Rejected."), "{text}");
+    for answer in [&b"n\n"[..], b"\n"] {
+        let mut cmds = Cmds::new();
+        let tty = reject_hand_off_with(&mut cmds, answer, Lang::En);
+        assert_eq!(cmds.calls, std::slice::from_ref(&state), "{}", out(&tty));
+        assert!(out(&tty).contains("not rejected"), "{}", out(&tty));
+    }
+    // Japanese: the line before the reason.
+    let mut cmds = Cmds::new();
+    let tty = reject_hand_off_with(&mut cmds, b"n\n", Lang::Ja);
+    let ja = approve::t(Lang::Ja, approve::HAND_OFF_REJECT_NOTE);
+    assert_ne!(ja, approve::HAND_OFF_REJECT_NOTE);
+    assert!(out(&tty).contains(&folded(ja)), "{}", out(&tty));
+}
+
+/// A hand-off that became rejected or expired before the yes, or is no
+/// longer listed, is not sent: the line says why. Checked before the
+/// reason too: then the terminal is not even given back.
+#[test]
+fn a_hand_off_no_longer_stored_is_not_rejected() {
+    let state = format!("hand_off_state {HO}");
+    for (now, line) in [
+        (
+            Some(HandOffState::Rejected),
+            "This plan is no longer waiting for you (now rejected). Nothing was sent.",
+        ),
+        (
+            Some(HandOffState::Expired),
+            "This plan is no longer waiting for you (now expired). Nothing was sent.",
+        ),
+        (None, "This procedure is no longer listed. Go back."),
+    ] {
+        // Changed between the reason and the yes.
+        let mut cmds = Cmds::new();
+        cmds.hand_off_states = vec![Ok(Some(HandOffState::Stored)), Ok(now)];
+        let tty = reject_hand_off_with(&mut cmds, b"y\n", Lang::En);
+        assert_eq!(cmds.calls, [state.clone(), state.clone()], "{}", out(&tty));
+        assert!(out(&tty).contains(line), "{}", out(&tty));
+        assert!(!out(&tty).contains("Rejected."), "{}", out(&tty));
+        // Changed before: a page of its own, no question.
+        let mut cmds = Cmds::new();
+        cmds.hand_off_states = vec![Ok(now)];
+        let mut steps = script(&[b"m"]);
+        steps.extend(key(b"G"));
+        steps.extend(script(&[b"k", b"k", ENTER, ENTER, DOWN, ENTER, b"q", b"q"]));
+        let tty = Tty::new(BIG, steps);
+        let mut fake = Fake::one(with_hand_offs(false));
+        go_with(&tty, &mut fake, &mut cmds, Lang::En);
+        assert_eq!(cmds.calls, std::slice::from_ref(&state));
+        assert!(
+            !out(&tty).contains("Why are you rejecting"),
+            "{}",
+            out(&tty)
+        );
+        assert!(
+            frames(&tty.0.borrow().out)
+                .iter()
+                .any(|f| f.iter().any(|r| r.contains(line))),
+            "{}",
+            out(&tty)
+        );
+    }
+    // The executor could not be asked: its line, nothing sent.
+    let mut cmds = Cmds::new();
+    cmds.hand_off_states = vec![Ok(Some(HandOffState::Stored)), Err("executor down".into())];
+    let tty = reject_hand_off_with(&mut cmds, b"y\n", Lang::En);
+    assert_eq!(cmds.calls, [state.clone(), state]);
+    assert!(out(&tty).contains("executor down"), "{}", out(&tty));
+}
+
+/// The list of the panes says how many hand-offs are stored, under the
+/// plans, only when there is one and the Menu offers them; 80x24 still
+/// fits, in English and Japanese.
+#[test]
+fn the_panes_count_the_stored_hand_offs() {
+    for (lang, line) in [
+        (Lang::En, "Prepared for you to run: 1. Press m to open them."),
+        (
+            Lang::Ja,
+            "\u{81ea}\u{5206}\u{3067}\u{5b9f}\u{884c}\u{3059}\u{308b}\u{8a08}\u{753b}: 1 \u{4ef6}\u{3002}m \u{306e}\u{30e1}\u{30cb}\u{30e5}\u{30fc}\u{304b}\u{3089}\u{958b}\u{3051}\u{307e}\u{3059}\u{3002}",
+        ),
+    ] {
+        // An expired one is not counted.
+        let mut app = menu_app(with_hand_offs(true), lang);
+        let (rows, _) = app.render(BIG, Some(T0));
+        assert_eq!(rows.len(), 24);
+        for r in &rows {
+            assert!(pezate_i18n::width(r.as_str()) <= 80, "{}", r.as_str());
+        }
+        let title = crate::dashboard::t(lang, "Waiting for approval ({n})");
+        let title = title.split('(').next().unwrap().split('\u{ff08}').next().unwrap();
+        let body = pane_rows(&rows, title.trim_end());
+        assert_eq!(body.len(), 5, "{body:?}");
+        assert_eq!(body[4], line, "{body:?}");
+        assert!(body[1].contains(ID_A), "{body:?}");
+        // None stored, or no commands: no line.
+        let mut app = menu_app(two_plans(), lang);
+        let (rows, _) = app.render(BIG, Some(T0));
+        assert!(!rows.iter().any(|r| r.as_str().contains(line)));
+        let (mut app, _) = app_after(vec![Ok(with_hand_offs(false))], Local::default());
+        app.set_lang(lang);
+        let (rows, _) = app.render(BIG, Some(T0));
+        assert!(!rows.iter().any(|r| r.as_str().contains(line)));
     }
 }
