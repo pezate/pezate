@@ -393,6 +393,29 @@ fn call_peer<T>(socket: &std::path::Path, req: &AdminRequest) -> Result<(T, Opti
 where
     T: for<'de> serde::Deserialize<'de>,
 {
+    call_peer_with(socket, req, wait_notice(req))
+}
+
+/// [`call`] without the line [`wait_notice`] writes to standard error
+/// while a slow answer is awaited: for the full screen of `pezate
+/// dashboard`, which says the wait itself. The same request bytes and
+/// the same timeouts.
+fn call_quiet<T>(socket: &std::path::Path, req: &AdminRequest) -> Result<T, String>
+where
+    T: for<'de> serde::Deserialize<'de>,
+{
+    call_peer_with(socket, req, None).map(|(v, _)| v)
+}
+
+/// [`call_peer`] with `notice` in place of [`wait_notice`].
+fn call_peer_with<T>(
+    socket: &std::path::Path,
+    req: &AdminRequest,
+    notice: Option<(Duration, &str)>,
+) -> Result<(T, Option<u32>), String>
+where
+    T: for<'de> serde::Deserialize<'de>,
+{
     let line = pezate_ipc::encode_request(req).map_err(|e| e.code().to_string())?;
     let mut s = UnixStream::connect(socket).map_err(|e| connect_error(socket, &e))?;
     let peer = pezate_cli::audit::peer_uid(&s);
@@ -402,12 +425,7 @@ where
     // the same, and only no answer at all is a failed write.
     let wrote = s.write_all(&line);
     let _ = s.shutdown(std::net::Shutdown::Write);
-    let read = read_reply(
-        &s,
-        read_timeout(req),
-        wait_notice(req),
-        &mut std::io::stderr(),
-    );
+    let read = read_reply(&s, read_timeout(req), notice, &mut std::io::stderr());
     let buf = match (wrote, read) {
         (Ok(()), r) => r?,
         (Err(_), Ok(b)) if !b.is_empty() => b,
@@ -1046,14 +1064,7 @@ fn rollback(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     }
     // The key is chosen and checked before anything is asked.
     let key = if a.json { None } else { Some(approval_key(a)?) };
-    let shown: ShownRollback = call(
-        socket,
-        &AdminRequest::ShowRollback {
-            plan_id: id.clone(),
-        },
-    )
-    .map_err(with_rollback_advice)?;
-    let c = check::rollback(&shown).map_err(stop)?;
+    let c = rollback_fetch(socket, &id)?;
     if a.json {
         println!("{}", screen::rollback_json(&c));
         return Ok(());
@@ -1067,22 +1078,49 @@ fn rollback(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     if !ask("Roll back this procedure?") {
         return Err("not rolled back".into());
     }
-    key_has_passphrase(a, &key)?;
-    let sig = sign::sign_rollback(a.ssh_keygen(), &key, &c.record_bytes).map_err(stop)?;
-    let got: RolledBackByHand = call(
-        socket,
-        &AdminRequest::Rollback {
-            plan_id: id,
-            cancel: false,
-            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
-        },
-    )
-    .map_err(with_rollback_advice)?;
+    let req = rollback_sign(a, &key, &id, &c)?;
+    let got: RolledBackByHand = call(socket, &req).map_err(with_rollback_advice)?;
     print!("{}", screen_rollback_result(&got));
     if got.state == State::NeedsAttention {
         return Err("the rollback did not complete; a person must check".into());
     }
     Ok(())
+}
+
+/// The first part of a manual rollback, for `pezate rollback` and the
+/// dashboard alike: one `show_rollback` for `id`, its refusal with its
+/// fixed sentence ([`with_rollback_advice`]), and the answer checked
+/// ([`check::rollback`]).
+fn rollback_fetch(socket: &std::path::Path, id: &str) -> Result<check::CheckedRollback, String> {
+    let shown: ShownRollback = call(
+        socket,
+        &AdminRequest::ShowRollback {
+            plan_id: id.to_string(),
+        },
+    )
+    .map_err(with_rollback_advice)?;
+    check::rollback(&shown).map_err(stop)
+}
+
+/// The signature of a manual rollback, for `pezate rollback` and the
+/// dashboard alike: the key's passphrase checked again right before it
+/// ([`key_has_passphrase`]), ssh-keygen signing the exact bytes of the
+/// checked record (it asks for the passphrase on the terminal; pezate
+/// never reads it), and the one request for `id` that carries it.
+/// Nothing is sent here.
+fn rollback_sign(
+    a: &Args,
+    key: &std::path::Path,
+    id: &str,
+    c: &check::CheckedRollback,
+) -> Result<AdminRequest, String> {
+    key_has_passphrase(a, key)?;
+    let sig = sign::sign_rollback(a.ssh_keygen(), key, &c.record_bytes).map_err(stop)?;
+    Ok(AdminRequest::Rollback {
+        plan_id: id.to_string(),
+        cancel: false,
+        signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+    })
 }
 
 /// Keep a stuck procedure as it is: fetch the record for the reason
@@ -1093,17 +1131,7 @@ fn keep(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     let id = a.plan_id.clone().ok_or("plan_id needed")?;
     let key = approval_key(a)?;
     let reason = a.reason.clone().ok_or("--reason needed")?;
-    if !pezate_approval::keep::is_person_reason(&reason) {
-        return Err(KEEP_REASON_USAGE.into());
-    }
-    let shown: ShownKeep = call(
-        socket,
-        &AdminRequest::ShowKeep {
-            plan_id: id.clone(),
-            person_reason: reason.clone(),
-        },
-    )?;
-    let c = check::keep(&shown, &reason).map_err(stop)?;
+    let c = keep_fetch(socket, &id, &reason)?;
     print!("{}", screen::keep(&c));
     if !question_terminal() {
         return Err(E_KEEP_TERMINAL.into());
@@ -1112,15 +1140,7 @@ fn keep(a: &Args, socket: &std::path::Path) -> Result<(), String> {
     if !ask("Keep this procedure as it is?") {
         return Err("not kept".into());
     }
-    key_has_passphrase(a, &key)?;
-    let sig = sign::sign_keep(a.ssh_keygen(), &key, &c.record_bytes).map_err(stop)?;
-    let got: KeptByHand = call(
-        socket,
-        &AdminRequest::Keep {
-            plan_id: id,
-            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
-        },
-    )?;
+    let got = keep_sign_send(a, socket, &key, &id, &c)?;
     if got.second_needed {
         println!(
             "{}",
@@ -1132,6 +1152,50 @@ fn keep(a: &Args, socket: &std::path::Path) -> Result<(), String> {
         println!("{}", pezate_render::heading::KEPT);
     }
     Ok(())
+}
+
+/// The first part of a keep, for `pezate keep` and the dashboard alike:
+/// `reason` must be one of the person's reasons
+/// ([`pezate_approval::keep::is_person_reason`]; nothing is sent
+/// otherwise), then one `show_keep` for `id` with it, and the answer
+/// checked ([`check::keep`]).
+fn keep_fetch(
+    socket: &std::path::Path,
+    id: &str,
+    reason: &str,
+) -> Result<check::CheckedKeep, String> {
+    if !pezate_approval::keep::is_person_reason(reason) {
+        return Err(KEEP_REASON_USAGE.into());
+    }
+    let shown: ShownKeep = call(
+        socket,
+        &AdminRequest::ShowKeep {
+            plan_id: id.to_string(),
+            person_reason: reason.to_string(),
+        },
+    )?;
+    check::keep(&shown, reason).map_err(stop)
+}
+
+/// The signature and the request of a keep, for `pezate keep` and the
+/// dashboard alike: the passphrase checked again, ssh-keygen signing the
+/// exact bytes of the checked record, and one `keep` request for `id`.
+fn keep_sign_send(
+    a: &Args,
+    socket: &std::path::Path,
+    key: &std::path::Path,
+    id: &str,
+    c: &check::CheckedKeep,
+) -> Result<KeptByHand, String> {
+    key_has_passphrase(a, key)?;
+    let sig = sign::sign_keep(a.ssh_keygen(), key, &c.record_bytes).map_err(stop)?;
+    call(
+        socket,
+        &AdminRequest::Keep {
+            plan_id: id.to_string(),
+            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+        },
+    )
 }
 
 /// The error when the socket cannot be connected to: [`CONNECT_FAILED`],
@@ -1185,23 +1249,10 @@ fn with_resume_advice(e: String) -> String {
     )
 }
 
-/// What `pezate rollback` prints after the executor answered.
+/// What `pezate rollback` prints after the executor answered
+/// ([`screen::rollback_result`]).
 fn screen_rollback_result(got: &RolledBackByHand) -> String {
-    use pezate_render::heading as h;
-    use std::fmt::Write as _;
-    let state = serde_json::to_value(got.state)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default();
-    let mut o = String::new();
-    let _ = writeln!(o, "{}: {}", h::STATE, pezate_render::ident(&state));
-    if let Some(r) = &got.reason {
-        let _ = writeln!(o, "{}: {}", h::REASON, pezate_render::ident(r));
-    }
-    if got.state == State::AwaitingReboot {
-        let _ = writeln!(o, "{}", h::REBOOT_WARNING);
-    }
-    o
+    screen::rollback_result(got)
 }
 
 /// The sha256 of `/etc/pezate/pezate.toml` now, to compare with the one
@@ -3983,6 +4034,297 @@ mod tests {
         format!(
             r#"{{"v":1,"ok":true,"result":{{"version":"0.6.0","host_id":"0123456789abcdef0123456789abcdef","paused":false,"log":{{"file":"audit.jsonl","seq":1,"hash":"{plan_hash}"}},"plans":[{{"plan_id":"{plan_id}","plan_hash":"{plan_hash}","state":"{state}","expires_at":"2099-01-01T00:00:00Z"}}]}}}}"#
         )
+    }
+
+    /// A `show_rollback` answer for the procedure of [`approvable`]
+    /// `plan_id`, in `verifying`, with the record built as the executor
+    /// builds it; and that record's bytes.
+    fn rollbackable(plan_id: &str, approval_id: &str) -> (serde_json::Value, String) {
+        use pezate_approval::rollback as rb;
+        let a = approvable(plan_id, ID_B, &[]);
+        let rec = rb::build(&rb::Fields {
+            approval_id,
+            host_id: "0123456789abcdef0123456789abcdef",
+            plan_id,
+            plan_hash: &a.plan_hash,
+            snapshot: "42",
+            state: "verifying",
+            not_after: "2099-01-01T00:10:00Z",
+        })
+        .unwrap();
+        let record = String::from_utf8(rb::to_bytes(&rec).unwrap()).unwrap();
+        let result = serde_json::json!({
+            "format": "deb",
+            "plan": a.result["plan"],
+            "plan_hash": a.plan_hash,
+            "state": "verifying",
+            "snapshot": "42",
+            "record": record,
+        });
+        (result, record)
+    }
+
+    /// A `show_keep` answer for the procedure of [`approvable`]
+    /// `plan_id`, stopped for `reason`, kept for `person_reason`; and the
+    /// record's bytes.
+    fn keepable(
+        plan_id: &str,
+        approval_id: &str,
+        reason: &str,
+        person_reason: &str,
+        first_signer: Option<&str>,
+    ) -> (serde_json::Value, String) {
+        use pezate_approval::keep as kp;
+        let a = approvable(plan_id, ID_B, &[]);
+        let rec = kp::build(&kp::Fields {
+            approval_id,
+            host_id: "0123456789abcdef0123456789abcdef",
+            plan_id,
+            plan_hash: &a.plan_hash,
+            state: kp::STATE,
+            reason,
+            person_reason,
+            not_after: "2099-01-01T00:10:00Z",
+        })
+        .unwrap();
+        let record = String::from_utf8(kp::to_bytes(&rec).unwrap()).unwrap();
+        let mut result = serde_json::json!({
+            "format": "deb",
+            "plan": a.result["plan"],
+            "plan_hash": a.plan_hash,
+            "state": "needs_attention",
+            "reason": reason,
+            "record": record,
+        });
+        if let Some(f) = first_signer {
+            result["first_signer"] = serde_json::json!(f);
+        }
+        (result, record)
+    }
+
+    /// One `status` answer listing `plan_id` in `state` for `reason`,
+    /// with `warnings`.
+    fn status_with(
+        plan_id: &str,
+        plan_hash: &str,
+        state: &str,
+        reason: &str,
+        warnings: &[&str],
+    ) -> String {
+        let v = serde_json::json!({
+            "version": "0.6.0",
+            "host_id": "0123456789abcdef0123456789abcdef",
+            "paused": false,
+            "log": {"file": "audit.jsonl", "seq": 1, "hash": plan_hash},
+            "plans": [{
+                "plan_id": plan_id,
+                "plan_hash": plan_hash,
+                "state": state,
+                "reason": reason,
+                "expires_at": "2099-01-01T00:00:00Z",
+            }],
+            "warnings": warnings,
+        });
+        ok_answer(&v)
+    }
+
+    /// The lines ssh-keygen was asked to sign, as the SHA-256 of what it
+    /// read, in order; emptied.
+    fn take_sums(t: &KeyTree) -> Vec<String> {
+        let p = t.0.join("sums");
+        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let _ = std::fs::remove_file(&p);
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// A rollback from the dashboard sends what `pezate rollback` sends:
+    /// the same `show_rollback`, then (after one `status` that finds the
+    /// plan in a state a rollback starts from, under the same hash) the
+    /// same `rollback` request, byte for byte, with the signature ssh-keygen
+    /// made over the same record bytes in the rollback namespace.
+    #[test]
+    fn a_rollback_from_the_dashboard_sends_the_bytes_of_pezate_rollback() {
+        use pezate_cli::dashboard::approve::Reopen;
+        use pezate_cli::dashboard::signed::{Sent, Signer};
+        let t = KeyTree::new("dash-rollback");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let (shown, record) = rollbackable("pp-7", ID_A);
+        let hash = shown["plan_hash"].as_str().unwrap().to_string();
+        let done = ok_answer(&serde_json::json!({
+            "state": "rolled_back",
+            "signer_fingerprint": good_key_fingerprint(&t),
+        }));
+        // The command line's functions.
+        let cli = FakeExec::start(&t.0, "cli.sock", vec![ok_answer(&shown), done.clone()]);
+        let a = approve_args(&t, "pp-7", &cli.sock, &keygen);
+        let key = super::approval_key(&a).unwrap();
+        let c = super::rollback_fetch(&cli.sock, "pp-7").unwrap();
+        let req = super::rollback_sign(&a, &key, "pp-7", &c).unwrap();
+        let got: super::RolledBackByHand = super::call(&cli.sock, &req).unwrap();
+        assert_eq!(got.state, State::RolledBack);
+        let cli_sums = take_sums(&t);
+        let cli_seen = cli.seen();
+        // The dashboard's.
+        let dash = FakeExec::start(
+            &t.0,
+            "dash.sock",
+            vec![
+                ok_answer(&shown),
+                status_with("pp-7", &hash, "rolling_back", "", &[]),
+                status_with(
+                    "pp-7",
+                    &format!("sha256:{}", "c".repeat(64)),
+                    "done",
+                    "",
+                    &[],
+                ),
+                status_with("pp-7", &hash, "done", "", &[]),
+                ok_answer(&shown),
+                done,
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &dash.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, dash.sock.clone());
+        let act = d.rollback_prepare("pp-7").unwrap();
+        let p = d.parts(&act).clone();
+        assert_eq!(
+            p.check,
+            pezate_review::CheckValue::approval(&hash, ID_A).unwrap()
+        );
+        assert_eq!(p.head, pezate_cli::screen::rollback_warnings());
+        assert!(p.confirm.starts_with(&format!(
+            "Plan: pp-7\nplan_hash {hash} approval_id {ID_A}\nSignature: manual rollback (namespace pezate-rollback/1)\n"
+        )), "{}", p.confirm);
+        assert!(p
+            .confirm
+            .contains(&format!("Key fingerprint: {}\n", good_key_fingerprint(&t))));
+        // Being rolled back, or under another hash: opened again.
+        assert_eq!(d.still(&act), Err(Reopen::Changed));
+        assert_eq!(d.still(&act), Err(Reopen::Changed));
+        assert_eq!(d.still(&act), Ok(()));
+        // What was drawn must be this record.
+        let other = pezate_review::CheckValue::approval(&hash, ID_B).unwrap();
+        let act2 = d.rollback_prepare("pp-7");
+        assert!(act2.is_ok());
+        assert!(d.act_sign_send(act2.unwrap(), &other).is_err());
+        let rx = match d.act_sign_send(act, &p.check).unwrap() {
+            Sent::Rollback(rx) => Some(rx),
+            Sent::Keep(_) => None,
+        }
+        .unwrap();
+        let got = rx.recv().unwrap().unwrap();
+        assert_eq!(got.state, State::RolledBack);
+        let dash_sums = take_sums(&t);
+        let dash_seen = dash.seen();
+        // One signature each, over the same bytes: the record's.
+        assert_eq!(cli_sums.len(), 1);
+        assert_eq!(dash_sums, cli_sums);
+        assert_eq!(c.record_bytes, record.as_bytes());
+        assert_eq!(
+            ops(&dash_seen),
+            [
+                "show_rollback",
+                "status",
+                "status",
+                "status",
+                "show_rollback",
+                "rollback"
+            ]
+        );
+        assert_eq!(dash_seen[0], cli_seen[0]);
+        assert_eq!(dash_seen[5], cli_seen[1]);
+        assert!(t.take_calls().contains("-Y sign -n pezate-rollback/1"));
+    }
+
+    /// A keep from the dashboard sends what `pezate keep --reason` sends,
+    /// byte for byte; before the question, one `status` must still say
+    /// the plan may be kept.
+    #[test]
+    fn a_keep_from_the_dashboard_sends_the_bytes_of_pezate_keep() {
+        use pezate_cli::dashboard::approve::Reopen;
+        use pezate_cli::dashboard::signed::{Sent, Signer};
+        let t = KeyTree::new("dash-keep");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let b = pezate_exec::PLAN_ACTION_REASONS[0];
+        let reason = pezate_approval::keep::FIXED_BY_HAND;
+        let (shown, record) = keepable("pp-7", ID_A, b, reason, None);
+        let hash = shown["plan_hash"].as_str().unwrap().to_string();
+        let second = ok_answer(&serde_json::json!({
+            "state": "needs_attention",
+            "reason": b,
+            "second_needed": true,
+            "signer_fingerprint": good_key_fingerprint(&t),
+        }));
+        let cli = FakeExec::start(&t.0, "cli.sock", vec![ok_answer(&shown), second.clone()]);
+        let a = approve_args(&t, "pp-7", &cli.sock, &keygen);
+        let key = super::approval_key(&a).unwrap();
+        let c = super::keep_fetch(&cli.sock, "pp-7", reason).unwrap();
+        let got = super::keep_sign_send(&a, &cli.sock, &key, "pp-7", &c).unwrap();
+        assert!(got.second_needed);
+        let cli_sums = take_sums(&t);
+        let cli_seen = cli.seen();
+        let dash = FakeExec::start(
+            &t.0,
+            "dash.sock",
+            vec![
+                ok_answer(&shown),
+                status_with("pp-7", &hash, "needs_attention", b, &["host_id_cloned"]),
+                status_with("pp-7", &hash, "needs_attention", "some_unknown_reason", &[]),
+                status_with("pp-7", &hash, "needs_attention", b, &[]),
+                second,
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &dash.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, dash.sock.clone());
+        let act = d.keep_prepare("pp-7", reason).unwrap();
+        let p = d.parts(&act).clone();
+        assert_eq!(p.first_signer, None);
+        assert_eq!(p.fingerprint, good_key_fingerprint(&t));
+        assert!(
+            p.body.starts_with(pezate_render::heading::KEEP_LEAD),
+            "{}",
+            p.body
+        );
+        assert!(
+            p.confirm.contains(
+                "Signature: keep as it is, reason fixed_by_hand (namespace pezate-keep/1)\n"
+            ),
+            "{}",
+            p.confirm
+        );
+        assert_eq!(d.still(&act), Err(Reopen::Changed));
+        assert_eq!(d.still(&act), Err(Reopen::Changed));
+        assert_eq!(d.still(&act), Ok(()));
+        let got = match d.act_sign_send(act, &p.check).unwrap() {
+            Sent::Keep(got) => Some(got),
+            Sent::Rollback(_) => None,
+        }
+        .unwrap();
+        assert!(got.second_needed);
+        let dash_sums = take_sums(&t);
+        let dash_seen = dash.seen();
+        // One signature each, over the same bytes: the record's.
+        assert_eq!(cli_sums.len(), 1);
+        assert_eq!(dash_sums, cli_sums);
+        assert_eq!(c.record_bytes, record.as_bytes());
+        assert_eq!(
+            ops(&dash_seen),
+            ["show_keep", "status", "status", "status", "keep"]
+        );
+        assert_eq!(dash_seen[0], cli_seen[0]);
+        assert_eq!(dash_seen[4], cli_seen[1]);
+        assert!(t.take_calls().contains("-Y sign -n pezate-keep/1"));
+        // A reason that is not one of the two: nothing is sent.
+        let none = FakeExec::start(&t.0, "none.sock", vec![ok_answer(&shown)]);
+        let mut a = approve_args(&t, "pp-7", &none.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, none.sock.clone());
+        assert!(d.keep_prepare("pp-7", "because").is_err());
+        assert!(none.seen().is_empty());
     }
 
     /// The deciding part of the dashboard calls the functions of `pezate

@@ -35,9 +35,13 @@
 //!
 //! For the plan chosen in the pane in use (Waiting for approval, or
 //! Apply and rollback), a plan waiting for its first approval has `Read
-//! in full` and `Reject` (the `a` and `x` of an open plan); a plan being
-//! rolled back has no entry, only [`ROLLING_BACK`]; every plan has `Show
-//! the planner's record`. The Menu ends with [`SETUP_LINE`]: the screen
+//! in full` and `Reject` (the `a` and `x` of an open plan); a plan in
+//! `verifying`, `done` or `needs_attention` has `Roll back this plan`,
+//! and one the last `status` says may be kept has `Keep it as it is`
+//! (both signed, [`super::signed`]); a plan being rolled back has no
+//! entry, only [`ROLLING_BACK`], and one rolled back from this screen is
+//! not offered a rollback again; every plan has `Show the planner's
+//! record`. The Menu ends with [`SETUP_LINE`]: the screen
 //! never raises its rights.
 //!
 //! Every value shown (plan ids, states, codes, user names, the texts of
@@ -65,6 +69,10 @@ pub const SERVER_HEAD: &str = "This server";
 pub const READ_IN_FULL: &str = "Read in full";
 /// Reject a plan waiting for its first approval.
 pub const REJECT: &str = "Reject";
+/// `pezate rollback <plan_id>`, from the Menu only.
+pub const ROLLBACK: &str = "Roll back this plan";
+/// `pezate keep <plan_id>`, from the Menu only.
+pub const KEEP: &str = "Keep it as it is";
 /// `pezate audit --planner <plan_id>`.
 pub const PLANNER: &str = "Show the planner's record";
 /// `pezate pause`.
@@ -128,6 +136,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.menu_read_in_full", READ_IN_FULL),
     ("dash.menu_reject", REJECT),
     ("dash.menu_planner", PLANNER),
+    ("dash.menu_rollback", ROLLBACK),
+    ("dash.menu_keep", KEEP),
     ("dash.menu_pause", PAUSE),
     ("dash.menu_resume", RESUME),
     ("dash.menu_check", CHECK),
@@ -215,6 +225,10 @@ pub enum Item {
     ReadInFull,
     /// Reject the chosen plan (as `x`).
     Reject,
+    /// Roll the chosen plan back ([`super::signed::rollback`]).
+    Rollback,
+    /// Keep the chosen plan as it is ([`super::signed::keep`]).
+    Keep,
     /// The planner's record of the chosen plan.
     Planner,
     /// `pezate pause`.
@@ -237,6 +251,8 @@ impl Item {
         match self {
             Item::ReadInFull => READ_IN_FULL,
             Item::Reject => REJECT,
+            Item::Rollback => ROLLBACK,
+            Item::Keep => KEEP,
             Item::Planner => PLANNER,
             Item::Pause => PAUSE,
             Item::Resume => RESUME,
@@ -248,7 +264,10 @@ impl Item {
     }
 
     fn of_plan(self) -> bool {
-        matches!(self, Item::ReadInFull | Item::Reject | Item::Planner)
+        matches!(
+            self,
+            Item::ReadInFull | Item::Reject | Item::Rollback | Item::Keep | Item::Planner
+        )
     }
 }
 
@@ -262,6 +281,12 @@ pub struct Chosen {
     pub state: State,
     /// Its `plan_hash` at that read.
     pub plan_hash: String,
+    /// Whether that read says it may be kept as it is
+    /// ([`super::signed::keepable`]).
+    pub keepable: bool,
+    /// Whether a rollback of it was signed on this screen: it is not
+    /// offered again.
+    pub rolled_here: bool,
 }
 
 /// The Menu: its plan, its entries and the one chosen.
@@ -283,6 +308,12 @@ pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec
     if let (Some(p), true) = (plan, commands) {
         if p.state == State::Pending {
             out.extend([Item::ReadInFull, Item::Reject]);
+        }
+        if super::signed::can_roll_back(p.state) && !p.rolled_here {
+            out.push(Item::Rollback);
+        }
+        if p.keepable && p.state == State::NeedsAttention {
+            out.push(Item::Keep);
         }
         out.push(Item::Planner);
     }
@@ -360,6 +391,10 @@ impl Menu {
             }
             if p.state == State::RollingBack {
                 out.push(Text::own(&format!("  {}", t(lang, ROLLING_BACK))));
+            } else if p.rolled_here {
+                if let Some(l) = super::signed::rolled_here_line(p.state, lang) {
+                    out.push(Text::own(&format!("  {l}")));
+                }
             }
         }
         out.push(Text::own(t(lang, SERVER_HEAD)));

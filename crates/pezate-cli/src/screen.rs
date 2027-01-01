@@ -797,6 +797,47 @@ pub fn not_reviewed_line(reason: &str) -> String {
 /// return to, its steps and the fixed warnings, all from checked data
 /// (never from the planner's explanation).
 pub fn rollback(c: &crate::check::CheckedRollback) -> String {
+    let mut o = rollback_body(c);
+    o.push('\n');
+    o.push_str(&rollback_warnings());
+    let _ = writeln!(o, "{} {}", h::PLAN_HASH, ident(&c.plan_hash));
+    o
+}
+
+/// What `pezate rollback` prints after the executor answered: the state,
+/// the reason when there is one, and the reboot warning while a reboot
+/// is awaited; each with its line end.
+pub fn rollback_result(got: &pezate_exec::RolledBackByHand) -> String {
+    let state = serde_json::to_value(got.state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default();
+    let mut o = String::new();
+    let _ = writeln!(o, "{}: {}", h::STATE, ident(&state));
+    if let Some(r) = &got.reason {
+        let _ = writeln!(o, "{}: {}", h::REASON, ident(r));
+    }
+    if got.state == pezate_ipc::State::AwaitingReboot {
+        let _ = writeln!(o, "{}", h::REBOOT_WARNING);
+    }
+    o
+}
+
+/// The fixed warnings of a manual rollback: their heading
+/// ([`h::ROLLBACK_WARNINGS_HEADING`]), then each warning of
+/// [`h::ROLLBACK_WARNINGS`] after `  - `, each with its line end.
+pub fn rollback_warnings() -> String {
+    let mut o = String::new();
+    let _ = writeln!(o, "{}", h::ROLLBACK_WARNINGS_HEADING);
+    for l in h::ROLLBACK_WARNINGS {
+        let _ = writeln!(o, "  - {l}");
+    }
+    o
+}
+
+/// The part of [`rollback`] before its warnings: the procedure, its
+/// state, the snapshot, the time to sign before and the steps.
+pub fn rollback_body(c: &crate::check::CheckedRollback) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "== {} ==", h::MANUAL_ROLLBACK);
     let _ = writeln!(
@@ -813,12 +854,6 @@ pub fn rollback(c: &crate::check::CheckedRollback) -> String {
     for (i, s) in c.proc.steps.iter().enumerate() {
         let _ = writeln!(o, "  {i:>2}. {}", step_line(s));
     }
-    let _ = writeln!(o);
-    let _ = writeln!(o, "{}", h::ROLLBACK_WARNINGS_HEADING);
-    for l in h::ROLLBACK_WARNINGS {
-        let _ = writeln!(o, "  - {l}");
-    }
-    let _ = writeln!(o, "{} {}", h::PLAN_HASH, ident(&c.plan_hash));
     o
 }
 
@@ -828,6 +863,13 @@ pub fn rollback(c: &crate::check::CheckedRollback) -> String {
 /// all from the checked record and procedure (never from the planner's
 /// explanation).
 pub fn keep(c: &crate::check::CheckedKeep) -> String {
+    let mut o = keep_body(c);
+    let _ = writeln!(o, "{} {}", h::PLAN_HASH, ident(&c.plan_hash));
+    o
+}
+
+/// [`keep`] without its last line (the procedure hash).
+pub fn keep_body(c: &crate::check::CheckedKeep) -> String {
     let mut o = String::new();
     if h::NO_RESTORE_POINT_REASONS.contains(&c.record.reason.as_str()) {
         let _ = writeln!(o, "{}", h::KEEP_NO_RESTORE_POINT_LEAD);
@@ -858,7 +900,6 @@ pub fn keep(c: &crate::check::CheckedKeep) -> String {
     for (i, s) in c.proc.steps.iter().enumerate() {
         let _ = writeln!(o, "  {i:>2}. {}", step_line(s));
     }
-    let _ = writeln!(o, "{} {}", h::PLAN_HASH, ident(&c.plan_hash));
     o
 }
 
@@ -1079,6 +1120,92 @@ pub fn signed_ids_line(c: &crate::check::Checked) -> String {
         h::APPROVAL_ID,
         ident(&c.record.approval_id)
     )
+}
+
+/// `plan_hash <hash> approval_id <id>` for a record's hash and id, with
+/// its line end: the last line of a screen the dashboard has read to the
+/// end before a signature, and a line to confirm on.
+pub fn record_ids_line(plan_hash: &str, approval_id: &str) -> String {
+    format!(
+        "{} {} {} {}\n",
+        h::PLAN_HASH,
+        ident(plan_hash),
+        h::APPROVAL_ID,
+        ident(approval_id)
+    )
+}
+
+/// `Signature: {what}`: what the signature asked for is, in the lines a
+/// person confirms a rollback or a keep on.
+pub const CONFIRM_SIGNATURE: &str = "Signature: {what}";
+/// What a rollback's signature is, in [`CONFIRM_SIGNATURE`].
+pub const CONFIRM_ROLLBACK: &str = "manual rollback (namespace {namespace})";
+/// What a keep's signature is, in [`CONFIRM_SIGNATURE`].
+pub const CONFIRM_KEEP: &str = "keep as it is, reason {reason} (namespace {namespace})";
+
+/// The lines a person confirms a manual rollback on, in line form after
+/// leaving the full screen of `pezate dashboard`: the plan, the record's
+/// hash and id, what is signed and in which namespace, the key and its
+/// fingerprint. From the checked record only.
+pub fn rollback_confirm_lines(
+    plan_id: &str,
+    c: &crate::check::CheckedRollback,
+    key: &std::path::Path,
+    fingerprint: &str,
+) -> String {
+    let what = pezate_i18n::subst(
+        CONFIRM_ROLLBACK,
+        &[("namespace", pezate_approval::ROLLBACK_NAMESPACE)],
+    );
+    let ids = record_ids_line(&c.plan_hash, &c.record.approval_id);
+    signed_confirm_lines(plan_id, &ids, &what, key, fingerprint)
+}
+
+/// [`rollback_confirm_lines`] for a keep, with the person's reason the
+/// record names.
+pub fn keep_confirm_lines(
+    plan_id: &str,
+    c: &crate::check::CheckedKeep,
+    key: &std::path::Path,
+    fingerprint: &str,
+) -> String {
+    let what = pezate_i18n::subst(
+        CONFIRM_KEEP,
+        &[
+            ("reason", &ident(&c.record.person_reason)),
+            ("namespace", pezate_approval::KEEP_NAMESPACE),
+        ],
+    );
+    let ids = record_ids_line(&c.plan_hash, &c.record.approval_id);
+    signed_confirm_lines(plan_id, &ids, &what, key, fingerprint)
+}
+
+fn signed_confirm_lines(
+    plan_id: &str,
+    ids: &str,
+    what: &str,
+    key: &std::path::Path,
+    fingerprint: &str,
+) -> String {
+    let fill = |template: &str, name: &str, value: &str| {
+        pezate_i18n::subst(template, &[(name, &ident(value))])
+    };
+    let mut o = String::new();
+    let _ = writeln!(o, "{}", fill(CONFIRM_PLAN, "plan", plan_id));
+    o.push_str(ids);
+    let _ = writeln!(
+        o,
+        "{}",
+        pezate_i18n::subst(CONFIRM_SIGNATURE, &[("what", what)])
+    );
+    let path = key.to_string_lossy();
+    let _ = writeln!(o, "{}", fill(CONFIRM_KEY, "path", &path));
+    let _ = writeln!(
+        o,
+        "{}",
+        fill(CONFIRM_FINGERPRINT, "fingerprint", fingerprint)
+    );
+    o
 }
 
 /// `Plan: {plan}`, the first line [`confirm_lines`] writes.

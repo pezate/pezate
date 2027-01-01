@@ -17,11 +17,12 @@ use std::time::Duration;
 
 use pezate_cli::dashboard::approve::{Decider, Listed, Reopen, OPEN_FOR};
 use pezate_cli::dashboard::menu::Commands;
+use pezate_cli::dashboard::signed::{self, Kind, Parts, Sent, Signer};
 use pezate_cli::{screen, status};
 use pezate_ipc::{AdminRequest, ExecStatus, State};
 use pezate_review::CheckValue;
 
-use super::{Args, Prepared};
+use super::{check, Args, Prepared};
 
 /// The refusal when the key has no fingerprint to show (only a `--key`
 /// can lack one, and the screen never has one).
@@ -237,5 +238,186 @@ impl Commands for Tui {
             None => pezate_cli::audit::planner::Outcome::UnknownPlan,
         };
         Some((pezate_cli::audit::planner::human(&out), out.exit_code()))
+    }
+}
+
+/// The refusal when the key has no fingerprint to show, for a rollback
+/// or a keep (only a `--key` can lack one, and the screen never has one).
+const NO_FINGERPRINT_SIGNED: &str =
+    "the key's fingerprint cannot be shown here; use: pezate {command} {plan}";
+
+/// The record of one rollback or keep made ready on the screen.
+#[derive(Debug)]
+enum Record {
+    Rollback(check::CheckedRollback),
+    Keep(check::CheckedKeep),
+}
+
+/// What [`Signer::rollback_prepare`] and [`Signer::keep_prepare`] made
+/// ready: the key, the checked record of one answer and what the screen
+/// shows of it. Used for one signature at most; nothing of it is written
+/// to a file.
+#[derive(Debug)]
+pub(super) struct Act {
+    plan_id: String,
+    key: PathBuf,
+    record: Record,
+    parts: Parts,
+    opened: std::time::Instant,
+    opened_wall: std::time::SystemTime,
+}
+
+impl Tui {
+    /// The key and its fingerprint, as `pezate rollback` and `pezate
+    /// keep` choose and check it (the default key: no `--key` here).
+    fn signed_key(&mut self, plan_id: &str, command: &str) -> Result<(PathBuf, String), String> {
+        self.args_for(plan_id);
+        let (key, fingerprint) = super::approval_key_with_fingerprint(&self.base)?;
+        let fingerprint = fingerprint.ok_or_else(|| {
+            pezate_i18n::subst(
+                NO_FINGERPRINT_SIGNED,
+                &[
+                    ("command", command),
+                    ("plan", &pezate_render::ident(plan_id)),
+                ],
+            )
+        })?;
+        Ok((key, fingerprint))
+    }
+}
+
+/// The check value of a rollback's or a keep's record.
+fn record_check(plan_hash: &str, approval_id: &str) -> Result<CheckValue, String> {
+    CheckValue::approval(plan_hash, approval_id)
+        .map_err(|r| super::stop(pezate_cli::Stop { code: r.code() }))
+}
+
+/// `pezate rollback` and `pezate keep` for the dashboard's Menu: the key
+/// of [`super::approval_key_with_fingerprint`], the answers of
+/// [`super::rollback_fetch`] and [`super::keep_fetch`], the signatures
+/// and requests of [`super::rollback_sign`] and
+/// [`super::keep_sign_send`].
+impl Signer for Tui {
+    type Act = Act;
+
+    fn rollback_prepare(&mut self, plan_id: &str) -> Result<Act, String> {
+        let (key, fingerprint) = self.signed_key(plan_id, "rollback")?;
+        let c = super::rollback_fetch(&self.socket, plan_id)
+            .map_err(|e| super::refusal_advice(&self.base, &self.socket, e))?;
+        let (opened, opened_wall) = (std::time::Instant::now(), std::time::SystemTime::now());
+        let parts = Parts {
+            kind: Kind::Rollback,
+            head: screen::rollback_warnings(),
+            body: screen::rollback_body(&c),
+            check: record_check(&c.plan_hash, &c.record.approval_id)?,
+            confirm: screen::rollback_confirm_lines(plan_id, &c, &key, &fingerprint),
+            first_signer: None,
+            fingerprint,
+            not_after: c.record.not_after.clone(),
+        };
+        Ok(Act {
+            plan_id: plan_id.to_string(),
+            key,
+            record: Record::Rollback(c),
+            parts,
+            opened,
+            opened_wall,
+        })
+    }
+
+    fn keep_prepare(&mut self, plan_id: &str, reason: &'static str) -> Result<Act, String> {
+        let (key, fingerprint) = self.signed_key(plan_id, "keep")?;
+        let c = super::keep_fetch(&self.socket, plan_id, reason)
+            .map_err(|e| super::refusal_advice(&self.base, &self.socket, e))?;
+        let (opened, opened_wall) = (std::time::Instant::now(), std::time::SystemTime::now());
+        let parts = Parts {
+            kind: Kind::Keep,
+            head: String::new(),
+            body: screen::keep_body(&c),
+            check: record_check(&c.plan_hash, &c.record.approval_id)?,
+            confirm: screen::keep_confirm_lines(plan_id, &c, &key, &fingerprint),
+            first_signer: c.first_signer.clone(),
+            fingerprint,
+            not_after: c.record.not_after.clone(),
+        };
+        Ok(Act {
+            plan_id: plan_id.to_string(),
+            key,
+            record: Record::Keep(c),
+            parts,
+            opened,
+            opened_wall,
+        })
+    }
+
+    fn parts<'a>(&self, a: &'a Act) -> &'a Parts {
+        &a.parts
+    }
+
+    fn still(&mut self, a: &Act) -> Result<(), Reopen> {
+        let s: ExecStatus =
+            super::call(&self.socket, &AdminRequest::Status {}).map_err(Reopen::Failed)?;
+        let p = status::find(&s, &a.plan_id).map_err(|_| Reopen::Changed)?;
+        let (plan_hash, allowed) = match &a.record {
+            Record::Rollback(c) => (&c.plan_hash, signed::can_roll_back(p.state)),
+            Record::Keep(c) => (&c.plan_hash, signed::keepable(p, &s.warnings)),
+        };
+        if !allowed || p.plan_hash != *plan_hash {
+            return Err(Reopen::Changed);
+        }
+        Ok(())
+    }
+
+    fn act_too_old(&self, a: &Act) -> bool {
+        let wall = std::time::SystemTime::now()
+            .duration_since(a.opened_wall)
+            .unwrap_or(Duration::ZERO);
+        a.opened.elapsed() >= OPEN_FOR || wall >= OPEN_FOR
+    }
+
+    fn act_can_ask(&mut self, kind: Kind) -> Result<(), String> {
+        let terminal = match kind {
+            Kind::Keep => super::E_KEEP_TERMINAL,
+            Kind::Rollback => super::E_ROLLBACK_TERMINAL,
+        };
+        if !super::question_terminal() {
+            return Err(terminal.into());
+        }
+        super::signing_terminal(&self.base)
+    }
+
+    fn act_sign_send(&mut self, a: Act, drawn: &CheckValue) -> Result<Sent, String> {
+        if a.parts.check != *drawn {
+            return Err(super::stop(pezate_cli::Stop {
+                code: super::REVIEW_DIFFERS,
+            }));
+        }
+        self.args_for(&a.plan_id);
+        let Act {
+            plan_id,
+            key,
+            record,
+            ..
+        } = a;
+        match record {
+            Record::Rollback(c) => {
+                let req = super::rollback_sign(&self.base, &key, &plan_id, &c)?;
+                let socket = self.socket.clone();
+                let (tx, rx) = std::sync::mpsc::channel();
+                // The executor goes on whether or not the answer is read:
+                // the screen may be closed meanwhile.
+                std::thread::spawn(move || {
+                    let got = super::call_quiet(&socket, &req).map_err(super::with_rollback_advice);
+                    let _ = tx.send(got);
+                });
+                Ok(Sent::Rollback(rx))
+            }
+            Record::Keep(c) => {
+                let (a, socket) = (&self.base, &self.socket);
+                super::keep_sign_send(a, socket, &key, &plan_id, &c)
+                    .map(Sent::Keep)
+                    .map_err(|e| super::refusal_advice(a, socket, e))
+            }
+        }
     }
 }

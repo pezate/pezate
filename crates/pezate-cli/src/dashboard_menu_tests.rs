@@ -108,6 +108,38 @@ impl Decider for Cmds {
     }
 }
 
+impl crate::dashboard::signed::Signer for Cmds {
+    type Act = ();
+
+    fn rollback_prepare(&mut self, plan_id: &str) -> Result<(), String> {
+        self.calls.push(format!("rollback_prepare {plan_id}"));
+        Err("not offered in this test".into())
+    }
+    fn keep_prepare(&mut self, plan_id: &str, reason: &'static str) -> Result<(), String> {
+        self.calls.push(format!("keep_prepare {plan_id} {reason}"));
+        Err("not offered in this test".into())
+    }
+    fn parts<'a>(&self, _: &'a ()) -> &'a crate::dashboard::signed::Parts {
+        panic!("no record")
+    }
+    fn still(&mut self, _: &()) -> Result<(), Reopen> {
+        panic!("no record")
+    }
+    fn act_too_old(&self, _: &()) -> bool {
+        panic!("no record")
+    }
+    fn act_can_ask(&mut self, _: crate::dashboard::signed::Kind) -> Result<(), String> {
+        panic!("no question")
+    }
+    fn act_sign_send(
+        &mut self,
+        _: (),
+        _: &CheckValue,
+    ) -> Result<crate::dashboard::signed::Sent, String> {
+        panic!("nothing is signed in these tests")
+    }
+}
+
 const ENTER: &[u8] = b"\r";
 const DOWN: &[u8] = b"\x1b[B";
 const BACK_TAB: &[u8] = b"\x1b[Z";
@@ -294,7 +326,7 @@ fn the_entries_follow_the_plan_and_the_pause() {
     app.open_menu();
     let (plan, got) = items(&app);
     assert_eq!(plan.map(|p| p.plan_id), Some(ID_B.to_string()));
-    assert_eq!(got[0], Item::Planner);
+    assert_eq!(got[..2], [Item::Rollback, Item::Planner]);
     assert!(!got.contains(&Item::ReadInFull));
     // No plan in Flow; paused: Resume instead of Pause.
     let mut s = two_plans();
@@ -815,12 +847,14 @@ fn the_menu_texts_are_in_the_tables() {
     let keyed = [
         menu::KEYED,
         crate::dashboard::approve::KEYED,
+        crate::dashboard::signed::KEYED,
         crate::dashboard::KEYED,
     ]
     .concat();
     let verbatim = [
         menu::VERBATIM,
         crate::dashboard::approve::VERBATIM,
+        crate::dashboard::signed::VERBATIM,
         crate::dashboard::VERBATIM,
     ]
     .concat();
@@ -881,4 +915,119 @@ fn the_menu_texts_are_in_the_tables() {
         }
     }
     assert!(pezate_i18n::tr(Lang::Ja, "dash.keys_list", "").contains("f "));
+}
+
+/// A plan in `verifying` or `needs_attention` has `Roll back this plan`;
+/// `Keep it as it is` only when the last `status` says the executor
+/// takes a keep (a reason of the class of a signed action, no lost
+/// safety, no cloned host id). A plan rolled back from this screen is
+/// not offered a rollback again: its state from `status` is said.
+#[test]
+fn rollback_and_keep_are_offered_by_what_status_says() {
+    let b = pezate_exec::PLAN_ACTION_REASONS[0];
+    let entries = |state: State, reason: Option<&str>, warnings: &[&str]| {
+        let mut p = real_plan(ID_C, state, "1 package: curl");
+        p.reason = reason.map(str::to_string);
+        let mut app = menu_app(status(vec![p], warnings), Lang::En);
+        app.key(Key::Tab);
+        app.open_menu();
+        match &app.screen {
+            Screen::Menu(m) => m.items.clone(),
+            _ => panic!("no menu"),
+        }
+    };
+    assert_eq!(
+        entries(State::Verifying, None, &[])[..2],
+        [Item::Rollback, Item::Planner]
+    );
+    assert_eq!(
+        entries(State::NeedsAttention, Some(b), &[])[..3],
+        [Item::Rollback, Item::Keep, Item::Planner]
+    );
+    for (reason, warnings) in [
+        (Some("some_unknown_reason"), &[][..]),
+        (None, &[][..]),
+        (Some(b), &[pezate_ipc::warning::HOST_ID_CLONED][..]),
+    ] {
+        let got = entries(State::NeedsAttention, reason, warnings);
+        assert!(!got.contains(&Item::Keep), "{reason:?} {warnings:?}");
+        assert!(got.contains(&Item::Rollback));
+    }
+    let got = entries(State::RollingBack, None, &[]);
+    assert!(!got.contains(&Item::Rollback) && !got.contains(&Item::Keep));
+    // A lost safety of the diff backup.
+    let mut p = real_plan(ID_C, State::NeedsAttention, "1 package: curl");
+    p.reason = Some(b.to_string());
+    p.diff_backup = Some(pezate_ipc::DiffBackupStatus {
+        copied_at: "2027-01-01T00:00:00Z".into(),
+        snapshot_available: false,
+        safety_lost: Some("diff_restore_incomplete".into()),
+        drift: vec![],
+    });
+    let mut app = menu_app(status(vec![p], &[]), Lang::En);
+    app.key(Key::Tab);
+    app.open_menu();
+    let Screen::Menu(m) = &app.screen else {
+        panic!("no menu")
+    };
+    assert!(!m.items.contains(&Item::Keep));
+    // Rolled back from this screen: no second rollback, the state said.
+    let mut p = real_plan(ID_C, State::NeedsAttention, "1 package: curl");
+    p.reason = Some(b.to_string());
+    let mut app = menu_app(status(vec![p], &[]), Lang::En);
+    app.after_decision(
+        ID_C,
+        crate::dashboard::approve::Outcome::Done {
+            event: Some(crate::dashboard::signed::EV_ROLLBACK),
+        },
+    );
+    app.key(Key::Tab);
+    app.open_menu();
+    let Screen::Menu(m) = &app.screen else {
+        panic!("no menu")
+    };
+    assert!(!m.items.contains(&Item::Rollback));
+    let (rows, _) = app.render(BIG, Some(T0));
+    let body = pane_rows(&rows, "Menu");
+    assert!(
+        body.contains(
+            &"  A rollback was signed on this screen; state now: needs_attention.".to_string()
+        ),
+        "{body:#?}"
+    );
+    // The Menu's entries in Japanese.
+    assert_eq!(
+        menu::t(Lang::Ja, menu::ROLLBACK),
+        "\u{3053}\u{306e}\u{8a08}\u{753b}\u{3092}\u{30ed}\u{30fc}\u{30eb}\u{30d0}\u{30c3}\u{30af}\u{3059}\u{308b}"
+    );
+    assert_eq!(
+        menu::t(Lang::Ja, menu::KEEP),
+        "\u{4eca}\u{306e}\u{307e}\u{307e}\u{9589}\u{3058}\u{308b}"
+    );
+}
+
+/// Enter on `Roll back this plan` or `Keep it as it is` in the Menu asks
+/// the deciding part of those commands (which refuses here): nothing
+/// else is sent, and no key of the panes starts either.
+#[test]
+fn rollback_and_keep_start_only_from_the_menu() {
+    let b = pezate_exec::PLAN_ACTION_REASONS[0];
+    let mut p = real_plan(ID_C, State::NeedsAttention, "1 package: curl");
+    p.reason = Some(b.to_string());
+    let mut app = menu_app(status(vec![p.clone()], &[]), Lang::En);
+    app.key(Key::Tab);
+    app.open_menu();
+    assert_eq!(app.key(Key::Enter), Action::Rollback(ID_C.to_string()));
+    app.open_menu();
+    app.key(Key::Down);
+    assert_eq!(app.key(Key::Enter), Action::Keep(ID_C.to_string()));
+    for c in (b' '..=b'~').map(char::from) {
+        let mut app = menu_app(status(vec![p.clone()], &[]), Lang::En);
+        app.key(Key::Tab);
+        let a = app.key(Key::Char(c));
+        assert!(
+            !matches!(a, Action::Rollback(_) | Action::Keep(_)),
+            "{c}: {a:?}"
+        );
+    }
 }

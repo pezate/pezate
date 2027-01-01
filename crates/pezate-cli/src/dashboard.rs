@@ -30,9 +30,11 @@
 //! [`menu::Commands`], `pause` and `resume` (each after a `y` in line
 //! form), `check`, and the views of `list`, `integrity`, `audit` and
 //! `audit --planner`, each with the request and the text of its
-//! command. Everything else that needs root or a signature (the second
-//! stage, rollback, keep) is shown as one line to type after leaving
-//! the screen.
+//! command, and, with a [`signed::Signer`], the manual rollback and the
+//! keep of the plan chosen ([`signed`]), each read to the end, asked and
+//! signed in line form with the functions of `pezate rollback` and
+//! `pezate keep`. Everything else that needs root or a signature (the
+//! second stage) is shown as one line to type after leaving the screen.
 //!
 //! # Line form or full screen
 //!
@@ -258,7 +260,9 @@ const HELP_APPROVE: &[&str] = &[
     "In an open plan that waits for its first approval: a reads it in full here, x rejects it.",
     "The approve key works only after the last line of the plan was shown (End and G go there).",
     "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it. Nothing appears while you type.",
-    "The second stage, rollback and keep are done with the line shown, typed after you leave the screen.",
+    "Roll back this plan and Keep it as it is are in the Menu (m): read to the end, a, then y in line form and ssh-keygen, in the same way.",
+    "Closing the screen that waits for a rollback does not stop it; the executor goes on.",
+    "The second stage is done with the line shown, typed after you leave the screen.",
 ];
 
 /// The first line of [`HELP_APPROVE`].
@@ -1314,6 +1318,12 @@ pub enum Action {
     /// Reject this procedure, opened under this plan_hash
     /// ([`approve::reject`]).
     Reject(String, String),
+    /// Roll this procedure back, read to the end and signed
+    /// ([`signed::rollback`]).
+    Rollback(String),
+    /// Keep this procedure as it is, read to the end and signed
+    /// ([`signed::keep`]).
+    Keep(String),
     /// Pause, after a yes ([`menu::pause`]).
     Pause,
     /// Resume, after a yes ([`menu::resume`]).
@@ -1345,6 +1355,8 @@ pub struct App {
     apply_selected: usize,
     apply_chosen: Option<String>,
     lang: Lang,
+    /// The plans a rollback was signed for on this screen.
+    rolled_here: Vec<String>,
 }
 
 /// A row of a pane's content: `text` padded to `width` columns.
@@ -1396,6 +1408,7 @@ impl App {
             apply_selected: 0,
             apply_chosen: None,
             lang: Lang::En,
+            rolled_here: Vec::new(),
         }
     }
 
@@ -1420,10 +1433,17 @@ impl App {
     /// The plan `id` as the Menu is about it, from the last read.
     fn chosen_of(&self, id: &str) -> Option<menu::Chosen> {
         let p = self.model.plans().iter().find(|p| p.plan_id == id)?;
+        let warnings = self
+            .model
+            .good
+            .as_ref()
+            .map_or(&[][..], |(s, _)| s.warnings.as_slice());
         Some(menu::Chosen {
             plan_id: p.plan_id.clone(),
             state: st::shown_state(p, self.model.local.now),
             plan_hash: p.plan_hash.clone(),
+            keepable: signed::keepable(p, warnings),
+            rolled_here: self.rolled_here.iter().any(|r| r == id),
         })
     }
 
@@ -1548,9 +1568,18 @@ impl App {
             .then(|| (id.clone(), hash.clone()))
     }
 
-    /// After an approval or a rejection from this screen: back to the
-    /// panes, or the lines that say why nothing was sent.
+    /// After an approval, a rejection, a rollback or a keep from this
+    /// screen: back to the panes, or the lines that say why nothing was
+    /// sent. A plan a rollback was signed for is not offered one again.
     pub fn after_decision(&mut self, id: &str, out: approve::Outcome) {
+        if out
+            == (approve::Outcome::Done {
+                event: Some(signed::EV_ROLLBACK),
+            })
+            && !self.rolled_here.iter().any(|r| r == id)
+        {
+            self.rolled_here.push(id.to_string());
+        }
         match out {
             approve::Outcome::Back => self.screen = Screen::Main,
             approve::Outcome::Notice(lines) => {
@@ -1691,6 +1720,8 @@ impl App {
                 return match (item, plan) {
                     (menu::Item::ReadInFull, Some(p)) => Action::ReadApprove(p.plan_id),
                     (menu::Item::Reject, Some(p)) => Action::Reject(p.plan_id, p.plan_hash),
+                    (menu::Item::Rollback, Some(p)) => Action::Rollback(p.plan_id),
+                    (menu::Item::Keep, Some(p)) => Action::Keep(p.plan_id),
                     (menu::Item::Planner, Some(p)) => Action::Planner(p.plan_id),
                     (menu::Item::Pause, _) => Action::Pause,
                     (menu::Item::Resume, _) => Action::Resume,
@@ -2249,7 +2280,7 @@ pub fn run<D: Device, S: Source>(
 /// [`run`], and with `dec` the first approval and the rejection of an
 /// open procedure ([`approve`]), their texts in `lang`. While a decision is made, the reads
 /// stop; the panes are read again right after it.
-pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands>(
+pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + signed::Signer>(
     dev: D,
     src: &mut S,
     first: Snapshot,
@@ -2305,6 +2336,30 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands>(
                     Action::Reject(id, hash) => {
                         if let Some(d) = dec.as_deref_mut() {
                             let (t, out) = approve::reject(term, d, &id, &hash, lang)?;
+                            term = t;
+                            app.after_decision(&id, out);
+                        }
+                        read_now = true;
+                    }
+                    Action::Rollback(id) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let clock = signed::Clock {
+                                lang,
+                                now: &mut now,
+                            };
+                            let (t, out) = signed::rollback(term, d, &id, clock)?;
+                            term = t;
+                            app.after_decision(&id, out);
+                        }
+                        read_now = true;
+                    }
+                    Action::Keep(id) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let clock = signed::Clock {
+                                lang,
+                                now: &mut now,
+                            };
+                            let (t, out) = signed::keep(term, d, &id, clock)?;
                             term = t;
                             app.after_decision(&id, out);
                         }
@@ -2404,6 +2459,9 @@ pub mod approve;
 
 #[path = "dashboard_menu.rs"]
 pub mod menu;
+
+#[path = "dashboard_signed.rs"]
+pub mod signed;
 
 #[cfg(test)]
 #[path = "dashboard_tests.rs"]

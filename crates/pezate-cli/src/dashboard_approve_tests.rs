@@ -788,11 +788,18 @@ fn reject_of_a_plan_that_changed_is_refused() {
 fn the_texts_are_in_the_tables() {
     // The tables hold the keys of this module, of the dashboard's line
     // form and of its Menu under the one prefix.
-    let keyed = [KEYED, super::super::KEYED, super::super::menu::KEYED].concat();
+    let keyed = [
+        KEYED,
+        super::super::KEYED,
+        super::super::menu::KEYED,
+        super::super::signed::KEYED,
+    ]
+    .concat();
     let verbatim = [
         VERBATIM,
         super::super::VERBATIM,
         super::super::menu::VERBATIM,
+        super::super::signed::VERBATIM,
     ]
     .concat();
     let errors = pezate_i18n::check_keyed("dash.", &keyed, &verbatim);
