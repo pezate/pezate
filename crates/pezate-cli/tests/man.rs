@@ -222,7 +222,18 @@ fn the_default_key_refusals_and_paths_are_listed() {
 fn the_dashboard_lines_are_listed() {
     let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
     let commands = words(&plain(&section(PAGE, "COMMANDS").join(" ")));
-    for line in ["== Plans ==", "== Waiting for approval ==", "(not current)"] {
+    // The small-terminal line has the size in it; the man page shows
+    // the fixed words around it.
+    let small = pezate_cli::dashboard::SMALL_LINE;
+    let tail = small.split_once("rows;").map(|(_, t)| t.trim()).unwrap();
+    for line in [
+        "The terminal is",
+        tail,
+        pezate_cli::dashboard::NO_SIZE_LINE,
+        "== Plans ==",
+        "== Waiting for approval ==",
+        "(not current)",
+    ] {
         assert!(commands.contains(line), "{line}");
     }
     let options = words(&plain(&section(PAGE, "OPTIONS").join(" ")));
