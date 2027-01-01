@@ -66,6 +66,7 @@
 #   setup-entry (k45) comes after prepare with CONFIG_APPLY=skip
 #   setup-through (k46) comes after prepare with CONFIG_APPLY=skip
 #   setup-ja (k65) comes after prepare with CONFIG_APPLY=skip
+#   setup-lang (k72) comes after prepare with CONFIG_APPLY=skip
 #   setup-key (k47) comes after prepare with CONFIG_APPLY=skip
 #   setup-key-pass (k60) comes after prepare with CONFIG_APPLY=skip
 #   setup-pass (k61) comes after prepare with CONFIG_APPLY=skip, then
@@ -16407,6 +16408,8 @@ print("kept-json:approval-id=" + ("hex32" if isinstance(a, str) and re.fullmatch
 . "$LIB/setup_entry_guest.sh"
 # The setup through the AI step with a test-only stand-in (k46).
 . "$LIB/setup_through_guest.sh"
+# The display language kept after the setup (k72).
+. "$LIB/setup_lang_guest.sh"
 # The approval key step of the setup with key places it must not use (k47).
 . "$LIB/setup_key_guest.sh"
 # The approval key's passphrase in the setup (k60, k61).
@@ -16662,6 +16665,7 @@ case $phase in
     setup-entry) phase_setup_entry ;;
     setup-through) phase_setup_through ;;
     setup-ja) phase_setup_ja ;;
+    setup-lang) phase_setup_lang ;;
     setup-key) phase_setup_key ;;
     setup-key-pass) phase_setup_key_pass ;;
     setup-pass) phase_setup_pass ;;

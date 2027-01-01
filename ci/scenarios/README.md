@@ -4836,6 +4836,21 @@ run of lines starting with `AI> `. The markers are listed above
 |---|---|
 | `k65-ub24-setup-japanese` | As the person through `sudo`, `6` at the language question: `sudo` runs `pezate-setup-root ja` once. The stand-in answers k46's proposal of three changes without a mark; `y` for each change (`[Y/n]`, asked 3 times in Japanese and never in English), Enter for pezate's own change of `allow.packages_all_security` (its question known by its heading), the approval key made with a synthetic passphrase after the launcher's pause, `y` for the five marked lines of the root screen, for the executor's restart and for the whole change: exit 0, everything written as in k46's round A (`pezate.toml` holds the proposal, `allow.packages_all_security = true` and what was typed, the key file `root:root 0600` holds the key, the done mark, one `setup_applied` record with the executor restarted). The screen shows the texts of `ja.txt` for the notice, the front's title, menu and questions, the consent screen, the asking line, the note on `AI> ` lines, each change's heading, now and proposed labels and question, the result header and the hand-off, the key step's lines, the root screen's header, key line and questions, the `wrote` lines, the restart, the registration, the group and both final lines; not the English note on `AI> ` lines, not the English root screen header, no `Fixed texts are shown in English` line, no decline or nothing-saved line. Every line of the AI's summary and of each reason starts with `AI> ` (all four texts found whole), every run of `AI> ` lines is one of those texts, and no line with a text of the table starts with `AI>`. As in k46: no packet from a setup part, the stand-in mounted only for the round, no changed packaged file, no setup process left, the terminal as before, no key or passphrase anywhere looked at but the key file |
 
+### The display language kept after the setup (k72)
+
+k72 runs round A of k65 (6, Japanese, the setup finished with the
+stand-in), so start the runner through `lib/standin_run.sh` as for k65.
+It then looks at what the setup entry kept for the person in
+`~/.config/pezate/language` and at the commands that read it. Every
+expected language is taken from `lib/i18n-ja.txt` at run time (the
+`help.set_up` and `entry.already_done` lines), so no translated text
+is written in `ci/`. The markers are listed at the top of
+`lib/setup_lang_guest.sh`.
+
+| case | expected now |
+|---|---|
+| `k72-ub24-setup-language` | Before the setup `pezate help` is English. After round A the language file is a regular file `pzt-through:pzt-through 0600` holding `ja` and a line feed, in a `0700` directory, and root's home has none. `pezate help` as the person (no sudo) is Japanese; `LC_ALL=C` or `LC_ALL=POSIX` make it English; `LC_ALL=C.UTF-8`, `LC_MESSAGES=C` and `LANG=fr_FR.UTF-8` do not win over the file; as root, with `SUDO_UID` of the person, it is English. `pezate setup` again as the person (`TERM=dumb`, the line menu): the menu, exit 6, the already-done line in the language chosen, the file replaced (`1`: `en`, then `6`: `ja`). `sudo pezate setup`, `pezate setup` as root, and with the real uid root and the effective uid of the person: exit 6 and the English line, no menu as root, the menu and `language_real_uid_root` on the terminal for the real uid root; the file unchanged, nothing in root's home. Passed over (English, exit 0, nothing on standard error): a link at the name, owner root or nobody, modes `0664`, `0606`, `0660`, `0602`, contents with a carriage return, capitals, `jp`, `ja_JP`, two line feeds, a leading space, `other`, empty, 18 bytes, binary, a FIFO, a directory, `~/.config/pezate` a link or group-writable. Read: modes `0644` and `0640`, and `ja` without a line feed. `pezate setup` again replaces a link at the name with a file and leaves its target as it was, and refuses a linked or group-writable `~/.config/pezate` with `language_dir_untrusted`. No file changed in `/root`, `/tmp`, `/var/tmp` or the home outside `~/.config/pezate`, and no audit record names the language |
+
 ### A synthetic security pocket (k48)
 
 `lib/secrepo_guest.sh` is a library for scenarios about updates from
