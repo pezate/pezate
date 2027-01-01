@@ -8,7 +8,11 @@
 //! text is in it: the only control sequences in the bytes of a
 //! [`frame`] are the ones this module writes itself (cursor position,
 //! erase to the end of the line, cursor on and off; console_codes(4)).
-//! No colour and no attribute is written.
+//! No colour and no attribute is written, but for the parts of rows a
+//! caller marks with a [`Look`] ([`frame_marked`]): each such part is
+//! the look's SGR sequence, the part, and [`SGR_RESET`] (ECMA-48 8.3.117,
+//! console_codes(4) "ECMA-48 Set Graphics Rendition"), so no attribute
+//! is ever left on after a part, a row or a frame.
 //!
 //! Widths are pezate-i18n's ([`pezate_i18n::width`]) and lines are
 //! broken by pezate-i18n ([`pezate_i18n::wrap`]); this crate has no
@@ -136,6 +140,69 @@ impl Text {
     }
 }
 
+/// SGR 36: the foreground in the standard colour cyan (ECMA-48 8.3.117,
+/// console_codes(4)). The one colour of [`Look::Accent`].
+pub const SGR_CYAN: &[u8] = b"\x1b[36m";
+/// SGR 1: bold (ECMA-48 8.3.117 "bold or increased intensity").
+pub const SGR_BOLD: &[u8] = b"\x1b[1m";
+/// SGR 0: every attribute back to its default (ECMA-48 8.3.117),
+/// written after every marked part.
+pub const SGR_RESET: &[u8] = b"\x1b[0m";
+
+/// How a marked part of a row is drawn ([`frame_marked`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// In cyan ([`SGR_CYAN`]).
+    Accent,
+    /// In bold, in the terminal's own colour ([`SGR_BOLD`]).
+    Strong,
+}
+
+impl Look {
+    /// The sequence written before the part.
+    pub fn sgr(self) -> &'static [u8] {
+        match self {
+            Look::Accent => SGR_CYAN,
+            Look::Strong => SGR_BOLD,
+        }
+    }
+}
+
+/// A part of a row drawn with a [`Look`]: the bytes `start..end` of the
+/// row's text (`row` counts from 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    /// The row.
+    pub row: usize,
+    /// The first byte of the part in the row's text.
+    pub start: usize,
+    /// The byte after the part.
+    pub end: usize,
+    /// How it is drawn.
+    pub look: Look,
+}
+
+/// The marks of one row, in order, when they are all well formed: not
+/// empty, inside the text, on character boundaries and not overlapping.
+/// `None` otherwise: the row is then drawn with no look at all.
+fn row_marks<'a>(text: &str, row: usize, marks: &'a [Mark]) -> Option<Vec<&'a Mark>> {
+    let mut mine: Vec<&Mark> = marks.iter().filter(|m| m.row == row).collect();
+    mine.sort_by_key(|m| m.start);
+    let mut from = 0;
+    for m in &mine {
+        if m.start < from
+            || m.start >= m.end
+            || m.end > text.len()
+            || !text.is_char_boundary(m.start)
+            || !text.is_char_boundary(m.end)
+        {
+            return None;
+        }
+        from = m.end;
+    }
+    Some(mine)
+}
+
 /// The bytes that put `rows` on a screen of `size`, from the top; the
 /// rows below them are cleared. The cursor is hidden, or shown at
 /// `cursor` (row and column, from 0).
@@ -148,6 +215,21 @@ impl Text {
 /// or a row is wider than the screen: the caller wraps and pages, so
 /// that nothing is cut off unseen.
 pub fn frame(rows: &[Text], size: Size, cursor: Option<(u16, u16)>) -> io::Result<Vec<u8>> {
+    frame_marked(rows, &[], size, cursor)
+}
+
+/// [`frame`], with the parts of rows named by `marks` drawn with their
+/// [`Look`]: the look's sequence before the part and [`SGR_RESET`]
+/// right after it. The text and its columns are the same as without
+/// marks. A row whose marks are not well formed (empty, outside the
+/// text, off a character boundary or overlapping) is drawn with none;
+/// marks of rows that are not there are ignored.
+pub fn frame_marked(
+    rows: &[Text],
+    marks: &[Mark],
+    size: Size,
+    cursor: Option<(u16, u16)>,
+) -> io::Result<Vec<u8>> {
     if rows.len() > usize::from(size.rows) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -168,7 +250,16 @@ pub fn frame(rows: &[Text], size: Size, cursor: Option<(u16, u16)>) -> io::Resul
         // terminals.
         out.extend_from_slice(format!("\x1b[{};1H\x1b[K", n + 1).as_bytes());
         if let Some(row) = rows.get(n) {
-            out.extend_from_slice(row.as_str().as_bytes());
+            let text = row.as_str();
+            let mut at = 0;
+            for m in row_marks(text, n, marks).unwrap_or_default() {
+                out.extend_from_slice(&text.as_bytes()[at..m.start]);
+                out.extend_from_slice(m.look.sgr());
+                out.extend_from_slice(&text.as_bytes()[m.start..m.end]);
+                out.extend_from_slice(SGR_RESET);
+                at = m.end;
+            }
+            out.extend_from_slice(&text.as_bytes()[at..]);
         }
     }
     match cursor {

@@ -1957,14 +1957,27 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
                 // The first approval and the rejection, with the default
                 // approval key only.
                 let mut dec = dashboard_decider::Tui::new(socket.clone());
-                return match d::run_with(
+                // As the person, with no language file: the language is
+                // asked once, and the one chosen is written as the setup
+                // writes it. Never as root; not when LC_ALL pins the
+                // screens to English, where a choice would not show.
+                let places = pezate_cli::language::Places::of_process();
+                let locale = pezate_cli::language::Locale::of_process();
+                let mut save = |lang| pezate_cli::language::save_as_person(&places, lang);
+                let ask = !locale.pinned_to_english() && pezate_cli::language::missing(&places);
+                let start = d::Start {
+                    lang: display_language(),
+                    colour: d::colour_allowed(std::env::var_os("NO_COLOR").as_deref()),
+                    save_language: if ask { Some(&mut save) } else { None },
+                };
+                return match d::run_full(
                     tty,
                     &mut src,
                     first,
                     o.interval,
                     std::time::Instant::now,
                     Some(&mut dec),
-                    display_language(),
+                    start,
                 ) {
                     Ok(_) => ExitCode::SUCCESS,
                     Err(e) => {

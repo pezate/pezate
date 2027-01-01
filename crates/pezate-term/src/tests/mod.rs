@@ -6,6 +6,7 @@
 mod fd;
 mod inject;
 mod keys;
+mod marks;
 mod term;
 
 use std::cell::RefCell;

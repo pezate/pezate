@@ -520,6 +520,7 @@ dash.help_help =   ?  This help
 dash.help_filter = In All plans, f chooses the state of the plans listed.
 dash.help_labels = Labels: OK  WARN  STOP  - no data (no value read yet)
 dash.help_mark = The pane in use has > before its title.
+dash.help_utc = Times are in UTC (Z).
 dash.help_read_only = This screen only reads. Approving, rejecting and everything that needs root or a signature is done with the line it shows, typed after you leave the screen.
 dash.help_no_root = It does not need root and never asks for it.
 dash.help_shared = Do not approve on a shared terminal or in a recorded session.

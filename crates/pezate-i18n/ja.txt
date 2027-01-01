@@ -536,6 +536,7 @@ dash.help_help =   ?  このヘルプ
 dash.help_filter = 「すべての計画」では、f で一覧に出す計画の状態を選びます。
 dash.help_labels = 札: OK  WARN  STOP  - 値なし（まだ読んでいません）
 dash.help_mark = 使っている枠は、題の前に > が付きます。
+dash.help_utc = 時刻は UTC（末尾の Z）です。
 dash.help_read_only = この画面は読むだけです。承認・却下と、root や署名の要る操作は、この画面を出て、表示された行を入力して行います。
 dash.help_no_root = root は要りません。root になるよう求めることもありません。
 dash.help_shared = ほかの人と共有している端末や、録画中の端末では承認しないでください。

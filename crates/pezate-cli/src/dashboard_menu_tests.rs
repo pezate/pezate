@@ -322,11 +322,11 @@ fn the_whole_menu_fits_80x24_in_english_and_japanese() {
         let (main_keys, updated) = match lang {
             Lang::Ja => (
                 "q \u{7d42}\u{4e86}  Enter \u{958b}\u{304f}  Tab \u{6b21}\u{306e}\u{67a0}  m \u{30e1}\u{30cb}\u{30e5}\u{30fc}  ? \u{30d8}\u{30eb}\u{30d7}",
-                "\u{66f4}\u{65b0} 08:00:00Z",
+                "\u{66f4}\u{65b0} 2027-01-15 08:00:00Z",
             ),
             _ => (
                 "q Quit  Enter Open  Tab Pane  m Menu  ? Help",
-                "updated 08:00:00Z",
+                "updated 2027-01-15 08:00:00Z",
             ),
         };
         assert!(bottom.starts_with(&format!(" {main_keys}")), "{bottom}");

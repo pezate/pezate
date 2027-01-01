@@ -59,7 +59,9 @@
 //! names, not root's own. Root's commands follow the locale only.
 //!
 //! Writing ([`save`]) is done only by the setup entry, as the person,
-//! right after the language menu; never as root. `.config` and
+//! right after the language menu, and by `pezate dashboard` when the
+//! person has no language file ([`missing`]) and chose a language on
+//! its first page; never as root. `.config` and
 //! `.config/pezate` are made with mkdir(2) mode 0700 when missing and
 //! then checked like any directory on the way. The name is written to
 //! `language.new`, created with `O_WRONLY | O_CREAT | O_EXCL |
@@ -321,6 +323,40 @@ pub fn name_of(lang: Lang) -> &'static str {
     }
 }
 
+/// Whether the caller has no language file, so that `pezate dashboard`
+/// may ask for one: `false` as root (nothing is looked at), and `true`
+/// only when the caller's home directory in `/etc/passwd` is there and
+/// trusted and either a directory of [`DIR`] below it or [`FILE`] in it
+/// is not there at all. Whatever else is found (a file, a link, a FIFO,
+/// an untrusted or unreadable directory) is `false`: a language file
+/// that is there but not read is never asked for again or replaced from
+/// the dashboard. Nothing is opened but directories, as [`read`] opens
+/// them; the name itself is only looked at (fstatat(2) with
+/// `AT_SYMLINK_NOFOLLOW`).
+pub fn missing(places: &Places<'_>) -> bool {
+    if places.as_root() {
+        return false;
+    }
+    let who = places.owner();
+    let Some(home) = home_dir::pw_dir(places.passwd, places.uid) else {
+        return false;
+    };
+    let Ok(mut dir) = home_dir::open_home(&home, who) else {
+        return false;
+    };
+    for part in DIR.split('/') {
+        dir = match home_dir::open_below(&dir, part, who) {
+            Ok(next) => next,
+            Err(Refusal::Missing) => return true,
+            Err(_) => return false,
+        };
+    }
+    matches!(
+        rustix::fs::statat(&dir, FILE, AtFlags::SYMLINK_NOFOLLOW),
+        Err(Errno::NOENT)
+    )
+}
+
 /// What [`save`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
@@ -343,8 +379,8 @@ pub fn save_as_person(places: &Places<'_>, lang: Lang) -> Result<(), &'static st
 }
 
 /// Write the caller's language file for `lang`, as the module
-/// documentation says. Called by the setup entry only, through
-/// [`save_as_person`]. On an error the code is [`DIR_UNTRUSTED`] or
+/// documentation says. Called by the setup entry and `pezate dashboard`
+/// only, through [`save_as_person`]. On an error the code is [`DIR_UNTRUSTED`] or
 /// [`WRITE_FAILED`], an earlier language file is unchanged and no
 /// temporary file made here is left.
 pub fn save(places: &Places<'_>, lang: Lang) -> Result<Saved, &'static str> {

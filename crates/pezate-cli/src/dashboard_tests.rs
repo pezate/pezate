@@ -328,7 +328,11 @@ fn eighty_by_twenty_four_shows_the_five_panes_and_the_keys() {
         assert!(all.contains(title), "{title}\n{all}");
     }
     assert!(rows[23].starts_with(" q Quit  Enter Open  Tab Pane  m Menu  ? Help"));
-    assert!(rows[23].contains("updated 08:00:05Z"), "{}", rows[23]);
+    assert!(
+        rows[23].contains("updated 2027-01-15 08:00:05Z"),
+        "{}",
+        rows[23]
+    );
     assert!(all.contains("pp-one"), "{all}");
     assert!(all.contains("pp-two"), "{all}");
 }
@@ -586,7 +590,7 @@ fn keys_only_open_a_plan_and_only_status_and_list_are_sent() {
     );
     assert!(!text.contains("pezate approve pp-two"), "{text}");
     // The help came and went.
-    assert!(all.iter().any(|f| f.iter().any(|r| r.contains("- Help -"))));
+    assert!(all.iter().any(|f| f.iter().any(|r| r.contains("- Help"))));
 }
 
 #[test]
@@ -1824,3 +1828,6 @@ mod menu_tests;
 
 #[path = "dashboard_ja_tests.rs"]
 mod ja_tests;
+
+#[path = "dashboard_look_tests.rs"]
+mod look_tests;

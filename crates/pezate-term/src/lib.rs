@@ -29,7 +29,11 @@
 //!   input, or text keeps streaming in, the answer is no. A decision
 //!   that matters is asked only through [`Lent::confirm`].
 //! - [`Text`] and [`frame`]: rows of text escaped by pezate-render,
-//!   measured and broken by pezate-i18n, with no colour.
+//!   measured and broken by pezate-i18n, with no colour; with
+//!   [`frame_marked`], parts of rows a caller marks are drawn in cyan
+//!   or bold ([`Look`]), each followed by the reset of all attributes.
+//!   [`TERMINAL_RESET`] resets them too, whenever the terminal is given
+//!   back.
 //!
 //! Terminal behaviour is taken from termios(3), ioctl_tty(2),
 //! console_codes(4), ECMA-48 and the xterm control sequences document
@@ -46,7 +50,7 @@ pub use term::{
     can_full_screen, Event, Lent, Term, Typed, Waited, ENTER_QUIET, LINE_MAX, MIN_SIZE, PASTE_WAIT,
     QUIET_MAX, QUIET_WAIT, SEQUENCE_WAIT, TERMINAL_ENTER, TERMINAL_RESET,
 };
-pub use text::{frame, Text};
+pub use text::{frame, frame_marked, Look, Mark, Text, SGR_BOLD, SGR_CYAN, SGR_RESET};
 
 #[cfg(test)]
 mod tests;

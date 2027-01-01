@@ -901,3 +901,100 @@ fn a_fifo_at_the_name_is_never_opened() {
     );
     assert_eq!(writer.err(), Some(Errno::NXIO));
 }
+
+impl Tree {
+    fn missing_as(&self, uid: u32, root: u32) -> bool {
+        let passwd = self.passwd_path();
+        missing(&Places {
+            passwd: &passwd,
+            uid,
+            root,
+        })
+    }
+
+    fn is_missing(&self) -> bool {
+        self.missing_as(self.uid, self.other())
+    }
+}
+
+#[test]
+fn missing_only_when_no_file_and_no_directory_is_in_the_way() {
+    // No file in a trusted directory, or no directory yet: missing.
+    if let Some(t) = Tree::new("missing-file") {
+        assert!(t.is_missing());
+    }
+    if let Some(t) = Tree::bare("missing-config") {
+        assert!(t.is_missing());
+        fs::create_dir(t.home().join(".config")).unwrap();
+        fs::set_permissions(t.home().join(".config"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(t.is_missing());
+    }
+    // Whatever is at the name, read or not, is not missing.
+    for (name, t, uid) in hostile_trees() {
+        let root = if uid == t.uid { t.other() } else { t.uid };
+        assert_eq!(t.missing_as(uid, root), name == "missing", "{name}");
+    }
+    if let Some(t) = Tree::new("missing-good") {
+        t.file(b"en\n");
+        assert!(!t.is_missing());
+        t.file(b"garbage");
+        assert!(!t.is_missing());
+    }
+}
+
+#[test]
+fn missing_is_false_where_a_save_would_refuse() {
+    // A directory on the way that is a link or open to writes by others.
+    if let Some(t) = Tree::bare("missing-linked") {
+        fs::create_dir(t.root.join("elsewhere")).unwrap();
+        symlink(t.root.join("elsewhere"), t.home().join(".config")).unwrap();
+        assert!(!t.is_missing());
+    }
+    if let Some(t) = Tree::new("missing-open") {
+        fs::set_permissions(t.dir(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!t.is_missing());
+    }
+    // No entry in the passwd file, or a home that is not there.
+    if let Some(t) = Tree::new("missing-nobody") {
+        assert!(!t.missing_as(t.uid.wrapping_add(7).max(1), t.other()));
+        t.passwd(t.uid, &t.root.join("gone"));
+        assert!(!t.is_missing());
+    }
+}
+
+#[test]
+fn root_is_never_missing_a_language_file() {
+    let Some(t) = Tree::bare("missing-root") else {
+        return;
+    };
+    // The caller counted as root: nothing is looked at, nothing asked.
+    assert!(!t.missing_as(t.uid, t.uid));
+    assert!(!t.missing_as(0, t.other()));
+    assert!(!t.home().join(".config").exists());
+}
+
+#[test]
+fn what_the_dashboard_saves_is_the_setups_file() {
+    let Some(t) = Tree::bare("missing-saved") else {
+        return;
+    };
+    let passwd = t.passwd_path();
+    let places = Places {
+        passwd: &passwd,
+        uid: t.uid,
+        root: t.other(),
+    };
+    assert!(missing(&places));
+    save_as_person(&places, Lang::En).unwrap();
+    assert_eq!(t.content(), b"en\n");
+    assert_eq!(mode_of(&t.path()), 0o600);
+    assert!(!missing(&places));
+    // As root: nothing written, the setup's code.
+    let as_root = Places {
+        passwd: &passwd,
+        uid: t.uid,
+        root: t.uid,
+    };
+    assert_eq!(save_as_person(&as_root, Lang::Ja), Err(REAL_UID_ROOT));
+    assert_eq!(t.content(), b"en\n");
+}

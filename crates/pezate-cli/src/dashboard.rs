@@ -22,7 +22,12 @@
 //! same way, for the record of their command (`show_second`,
 //! `show_rollback`, `show_keep`).
 //!
-//! This module writes no file. With a [`write_out::Writer`], a stored
+//! This module writes no file but two. With [`Start::save_language`],
+//! when the person has no language file, the first page asks for the
+//! display language once, and the language chosen there is written as
+//! the setup writes it ([`crate::language::save_as_person`]; never as
+//! root, never from the locale, nothing on Esc). With a
+//! [`write_out::Writer`], a stored
 //! hand-off chosen in the Menu can be written out as files, after a
 //! folder typed and a yes in line form, by the functions of `pezate
 //! hand-off` (the one writer, as the person's own uid; never as root).
@@ -65,9 +70,17 @@
 //! ended, and `r` reads at once (at most once a second). Every value is
 //! escaped by pezate-render, as the command line does, before it reaches
 //! the screen; the frame is ASCII (`+`, `-`, `|`, `->`), whatever the
-//! locale, and no colour is used: each state has its label (`OK`,
-//! `WARN`, `STOP`, `-` for no value) and the pane in use is marked with
-//! `>` before its title.
+//! locale. Each state has its label (`OK`, `WARN`, `STOP`, `-` for no
+//! value), never a colour, and the pane in use is marked with `>`
+//! before its title. The one colour is that of the pane in use
+//! ([`App::set_colour`]): its top line and its side lines in cyan and
+//! its title in bold (its bottom line is the next pane's top line and
+//! stays as it is); every marked part is followed by the reset of all
+//! attributes, and the terminal is reset whenever it is given back.
+//! With `NO_COLOR` ([`colour_allowed`]) there is no colour and no bold,
+//! only `>`. The time at the bottom right is the date and time of the
+//! last good read, in UTC (`updated 2027-01-15 08:00:05Z`); when the
+//! line of keys leaves no room for the word, the time alone.
 //!
 //! On 24 rows the panes have 8 rows (Server and Flow, side by side), 5
 //! (Waiting for approval), 3 (Apply and rollback) and 2 (Recent events).
@@ -127,7 +140,7 @@ use pezate_i18n::Lang;
 use pezate_ipc::{AdminRequest, ExecStatus, PlanStatus, State};
 use pezate_render::heading as h;
 use pezate_render::ident;
-use pezate_term::{Device, Event, Key, Size, Term, Text, MIN_SIZE};
+use pezate_term::{Device, Event, Key, Look, Mark, Size, Term, Text, MIN_SIZE};
 use serde_json::Value;
 
 use crate::status::collector::Collector;
@@ -325,6 +338,25 @@ const MORE: &str = "more";
 const NOT_CURRENT: &str = "not current";
 const KEYS_MAIN: &str = "q Quit  Enter Open  Tab Pane  m Menu  ? Help";
 const KEYS_BACK: &str = "q Back  Up Down PgUp PgDn Scroll  ? Help";
+/// The title of the page that asks for the display language
+/// ([`App::ask_language`]). It and the other texts of that page are
+/// English: no language was chosen yet (as in the setup's language
+/// menu).
+pub const LANGUAGE_TITLE: &str = "Language";
+/// The first line of the language page.
+pub const LANGUAGE_HEADING: &str =
+    "Choose the language of the pezate screens. It is saved and asked only once.";
+/// The line under the choices of the language page.
+pub const LANGUAGE_LATER: &str =
+    "Esc: not now. Nothing is saved, and this is asked again the next time.";
+/// The line of keys of the language page.
+pub const KEYS_LANGUAGE: &str = "Up Down Choose  Enter Save  Esc Not now";
+/// The languages the dashboard offers, with the setup's names for them
+/// ([`crate::setup::LANG_NAMES`]): English and Japanese in this version.
+pub const LANGUAGE_CHOICES: [(Lang, &str); 2] = [
+    (Lang::En, crate::setup::LANG_NAMES[0]),
+    (Lang::Ja, crate::setup::LANG_NAMES[5]),
+];
 const UPDATED: &str = "updated {time}";
 const LEGEND: &str = "OK  WARN  STOP  - no data";
 const NOT_READ: &str = "The executor could not be read:";
@@ -420,6 +452,7 @@ pub const HELP_LINES: &[(&str, &str)] = &[
         "Labels: OK  WARN  STOP  - no data (no value read yet)",
     ),
     ("dash.help_mark", "The pane in use has > before its title."),
+    ("dash.help_utc", "Times are in UTC (Z)."),
     ("dash.help_read_only", HELP_READ_ONLY),
     (
         "dash.help_no_root",
@@ -1407,6 +1440,13 @@ fn clock(t: i64) -> String {
     f.get(11..).map_or(f.clone(), str::to_string)
 }
 
+/// `YYYY-MM-DD HH:MM:SSZ` of a time, in UTC: the time of
+/// [`pezate_ipc::utc::format`] with a space for its `T`. UTC as the
+/// other panes, `pezate status` and the audit log give it.
+fn stamp(t: i64) -> String {
+    pezate_ipc::utc::format(t).replacen('T', " ", 1)
+}
+
 /// The line form after what `pezate status` printed: the procedures as
 /// `pezate list` prints them, then those waiting for approval, each with
 /// the line to type.
@@ -1492,6 +1532,11 @@ enum Screen {
     Menu(menu::Menu),
     /// A page the Menu opened.
     View(View),
+    /// The display language asked ([`App::ask_language`]); `at` is the
+    /// choice the cursor is on, in [`LANGUAGE_CHOICES`].
+    Language {
+        at: usize,
+    },
 }
 
 /// What a page of the Menu shows.
@@ -1621,6 +1666,9 @@ pub enum Action {
     /// Write this stored hand-off out as files
     /// ([`write_out::write_out`]).
     WriteOut(String),
+    /// This display language was chosen on the screen: save it and show
+    /// the screens in it ([`Start::save_language`]).
+    Language(Lang),
 }
 
 /// The state of the screen: the model, the pane in use, the place in
@@ -1646,6 +1694,11 @@ pub struct App {
     /// The plans whose rollback signed on this screen ended in
     /// `needs_attention`.
     stopped_here: Vec<String>,
+    /// The pane in use is drawn in cyan, its title in bold
+    /// ([`App::set_colour`]).
+    colour: bool,
+    /// The marks of the screen drawn last ([`App::marks`]).
+    marks: Vec<Mark>,
 }
 
 /// A row of a pane's content: `text` padded to `width` columns.
@@ -1681,6 +1734,80 @@ fn window(rows: &[Text], top: usize, h: usize) -> Vec<Text> {
     out
 }
 
+/// The byte in a border section where `border_part(title, len)` puts
+/// the title: after `- `. `None` when the title does not fit.
+fn title_at(title: &str, len: usize) -> Option<usize> {
+    (!title.is_empty() && pezate_i18n::width(title) + 3 <= len).then_some(2)
+}
+
+/// The marks of the top line of the pane in use, for its section
+/// `from..to` (in bytes, from its left corner to its right one) drawn
+/// by `border_part(title, len)` after the corner: the line in cyan and
+/// the title in bold.
+fn top_marks(
+    marks: &mut Vec<Mark>,
+    row: usize,
+    (from, to): (usize, usize),
+    title: &str,
+    len: usize,
+) {
+    let accent = |start: usize, end: usize| Mark {
+        row,
+        start,
+        end,
+        look: Look::Accent,
+    };
+    match title_at(title, len) {
+        Some(at) => {
+            let t0 = from + 1 + at;
+            let t1 = t0 + title.len();
+            marks.push(accent(from, t0));
+            marks.push(Mark {
+                row,
+                start: t0,
+                end: t1,
+                look: Look::Strong,
+            });
+            if t1 < to {
+                marks.push(accent(t1, to));
+            }
+        }
+        None => marks.push(accent(from, to)),
+    }
+}
+
+/// The marks of the side lines of a row of the pane in use: the bytes
+/// `at` of `rows[row]`, each only when it is a `|` there.
+fn line_marks(marks: &mut Vec<Mark>, rows: &[Text], row: usize, at: &[usize]) {
+    let Some(text) = rows.get(row) else {
+        return;
+    };
+    for &a in at {
+        if text.as_str().as_bytes().get(a) == Some(&b'|') {
+            marks.push(Mark {
+                row,
+                start: a,
+                end: a + 1,
+                look: Look::Accent,
+            });
+        }
+    }
+}
+
+/// The marks of a pane as wide as the screen whose top line is
+/// `rows[first]` (drawn with `title` in a section of `len`) and whose
+/// rows follow it to the end of `rows`.
+fn pane_marks(marks: &mut Vec<Mark>, rows: &[Text], first: usize, title: &str, len: usize) {
+    let Some(top) = rows.get(first) else {
+        return;
+    };
+    top_marks(marks, first, (0, top.as_str().len()), title, len);
+    for row in first + 1..rows.len() {
+        let end = rows[row].as_str().len().saturating_sub(1);
+        line_marks(marks, rows, row, &[0, end]);
+    }
+}
+
 impl App {
     /// A screen showing `model`.
     pub fn new(model: Model) -> App {
@@ -1699,6 +1826,8 @@ impl App {
             lang: Lang::En,
             rolled_here: Vec::new(),
             stopped_here: Vec::new(),
+            colour: false,
+            marks: Vec::new(),
         }
     }
 
@@ -1706,6 +1835,27 @@ impl App {
     pub fn set_lang(&mut self, lang: Lang) {
         self.lang = lang;
         self.model.set_lang(lang);
+    }
+
+    /// Draw the pane in use in colour: its top line (title included)
+    /// and its side lines in cyan, its title in bold; `>` stays. Only
+    /// the main screen has marks; nothing else ever has a colour.
+    pub fn set_colour(&mut self, on: bool) {
+        self.colour = on;
+    }
+
+    /// The marks of the screen [`App::render`] drew last
+    /// ([`pezate_term::frame_marked`]); none without colour.
+    pub fn marks(&self) -> &[Mark] {
+        &self.marks
+    }
+
+    /// Ask for the display language first ([`LANGUAGE_CHOICES`]): the
+    /// choice is on [`LANGUAGE_CHOICES`]'s first, and only Enter on one
+    /// chooses it ([`Action::Language`]); Esc, `q` and Backspace go to
+    /// the panes without a choice.
+    pub fn ask_language(&mut self) {
+        self.screen = Screen::Language { at: 0 };
     }
 
     /// The procedure chosen in the Apply and rollback pane.
@@ -2063,6 +2213,23 @@ impl App {
         }
         match &mut self.screen {
             Screen::Main => self.main_key(k),
+            Screen::Language { at } => {
+                let last = LANGUAGE_CHOICES.len() - 1;
+                match k {
+                    Key::Up | Key::Char('k') => *at = at.saturating_sub(1),
+                    Key::Down | Key::Char('j') => *at = (*at + 1).min(last),
+                    Key::Home | Key::Char('g') => *at = 0,
+                    Key::End | Key::Char('G') => *at = last,
+                    Key::Enter => {
+                        let lang = LANGUAGE_CHOICES[(*at).min(last)].0;
+                        self.screen = Screen::Main;
+                        return Action::Language(lang);
+                    }
+                    Key::Char('q') | Key::Esc | Key::Backspace => self.screen = Screen::Main,
+                    _ => {}
+                }
+                Action::None
+            }
             Screen::Menu(_) => self.menu_key(k),
             Screen::View(_) => self.view_key(k),
             Screen::Open { .. } if matches!(k, Key::Char('a' | 'x')) => {
@@ -2262,11 +2429,26 @@ impl App {
     /// The rows of the screen for `size`, and where the cursor is.
     pub fn render(&mut self, size: Size, updated: Option<i64>) -> (Vec<Text>, Option<(u16, u16)>) {
         let (cols, rows) = (usize::from(size.cols), usize::from(size.rows));
+        self.marks.clear();
         if size.cols < MIN_SIZE.cols || size.rows < MIN_SIZE.rows {
             return (self.too_small(cols, rows), None);
         }
         match self.screen.clone() {
             Screen::Main => self.render_main(cols, rows, updated),
+            Screen::Language { at } => {
+                let mut lines = vec![Text::own(LANGUAGE_HEADING), Text::own("")];
+                let first = lines.len();
+                for (i, (_, name)) in LANGUAGE_CHOICES.iter().enumerate() {
+                    let mark = if i == at { "> " } else { "  " };
+                    lines.push(Text::own(&format!("{mark}{name}")));
+                }
+                lines.push(Text::own(""));
+                lines.push(Text::own(LANGUAGE_LATER));
+                let (out, _) =
+                    self.render_page(cols, rows, LANGUAGE_TITLE, &lines, 0, KEYS_LANGUAGE);
+                let row = u16::try_from(1 + first + at).unwrap_or(0);
+                (out, Some((row, 2)))
+            }
             Screen::Open {
                 id,
                 lines,
@@ -2445,7 +2627,7 @@ impl App {
     fn key_line(&self, cols: usize, keys: &str, updated: Option<i64>) -> Text {
         let mut right = String::new();
         if let Some(at) = updated {
-            right = fill(t(self.lang, UPDATED), &[("time", &clock(at))]);
+            right = fill(t(self.lang, UPDATED), &[("time", &stamp(at))]);
         }
         let legend = t(self.lang, LEGEND);
         let keys_w = pezate_i18n::width(keys) + 1;
@@ -2454,8 +2636,11 @@ impl App {
         {
             right = format!("{legend}    {right}");
         }
-        let right_w = pezate_i18n::width(&right);
-        if keys_w + right_w + 1 > cols {
+        // Too wide: the time without the word, and only then nothing.
+        if keys_w + pezate_i18n::width(&right) + 1 > cols {
+            right = updated.map(stamp).unwrap_or_default();
+        }
+        if keys_w + pezate_i18n::width(&right) + 1 > cols {
             right.clear();
         }
         let gap = cols.saturating_sub(keys_w + pezate_i18n::width(&right));
@@ -2500,36 +2685,56 @@ impl App {
         };
         let mut out = Vec::new();
         let mut cursor = None;
+        let mut marks = Vec::new();
 
         // Server and Flow, side by side.
         let server = wrapped(&self.model.server_lines(), left);
         let flow = wrapped(&self.model.flow_lines(), right);
         let st_top = self.clamp(Pane::Server, server.len(), sf);
         let fl_top = self.clamp(Pane::Flow, flow.len(), sf);
+        let st_title = title(
+            Pane::Server,
+            t(lang, T_SERVER).into(),
+            st_top + sf < server.len(),
+        );
+        let fl_title = title(Pane::Flow, t(lang, T_FLOW).into(), fl_top + sf < flow.len());
+        let st_border = border_part(&st_title, left + 2);
         out.push(Text::own(&format!(
-            "+{}+{}+",
-            border_part(
-                &title(
-                    Pane::Server,
-                    t(lang, T_SERVER).into(),
-                    st_top + sf < server.len()
-                ),
-                left + 2
-            ),
-            border_part(
-                &title(Pane::Flow, t(lang, T_FLOW).into(), fl_top + sf < flow.len()),
-                right + 2
-            ),
+            "+{st_border}+{}+",
+            border_part(&fl_title, right + 2),
         )));
+        // The middle line, in bytes: the right line of Server and the
+        // left line of Flow.
+        let mid = 1 + st_border.len();
+        let mut mids = Vec::new();
         for (l, r) in window(&server, st_top, sf)
             .iter()
             .zip(window(&flow, fl_top, sf))
         {
-            out.push(Text::own(&format!(
-                "| {} | {} |",
-                padded(l, left),
-                padded(&r, right)
-            )));
+            let l = padded(l, left);
+            mids.push(2 + l.len() + 1);
+            out.push(Text::own(&format!("| {l} | {} |", padded(&r, right))));
+        }
+        if self.colour {
+            let first = out.len() - mids.len() - 1;
+            let len = out[first].as_str().len();
+            match focus {
+                Pane::Server => {
+                    top_marks(&mut marks, first, (0, mid + 1), &st_title, left + 2);
+                    for (k, m) in mids.iter().enumerate() {
+                        line_marks(&mut marks, &out, first + 1 + k, &[0, *m]);
+                    }
+                }
+                Pane::Flow => {
+                    top_marks(&mut marks, first, (mid, len), &fl_title, right + 2);
+                    for (k, m) in mids.iter().enumerate() {
+                        let row = first + 1 + k;
+                        let end = out[row].as_str().len().saturating_sub(1);
+                        line_marks(&mut marks, &out, row, &[*m, end]);
+                    }
+                }
+                _ => {}
+            }
         }
 
         // Waiting for approval: the header stays, the procedures scroll
@@ -2588,13 +2793,9 @@ impl App {
         } else {
             t(lang, T_WAITING_UNREAD).to_string()
         };
-        out.push(Text::own(&format!(
-            "+{}+",
-            border_part(
-                &title(Pane::Waiting, wtitle, top + body_h < content.len()),
-                cols - 2
-            )
-        )));
+        let wtitle = title(Pane::Waiting, wtitle, top + body_h < content.len());
+        let first = out.len();
+        out.push(Text::own(&format!("+{}+", border_part(&wtitle, cols - 2))));
         for r in head_rows.iter().take(wh) {
             out.push(Text::own(&format!("| {} |", padded(r, full))));
         }
@@ -2611,6 +2812,9 @@ impl App {
         }
         for r in note.iter().take(note_h) {
             out.push(Text::own(&format!("| {} |", padded(r, full))));
+        }
+        if self.colour && focus == Pane::Waiting {
+            pane_marks(&mut marks, &out, first, &wtitle, cols - 2);
         }
 
         // Apply and rollback: when procedures are listed, the chosen
@@ -2646,43 +2850,44 @@ impl App {
         }
         top = top.min(content.len().saturating_sub(ah));
         self.tops[i] = top;
-        out.push(Text::own(&format!(
-            "+{}+",
-            border_part(
-                &title(
-                    Pane::Apply,
-                    t(lang, T_APPLY).into(),
-                    top + ah < content.len()
-                ),
-                cols - 2
-            )
-        )));
+        let atitle = title(
+            Pane::Apply,
+            t(lang, T_APPLY).into(),
+            top + ah < content.len(),
+        );
+        let first = out.len();
+        out.push(Text::own(&format!("+{}+", border_part(&atitle, cols - 2))));
         for (k, r) in window(&content, top, ah).iter().enumerate() {
             if span.map(|(s, _)| s) == Some(top + k) {
                 cursor = Some((u16::try_from(out.len()).unwrap_or(0), 2));
             }
             out.push(Text::own(&format!("| {} |", padded(r, full))));
         }
+        if self.colour && focus == Pane::Apply {
+            pane_marks(&mut marks, &out, first, &atitle, cols - 2);
+        }
 
         // Recent events.
         let content = wrapped(&self.model.event_lines(), full);
         let top = self.clamp(Pane::Events, content.len(), eh);
-        out.push(Text::own(&format!(
-            "+{}+",
-            border_part(
-                &title(
-                    Pane::Events,
-                    t(lang, T_EVENTS).into(),
-                    top + eh < content.len()
-                ),
-                cols - 2
-            )
-        )));
+        let etitle = title(
+            Pane::Events,
+            t(lang, T_EVENTS).into(),
+            top + eh < content.len(),
+        );
+        let first = out.len();
+        out.push(Text::own(&format!("+{}+", border_part(&etitle, cols - 2))));
         for r in window(&content, top, eh) {
             out.push(Text::own(&format!("| {} |", padded(&r, full))));
         }
+        if self.colour && focus == Pane::Events {
+            pane_marks(&mut marks, &out, first, &etitle, cols - 2);
+        }
+        // The bottom line is not marked: for every other pane it is the
+        // top line of the next one.
         out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
         out.push(self.key_line(cols, t(lang, KEYS_MAIN), updated));
+        self.marks = marks;
         (out, cursor)
     }
 
@@ -2736,20 +2941,76 @@ pub fn run_with<
     src: &mut S,
     first: Snapshot,
     interval: Duration,
-    mut now: impl FnMut() -> Instant,
-    mut dec: Option<&mut A>,
+    now: impl FnMut() -> Instant,
+    dec: Option<&mut A>,
     lang: pezate_i18n::Lang,
 ) -> io::Result<D> {
+    let start = Start {
+        lang,
+        colour: false,
+        save_language: None,
+    };
+    run_full(dev, src, first, interval, now, dec, start)
+}
+
+/// How [`run_full`] begins.
+pub struct Start<'a> {
+    /// The display language, until one is chosen on the screen.
+    pub lang: Lang,
+    /// The pane in use in colour ([`App::set_colour`]); `false` with
+    /// `NO_COLOR` ([`colour_allowed`]).
+    pub colour: bool,
+    /// When given, the display language is asked first, once
+    /// ([`App::ask_language`]), and the language chosen there, and only
+    /// that, is given to it to be saved: the `pezate` command gives
+    /// [`crate::language::save_as_person`] only when the caller is not
+    /// root and has no language file ([`crate::language::missing`]).
+    /// Its error code is put in Recent events. Esc on that page, the
+    /// keys that end and the end of input save nothing.
+    pub save_language: Option<&'a mut dyn FnMut(Lang) -> Result<(), &'static str>>,
+}
+
+/// Whether the screen may use colour: `NO_COLOR` (its value in the
+/// environment) is unset or empty, as <https://no-color.org/> asks.
+/// `TERM=dumb` and a standard input or output that is not a terminal
+/// never reach the full screen ([`form`]).
+pub fn colour_allowed(no_color: Option<&std::ffi::OsStr>) -> bool {
+    no_color.is_none_or(|v| v.is_empty())
+}
+
+/// [`run_with`], begun as `start` says.
+pub fn run_full<
+    D: Device,
+    S: Source,
+    A: approve::Decider + menu::Commands + signed::Signer + second::Seconder + write_out::Writer,
+>(
+    dev: D,
+    src: &mut S,
+    first: Snapshot,
+    interval: Duration,
+    mut now: impl FnMut() -> Instant,
+    mut dec: Option<&mut A>,
+    start: Start<'_>,
+) -> io::Result<D> {
+    let Start {
+        mut lang,
+        colour,
+        mut save_language,
+    } = start;
     let mut term = Term::enter(dev)?;
     let mut model = Model::new();
     model.set_lang(lang);
     model.update(first, &*src);
     let mut app = App::new(model);
     app.set_lang(lang);
+    app.set_colour(colour);
     if dec.is_some() {
         app.allow_approvals();
     }
     app.after_read();
+    if save_language.is_some() {
+        app.ask_language();
+    }
     let mut last_read = now();
     let mut next = last_read + interval;
     paint(&mut term, &mut app)?;
@@ -2765,6 +3026,17 @@ pub fn run_with<
                 Event::Key(k) => match app.key(k) {
                     Action::Quit => break,
                     Action::None => {}
+                    Action::Language(chosen) => {
+                        // Asked once: the page is not shown again.
+                        if let Some(save) = save_language.take() {
+                            if let Err(code) = save(chosen) {
+                                let line = crate::setup::not_saved_line_in(chosen, code);
+                                app.model.push(st::now(), None, line);
+                            }
+                            lang = chosen;
+                            app.set_lang(lang);
+                        }
+                    }
                     Action::Refresh => read_now = now().duration_since(last_read) >= REFRESH_MIN,
                     Action::Open(id) => {
                         read_now = true;
@@ -2934,7 +3206,7 @@ fn paint<D: Device>(term: &mut Term<D>, app: &mut App) -> io::Result<()> {
     };
     let updated = app.model.good_at;
     let (rows, cursor) = app.render(size, updated);
-    term.paint(&rows, cursor)
+    term.paint_marked(&rows, app.marks(), cursor)
 }
 
 #[path = "dashboard_approve.rs"]

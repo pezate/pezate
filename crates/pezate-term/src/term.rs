@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::device::{Device, Size};
 use crate::keys::{Key, Out, Parser};
-use crate::text::{frame, Text};
+use crate::text::{frame_marked, Mark, Text};
 
 /// Written when the full-screen mode begins (console_codes(4) and the
 /// xterm control sequences): enter the alternate screen; cursor keys
@@ -331,9 +331,20 @@ impl<D: Device> Term<D> {
         inner.dev.discard_input()
     }
 
-    /// Put `rows` on the screen ([`frame`]). An error and nothing drawn
+    /// Put `rows` on the screen ([`crate::frame`]). An error and nothing drawn
     /// when the size is not known or the rows do not fit.
     pub fn paint(&mut self, rows: &[Text], cursor: Option<(u16, u16)>) -> io::Result<()> {
+        self.paint_marked(rows, &[], cursor)
+    }
+
+    /// [`Term::paint`] with the parts of rows named by `marks` drawn
+    /// with their look ([`frame_marked`]).
+    pub fn paint_marked(
+        &mut self,
+        rows: &[Text],
+        marks: &[Mark],
+        cursor: Option<(u16, u16)>,
+    ) -> io::Result<()> {
         let inner = self.inner.as_mut().ok_or_else(Self::gone)?;
         let size = self.size.ok_or_else(|| {
             io::Error::new(
@@ -341,7 +352,7 @@ impl<D: Device> Term<D> {
                 "the terminal's size is not known",
             )
         })?;
-        let bytes = frame(rows, size, cursor)?;
+        let bytes = frame_marked(rows, marks, size, cursor)?;
         inner.dev.write_all(&bytes)
     }
 
