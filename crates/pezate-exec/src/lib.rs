@@ -103,7 +103,24 @@
 //!   range, at most [`MAX_BASELINE_PORTS`] (the lowest; beyond that the
 //!   baseline says it was truncated and only the recorded ports are
 //!   checked);
-//! - systemd's count of failed units (`NFailedUnits`);
+//! - systemd's count of failed units (`NFailedUnits`), and the names of
+//!   the units that are `failed`, sorted and without repeats, at most
+//!   [`MAX_BASELINE_FAILED_UNITS`] ([`Host::failed_unit_names`]). Both
+//!   rules apply: more failed units than at the baseline, or a unit
+//!   failed by a name that was not failed then (even when as many others
+//!   recovered), fails the check. Names are compared byte for byte, as
+//!   listed. A baseline without a complete list of names (saved before it
+//!   had one, more failed units than kept, or a name not of
+//!   [`pezate_ipc::is_typed_unit_name`]'s form) compares the counts only,
+//!   and `status` says so (`failed_units_names_unavailable`); a look that
+//!   lists more failed units than it reads compares the names read
+//!   (`failed_units_names_truncated`). At Protect-2 and above, and at an
+//!   undeclared level ([`failed_names_required`]: the stricter of the
+//!   level kept in the baseline and the level at the look), a count is
+//!   not enough: a baseline without a complete list stops the run before
+//!   the snapshot ([`FAILED_UNITS_NOT_LISTABLE`]), and a look without one
+//!   fails the check. A baseline saved before it kept names is never
+//!   filled in from a later look;
 //! - the hash of each health-check profile the procedure's `config_test`
 //!   checks name, and of the `[healthcheck]` settings
 //!   ([`Host::healthcheck_definitions`]).
@@ -125,8 +142,9 @@
 //!    [`CHECK_DEFINITIONS_CHANGED`], the executor pauses, and nothing is
 //!    rolled back (whoever changed them is at work on the machine);
 //! 2. every recorded unit must still be `active` (`unit_not_active`),
-//!    every recorded port still listening (`port_closed`), and the failed
-//!    units no more than at the baseline ([`FAILED_UNITS_INCREASED`]).
+//!    every recorded port still listening (`port_closed`), the failed
+//!    units no more than at the baseline, and no unit newly failed by
+//!    name ([`FAILED_UNITS_INCREASED`]).
 //!    A unit the procedure itself stops is not counted when it ends
 //!    `failed`: its name, exactly as written, is the last unit step's
 //!    name with the action `stop` and also the name of one of the
@@ -1490,6 +1508,16 @@ pub trait Host {
     /// ([`FailedUnitsExcused`]); told once per health check, after its
     /// last look, for the audit log. The default ignores it.
     fn failed_units_excused(&mut self, _excused: &FailedUnitsExcused) {}
+    /// The default `failed_units_increased` check failed, by count or by
+    /// name ([`FailedUnitsNew`]: the units newly failed by name); told
+    /// once per health check, after its last look and before the
+    /// rollback, for the audit log. The default ignores it.
+    fn failed_units_new(&mut self, _new: &FailedUnitsNew) {}
+    /// The default `failed_units_increased` check passed, but did not
+    /// compare every name of the failed units ([`FailedNamesNotice`]);
+    /// told once per health check, after its last look, for the audit
+    /// log. The default ignores it.
+    fn failed_units_names_notice(&mut self, _notice: &FailedNamesNotice) {}
     /// The `.service` units package `name` ships, as its file list names
     /// them, without templates (`name@.service`). `arch` is the
     /// architecture of the transaction's change, when known. Any error
@@ -1519,6 +1547,15 @@ pub trait Host {
     /// The default, for a host that cannot tell, is `Ok(None)`: the unit
     /// is then counted as any other, at the baseline and at every look.
     fn own_fetch_state(&mut self) -> Result<Option<OwnFetchState>, HostError> {
+        Ok(None)
+    }
+    /// The names of the units whose `ActiveState` is `failed` now
+    /// ([`FailedUnitList`]), at most `max` of them, as systemd lists them;
+    /// `None` when this host cannot list them (the default: then only the
+    /// counts are compared). Read from the same source as
+    /// [`Host::failed_units`]. An error means the list could not be read
+    /// (not a verdict): the check fails with its code, as for the count.
+    fn failed_unit_names(&mut self, _max: usize) -> Result<Option<FailedUnitList>, HostError> {
         Ok(None)
     }
     /// The health-check definitions now, read afresh from disk: the hash
@@ -1832,6 +1869,62 @@ pub struct OwnFetchNotCounted {
     /// systemd's count of failed units at the last look, without it
     /// (the procedure's own stopped units still in).
     pub failed_now_counted: u32,
+}
+
+/// The names of the units that are `failed`, as the host lists them
+/// ([`Host::failed_unit_names`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FailedUnitList {
+    /// The names, at most the bound asked for. Repeats and order do not
+    /// matter: the executor sorts them and drops repeats.
+    pub names: Vec<String>,
+    /// More units were failed than listed.
+    pub truncated: bool,
+}
+
+/// Why the default `failed_units_increased` check failed, kept with the
+/// procedure for `status` ([`Host::failed_units_new`]): the units failed
+/// at the last look whose names were not failed at the baseline, without
+/// the procedure's own stopped units that are not counted
+/// ([`FailedUnitsExcused`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailedUnitsNew {
+    /// The first of them by name, sorted, at most
+    /// [`MAX_REPORTED_FAILED_NEW`], each of
+    /// [`pezate_ipc::is_typed_unit_name`]'s form. Empty when the check
+    /// failed by count alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<String>,
+    /// How many there are, the names not of that form and those beyond
+    /// the bound included.
+    pub total: u32,
+    /// systemd's count of failed units at the baseline.
+    pub failed_before: u32,
+    /// systemd's count of failed units at the last look.
+    pub failed_now: u32,
+    /// [`pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE`] when the names were
+    /// not compared (only the counts), or
+    /// [`pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED`] when more units were
+    /// failed at the last look than listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+/// The default check `failed_units_increased` passed without comparing
+/// every name of the failed units ([`Host::failed_units_names_notice`]):
+/// what it compared is then the counts, and the names it could read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedNamesNotice {
+    /// [`pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE`] (only the counts
+    /// were compared) or [`pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED`]
+    /// (more units had failed than were listed; the names read were
+    /// compared).
+    pub notice: &'static str,
+    /// systemd's count of failed units at the baseline.
+    pub failed_before: u32,
+    /// systemd's count of failed units at the last look.
+    pub failed_now: u32,
 }
 
 /// What the executor does after a step fails once a snapshot was taken
@@ -2434,8 +2527,17 @@ pub const HEALTHCHECK_FAILED_BEFORE: &str = "healthcheck_failed_before";
 pub const HEALTHCHECK_NOT_RUN_BEFORE: &str = "healthcheck_not_run_before";
 
 /// Default check verdict: systemd counts more failed units than at the
-/// baseline.
+/// baseline, or a unit is failed whose name was not failed then
+/// ([`FailedUnitsNew`]); where [`failed_names_required`], also a list of
+/// names that is not complete.
 pub const FAILED_UNITS_INCREASED: &str = "failed_units_increased";
+
+/// The run stopped at its baseline, before its restore point and before
+/// anything changed: the level needs a complete list of failed unit
+/// names ([`failed_names_required`]), and the host gave none, or more
+/// units were failed than [`MAX_BASELINE_FAILED_UNITS`], or a name was
+/// not of [`pezate_ipc::is_typed_unit_name`]'s form.
+pub const FAILED_UNITS_NOT_LISTABLE: &str = "failed_units_not_listable";
 
 /// The failure, and the reason in `needs_attention`, of a procedure whose
 /// health-check definitions (a profile's file or the `[healthcheck]`
@@ -2965,6 +3067,16 @@ pub const MAX_SUPERSEDED_PER_DAY: usize = 8;
 /// Most listening ports kept in a baseline; the lowest are kept.
 pub const MAX_BASELINE_PORTS: usize = 4096;
 
+/// Most names of failed units read at the baseline and at each look
+/// ([`Host::failed_unit_names`]). More at the baseline: it is marked
+/// truncated ([`Baseline::failed_names_truncated`]) and only the counts
+/// are compared. More at a look: the names read are still compared.
+pub const MAX_BASELINE_FAILED_UNITS: usize = 256;
+
+/// Most names of newly failed units kept for `status` and the audit log
+/// ([`FailedUnitsNew::units`]); the others are counted.
+pub const MAX_REPORTED_FAILED_NEW: usize = pezate_ipc::MAX_FAILED_NEW;
+
 /// Most units a baseline considers (before keeping the active ones).
 /// More: `too_many_watched_units`, and the run stops before the snapshot.
 pub const MAX_WATCHED_UNITS: usize = 1024;
@@ -3064,6 +3176,28 @@ pub struct Baseline {
     /// was kept: never left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_fetch_boot: Option<String>,
+    /// The names of the units that were `failed`, sorted, without
+    /// repeats, at most [`MAX_BASELINE_FAILED_UNITS`], each of
+    /// [`pezate_ipc::is_typed_unit_name`]'s form. `None` when the host
+    /// cannot list them, and in a baseline saved before they were kept.
+    /// Without it, or with [`Baseline::failed_names_truncated`], the check
+    /// [`FAILED_UNITS_INCREASED`] compares the counts only; never as an
+    /// empty list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_names: Option<Vec<String>>,
+    /// [`Baseline::failed_names`] is not all of them: more units were
+    /// failed than kept, or a name was not of the form kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed_names_truncated: bool,
+    /// `host.protection_level` when the baseline was measured
+    /// ([`Declaration::code`]), for the check [`FAILED_UNITS_INCREASED`]:
+    /// the stricter of it and the level at a look decides
+    /// ([`failed_names_required`]), so that a change of the setting or a
+    /// restart of the executor while the procedure runs never loosens it.
+    /// `None` in a baseline saved before it was kept: the level at the
+    /// look decides alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection_level: Option<String>,
     /// The units the procedure stops and checks stopped
     /// ([`plan_stopped_units`]), sorted, each with whether it was `failed`
     /// at the baseline. One not failed then that is failed later is not
@@ -3194,6 +3328,140 @@ pub const SETTLE_POLL_SECS: u64 = 2;
 
 /// The ephemeral port range used when the kernel's cannot be read.
 pub const DEFAULT_EPHEMERAL_PORTS: (u16, u16) = (32768, 60999);
+
+/// What the last look of the default checks decided about failed units,
+/// told to the host after it ([`Executor::failed_units_look`]).
+#[derive(Default)]
+struct Told {
+    /// The procedure's own stopped units were not counted, and that made
+    /// the check pass.
+    excused: Option<FailedUnitsExcused>,
+    /// The check failed for units newly failed, compared by name.
+    new: Option<FailedUnitsNew>,
+    /// The check passed, but not every name was compared.
+    notice: Option<FailedNamesNotice>,
+}
+
+/// The names of failed units to keep in a baseline, from
+/// [`Host::failed_unit_names`], and whether they are not all of them:
+/// sorted and without repeats, only those of
+/// [`pezate_ipc::is_typed_unit_name`]'s form, at most
+/// [`MAX_BASELINE_FAILED_UNITS`]. Truncated when the host said so, when
+/// more were listed than kept, or when a name was left out for its form.
+/// `(None, false)` for a host that cannot list them.
+fn baseline_failed_names(listed: Option<FailedUnitList>) -> (Option<Vec<String>>, bool) {
+    let Some(list) = listed else {
+        return (None, false);
+    };
+    let all: BTreeSet<String> = list.names.into_iter().collect();
+    let mut truncated = list.truncated || all.len() > MAX_BASELINE_FAILED_UNITS;
+    let mut kept = Vec::new();
+    for n in all {
+        if !pezate_ipc::is_typed_unit_name(&n) {
+            truncated = true;
+        } else if kept.len() < MAX_BASELINE_FAILED_UNITS {
+            kept.push(n);
+        }
+    }
+    (Some(kept), truncated)
+}
+
+/// Whether the default check [`FAILED_UNITS_INCREASED`] needs a complete
+/// list of failed unit names at `level`: at Protect-2 and above, and at
+/// an undeclared or invalid level (which counts as Protect-2). There, a
+/// baseline without one stops the run before its restore point
+/// ([`FAILED_UNITS_NOT_LISTABLE`]), and a look whose list is not
+/// complete fails the check; only a count is not enough, as a unit that
+/// recovers hides another that newly failed. Protect-0 and Protect-1
+/// compare the counts, and the names read, with a notice.
+pub fn failed_names_required(level: Declaration) -> bool {
+    !matches!(
+        level.effective(),
+        ProtectionLevel::Pl0 | ProtectionLevel::Pl1
+    )
+}
+
+/// [`failed_names_required`] at the level kept in a baseline
+/// ([`Baseline::protection_level`], a code of [`Declaration::code`]).
+/// `false` for a baseline saved before it was kept (the level now
+/// decides alone); a code not known counts as required. The stricter of
+/// this and the level now decides.
+fn failed_names_required_at(recorded: Option<&str>) -> bool {
+    recorded.is_some_and(|c| Declaration::from_code(c).is_none_or(failed_names_required))
+}
+
+/// What comparing the failed unit names of a look with the baseline's
+/// decided ([`compare_failed_names`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct NamesCompared {
+    /// The names failed now that were not failed at the baseline and are
+    /// counted, sorted, without repeats. Names are compared byte for
+    /// byte, as listed: one not of [`pezate_ipc::is_typed_unit_name`]'s
+    /// form is never in the baseline, so it is new.
+    new: Vec<String>,
+    /// The names failed now, not at the baseline, that are not counted.
+    not_counted: Vec<String>,
+    /// Why the names were not all compared, one of
+    /// [`pezate_ipc::FAILED_UNITS_NAMES_NOTICES`]; `None` when they were.
+    notice: Option<&'static str>,
+    /// The check fails by name: a name is new, or the names were not all
+    /// compared where [`failed_names_required`].
+    fail: bool,
+}
+
+/// Compare the failed unit names `listed` at a look with `b`'s. The
+/// names are a set: the newly failed ones are those failed now, minus
+/// those failed at the baseline, minus those `not_counted` says (the
+/// procedure's own stopped units, the fetch unit as the count leaves it
+/// out).
+///
+/// - A baseline without names (saved before they were kept): nothing is
+///   compared and the check does not fail by name. The names are never
+///   read afresh to fill it in: a later look would take the failures to
+///   be judged as the baseline. [`pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE`].
+/// - A baseline list that is not complete, or a host that gives no list
+///   now: nothing is compared, the same notice; `strict` fails.
+/// - A list now that is not complete (more units failed than read): the
+///   names read are compared, [`pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED`];
+///   `strict` fails even when none of them is new.
+fn compare_failed_names(
+    b: &Baseline,
+    listed: Option<FailedUnitList>,
+    strict: bool,
+    not_counted: impl Fn(&str) -> bool,
+) -> NamesCompared {
+    let unavailable = |fail| NamesCompared {
+        notice: Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE),
+        fail,
+        ..NamesCompared::default()
+    };
+    let Some(before) = &b.failed_names else {
+        return unavailable(false);
+    };
+    if b.failed_names_truncated {
+        return unavailable(strict);
+    }
+    let Some(list) = listed else {
+        return unavailable(strict);
+    };
+    let before: BTreeSet<&[u8]> = before.iter().map(|n| n.as_bytes()).collect();
+    let now: BTreeSet<String> = list.names.into_iter().collect();
+    let mut out = NamesCompared {
+        notice: list
+            .truncated
+            .then_some(pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED),
+        ..NamesCompared::default()
+    };
+    for n in now.into_iter().filter(|n| !before.contains(n.as_bytes())) {
+        if not_counted(&n) {
+            out.not_counted.push(n);
+        } else {
+            out.new.push(n);
+        }
+    }
+    out.fail = !out.new.is_empty() || (strict && list.truncated);
+    out
+}
 
 /// One look of the default checks.
 enum Look {
@@ -3683,6 +3951,17 @@ struct Entry {
     /// [`pezate_rollback_core::result::LEFT_BEHIND_REASONS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left_behind_unread: Option<String>,
+    /// When the default check [`FAILED_UNITS_INCREASED`] failed: what
+    /// failed ([`FailedUnitsNew`]), for `status`. Absent otherwise, and in
+    /// states saved before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_units_new: Option<FailedUnitsNew>,
+    /// When the default check [`FAILED_UNITS_INCREASED`] passed without
+    /// comparing every name ([`FailedNamesNotice::notice`]), at the last
+    /// health check that said so, for `status`. Absent otherwise, and in
+    /// states saved before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_units_notice: Option<String>,
 }
 
 /// What replaced a `superseded` procedure, saved with it and logged with
@@ -5989,6 +6268,8 @@ impl<H: Host> Executor<H> {
             superseded_by: None,
             left_behind: None,
             left_behind_unread: None,
+            failed_units_new: None,
+            failed_units_notice: None,
             supersedes,
         });
         let fitted = self
@@ -9795,6 +10076,14 @@ impl<H: Host> Executor<H> {
         let failed_units = self.host.failed_units()?;
         let (own_fetch_failed, own_fetch_ok, own_fetch_boot) =
             self.own_fetch_baseline(proc, resolution, failed_units)?;
+        let (failed_names, failed_names_truncated) =
+            baseline_failed_names(self.host.failed_unit_names(MAX_BASELINE_FAILED_UNITS)?);
+        // Where the names are needed, a count alone is not a baseline:
+        // stop here, before the restore point, with nothing changed.
+        let level = self.cfg.protection_level;
+        if failed_names_required(level) && (failed_names.is_none() || failed_names_truncated) {
+            return Err(fail(FAILED_UNITS_NOT_LISTABLE));
+        }
         let mut stopped_units = Vec::new();
         for name in plan_stopped_units(proc) {
             let failed = self.host.unit_status(&name)?.failed;
@@ -9835,6 +10124,9 @@ impl<H: Host> Executor<H> {
             own_fetch_failed,
             own_fetch_ok,
             own_fetch_boot,
+            failed_names,
+            failed_names_truncated,
+            protection_level: Some(level.code().to_string()),
             stopped: stopped_units,
             profiles,
             healthcheck,
@@ -10031,12 +10323,12 @@ impl<H: Host> Executor<H> {
             return Err(Gate::Changed);
         }
         let mut stopped_failed = Vec::new();
-        let mut excused = None;
-        let got = self.default_checks(&b, &mut stopped_failed, &mut excused);
+        let mut told = Told::default();
+        let got = self.default_checks(&b, &mut stopped_failed, &mut told);
         for unit in &stopped_failed {
             self.mark_stopped_failed(idx, unit);
         }
-        if let Some(e) = excused {
+        if let Some(e) = told.excused {
             // The fetch unit failed and was not counted: marked, so that
             // `status` and the notification still show it. A notice only;
             // the check's verdict is already decided.
@@ -10044,6 +10336,18 @@ impl<H: Host> Executor<H> {
                 self.keep_mark(idx, OWN_FETCH_UNIT, check_mark::OWN_FETCH_UNREACHABLE);
             }
             self.host.failed_units_excused(&e);
+        }
+        if let Some(e) = told.new {
+            self.host.failed_units_new(&e);
+            if let Some(p) = self.plans.get_mut(idx) {
+                p.failed_units_new = Some(e);
+            }
+        }
+        if let Some(n) = told.notice {
+            self.host.failed_units_names_notice(&n);
+            if let Some(p) = self.plans.get_mut(idx) {
+                p.failed_units_notice = Some(n.notice.to_string());
+            }
         }
         got.map_err(Gate::Failed)
     }
@@ -10133,13 +10437,13 @@ impl<H: Host> Executor<H> {
     /// settle time has passed by the executor's clock; then decided.
     /// `stopped_failed` is set, at each look, to the procedure's stopped
     /// units ([`Baseline::stopped`]) not counted as newly failed, and
-    /// `excused` to the decision, when not counting them is what made
-    /// `failed_units_increased` pass at the last look.
+    /// `told` to what the last look decided about failed units
+    /// ([`Told`]).
     fn default_checks(
         &mut self,
         b: &Baseline,
         stopped_failed: &mut Vec<String>,
-        excused: &mut Option<FailedUnitsExcused>,
+        told: &mut Told,
     ) -> Result<(), HostError> {
         let settle = self.cfg.defaults.settle.min(MAX_SETTLE_SECS);
         let t = pezate_ipc::utc::parse;
@@ -10148,7 +10452,7 @@ impl<H: Host> Executor<H> {
         let rounds = settle / SETTLE_POLL_SECS + 2;
         let mut round = 0;
         loop {
-            let code = match self.look(b, stopped_failed, excused)? {
+            let code = match self.look(b, stopped_failed, told)? {
                 Look::Pass => return Ok(()),
                 Look::Fail(code) => return Err(HostError { code }),
                 Look::Wait(code) => code,
@@ -10171,7 +10475,7 @@ impl<H: Host> Executor<H> {
         &mut self,
         b: &Baseline,
         stopped_failed: &mut Vec<String>,
-        excused: &mut Option<FailedUnitsExcused>,
+        told: &mut Told,
     ) -> Result<Look, HostError> {
         let mut wait: Option<&'static str> = None;
         const DOWN: &str = "unit_not_active";
@@ -10196,65 +10500,9 @@ impl<H: Host> Executor<H> {
             }
         }
         stopped_failed.clear();
-        *excused = None;
-        let count = self.host.failed_units()?;
-        let fetch = self.own_fetch_look(b, count);
-        // Failed at the baseline: out of the baseline's count always; out
-        // of the count now only when read failed now. A look that cannot
-        // tell counts it now as any other unit, so it can never take a
-        // second one off and hide another unit's failure.
-        let before_out = b.own_fetch_failed;
-        let now_failed = fetch.is_some_and(OwnFetchState::failed);
-        // Failed since the baseline only because the sources could not
-        // be reached: out of the count now.
-        let unreachable_out = !b.own_fetch_failed
-            && b.own_fetch_ok
-            && fetch == Some(OwnFetchState::FailedUnreachable);
-        let base = b.failed_units.saturating_sub(u32::from(before_out));
-        let counted =
-            count.saturating_sub(u32::from((before_out && now_failed) || unreachable_out));
-        let own_fetch = if unreachable_out {
-            Some(OWN_FETCH_UNREACHABLE_NOT_COUNTED)
-        } else if before_out {
-            Some(OWN_FETCH_FAILED_BEFORE_NOT_COUNTED)
-        } else {
-            None
-        }
-        .map(|decision| OwnFetchNotCounted {
-            decision,
-            failed_before_counted: base,
-            failed_now_counted: counted,
-        });
-        let mut count_excused = false;
-        if counted > base {
-            // The procedure's own stopped units that became failed are
-            // not counted; only asked about when the count went up.
-            for s in b.stopped.iter().filter(|s| !s.failed) {
-                if self.host.unit_status(&s.name)?.failed {
-                    stopped_failed.push(s.name.clone());
-                }
-            }
-            let n = u32::try_from(stopped_failed.len()).unwrap_or(u32::MAX);
-            if counted.saturating_sub(n) > base {
-                return Ok(Look::Fail(FAILED_UNITS_INCREASED));
-            }
-            count_excused = true;
-        } else if unreachable_out && count > base {
-            // Not up only because the fetch unit was not counted.
-            count_excused = true;
-        }
-        if count_excused {
-            // Passed only because they were not counted.
-            let mut units = stopped_failed.clone();
-            if unreachable_out {
-                units.push(OWN_FETCH_UNIT.to_string());
-            }
-            *excused = Some(FailedUnitsExcused {
-                units,
-                failed_before: b.failed_units,
-                failed_now: count,
-                own_fetch,
-            });
+        *told = Told::default();
+        if let Some(code) = self.failed_units_look(b, stopped_failed, told)? {
+            return Ok(Look::Fail(code));
         }
         if !b.ports.is_empty() {
             let now: BTreeSet<u16> = self.host.listening_ports()?.into_iter().collect();
@@ -10289,6 +10537,135 @@ impl<H: Host> Executor<H> {
         }
         let st = self.host.own_fetch_state().ok().flatten()?;
         (self.host.failed_units().ok() == Some(count)).then_some(st)
+    }
+
+    /// The default check [`FAILED_UNITS_INCREASED`] at one look. Two
+    /// rules, both read at every look; either fails the check:
+    ///
+    /// - by count: systemd's count of failed units is above the
+    ///   baseline's ([`OWN_FETCH_UNIT`] left out as the crate
+    ///   documentation says);
+    /// - by name ([`compare_failed_names`]): a unit is failed now whose
+    ///   name was not failed at the baseline, even when as many others
+    ///   recovered meanwhile. At [`failed_names_required`] (Protect-2 and
+    ///   above, and an undeclared level) also a list of names that is not
+    ///   complete, now or at the baseline, fails the check.
+    ///
+    /// In both, the procedure's own stopped units ([`Baseline::stopped`])
+    /// not failed at the baseline and failed now are not counted (put in
+    /// `stopped_failed`), nor [`OWN_FETCH_UNIT`] when it is left out of
+    /// the count as [`OwnFetchNotCounted`]; nothing else is left out.
+    /// `told` gets the decision to not count them when that is what made
+    /// the check pass, what failed when it fails ([`FailedUnitsNew`]),
+    /// and, when it passes, why the names were not all compared.
+    fn failed_units_look(
+        &mut self,
+        b: &Baseline,
+        stopped_failed: &mut Vec<String>,
+        told: &mut Told,
+    ) -> Result<Option<&'static str>, HostError> {
+        let count = self.host.failed_units()?;
+        let fetch = self.own_fetch_look(b, count);
+        // Failed at the baseline: out of the baseline's count always; out
+        // of the count now only when read failed now. A look that cannot
+        // tell counts it now as any other unit, so it can never take a
+        // second one off and hide another unit's failure.
+        let before_out = b.own_fetch_failed;
+        let now_failed = fetch.is_some_and(OwnFetchState::failed);
+        // Failed since the baseline only because the sources could not
+        // be reached: out of the count now.
+        let unreachable_out = !b.own_fetch_failed
+            && b.own_fetch_ok
+            && fetch == Some(OwnFetchState::FailedUnreachable);
+        let base = b.failed_units.saturating_sub(u32::from(before_out));
+        let counted =
+            count.saturating_sub(u32::from((before_out && now_failed) || unreachable_out));
+        let own_fetch = if unreachable_out {
+            Some(OWN_FETCH_UNREACHABLE_NOT_COUNTED)
+        } else if before_out {
+            Some(OWN_FETCH_FAILED_BEFORE_NOT_COUNTED)
+        } else {
+            None
+        }
+        .map(|decision| OwnFetchNotCounted {
+            decision,
+            failed_before_counted: base,
+            failed_now_counted: counted,
+        });
+        let mut own: BTreeSet<String> = BTreeSet::new();
+        let mut by_count = false;
+        let mut count_excused = false;
+        if counted > base {
+            // The procedure's own stopped units that became failed are
+            // not counted; only asked about when the count went up.
+            for s in b.stopped.iter().filter(|s| !s.failed) {
+                if self.host.unit_status(&s.name)?.failed {
+                    own.insert(s.name.clone());
+                }
+            }
+            let n = u32::try_from(own.len()).unwrap_or(u32::MAX);
+            by_count = counted.saturating_sub(n) > base;
+            count_excused = !by_count;
+        } else if unreachable_out && count > base {
+            // Not up only because the fetch unit was not counted.
+            count_excused = true;
+        }
+        let strict = failed_names_required_at(b.protection_level.as_deref())
+            || failed_names_required(self.cfg.protection_level);
+        // Read only against a complete baseline list: an incomplete one
+        // is never filled in from a later look.
+        let listed = match (&b.failed_names, b.failed_names_truncated) {
+            (Some(_), false) => self.host.failed_unit_names(MAX_BASELINE_FAILED_UNITS)?,
+            _ => None,
+        };
+        let by_name = compare_failed_names(b, listed, strict, |n| {
+            b.stopped.iter().any(|s| !s.failed && s.name == n)
+                || (unreachable_out && n == OWN_FETCH_UNIT)
+        });
+        own.extend(by_name.not_counted.iter().cloned());
+        stopped_failed.clear();
+        stopped_failed.extend(
+            b.stopped
+                .iter()
+                .filter(|s| own.contains(&s.name))
+                .map(|s| s.name.clone()),
+        );
+        if by_count || by_name.fail {
+            let units: Vec<String> = by_name
+                .new
+                .iter()
+                .filter(|n| pezate_ipc::is_typed_unit_name(n))
+                .take(MAX_REPORTED_FAILED_NEW)
+                .cloned()
+                .collect();
+            told.new = Some(FailedUnitsNew {
+                units,
+                total: u32::try_from(by_name.new.len()).unwrap_or(u32::MAX),
+                failed_before: b.failed_units,
+                failed_now: count,
+                notice: by_name.notice.map(str::to_string),
+            });
+            return Ok(Some(FAILED_UNITS_INCREASED));
+        }
+        told.notice = by_name.notice.map(|notice| FailedNamesNotice {
+            notice,
+            failed_before: b.failed_units,
+            failed_now: count,
+        });
+        if count_excused || !by_name.not_counted.is_empty() {
+            // Passed only because they were not counted.
+            let mut units = stopped_failed.clone();
+            if unreachable_out {
+                units.push(OWN_FETCH_UNIT.to_string());
+            }
+            told.excused = Some(FailedUnitsExcused {
+                units,
+                failed_before: b.failed_units,
+                failed_now: count,
+                own_fetch,
+            });
+        }
+        Ok(None)
     }
 
     /// Save the running procedure as `state` (`rolling_back`, before a

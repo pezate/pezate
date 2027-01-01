@@ -694,6 +694,17 @@ impl Host for RealHost {
         self.systemd()?.n_failed_units().map_err(|e| no(e.code))
     }
 
+    fn failed_unit_names(
+        &mut self,
+        max: usize,
+    ) -> Result<Option<pezate_exec::FailedUnitList>, HostError> {
+        let (names, truncated) = self
+            .systemd()?
+            .failed_unit_names(max)
+            .map_err(|e| no(e.code))?;
+        Ok(Some(pezate_exec::FailedUnitList { names, truncated }))
+    }
+
     fn active_service_timestamps(
         &mut self,
         max: usize,

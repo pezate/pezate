@@ -585,6 +585,9 @@ impl Host for Missing {
     fn failed_units(&mut self) -> Result<u32, HostError> {
         self.fake.failed_units()
     }
+    fn failed_unit_names(&mut self, max: usize) -> Result<Option<FailedUnitList>, HostError> {
+        self.fake.failed_unit_names(max)
+    }
     fn healthcheck_definitions(&mut self, profiles: &[String]) -> Definitions {
         self.fake.healthcheck_definitions(profiles)
     }

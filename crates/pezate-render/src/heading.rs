@@ -213,7 +213,7 @@ pub const UNITS_RESTARTED: &str = "Units restarted";
 pub const DEFAULT_CHECKS: &str = "Default checks (always run)";
 /// What [`DEFAULT_CHECKS`] are, on the same line.
 pub const DEFAULT_CHECKS_LINE: &str =
-    "units still active, listening ports still listening, failed-unit count not increased.";
+    "units still active, listening ports still listening, no unit newly failed.";
 /// What a rollback does not undo.
 pub const NOT_ROLLED_BACK: &str = "Cannot be rolled back";
 /// The fixed statements under [`NOT_ROLLED_BACK`], in screen order.
@@ -537,6 +537,24 @@ pub const LEFT_BEHIND_UNKNOWN: &str = "unknown";
 pub const LEFT_BEHIND_HINT: &str = "The failed rollback may have left these snapper snapshots (for example, a read-only backup and a writable copy); some may also have been taken by someone else meanwhile. pezate deletes none of them. Never delete the snapshot that is the default subvolume: before you delete any, compare it with btrfs subvolume get-default / and snapper list, and follow Recovery in the README.";
 /// The sentence after [`LEFT_BEHIND_UNKNOWN`]: not knowing is not "none".
 pub const LEFT_BEHIND_UNREAD_HINT: &str = "pezate could not list the snapshots after the failed rollback, so whether it left any is not known. Look with snapper list; never delete the snapshot that is the default subvolume (btrfs subvolume get-default /).";
+/// `Newly failed units: <names>`, under a procedure the default check
+/// `failed_units_increased` failed: the units failed after the steps
+/// whose names were not failed before them (at most 16, then `and <n>
+/// more`; `none` when the check failed by count alone, `unknown` when only
+/// the counts were compared), and the notice in parentheses.
+pub const FAILED_UNITS_NEW: &str = "Newly failed units";
+/// `Failed units compared: <what> (<notice>)`, under a procedure whose
+/// default check `failed_units_increased` passed without comparing every
+/// name: [`FAILED_UNITS_COMPARED_COUNT`] or
+/// [`FAILED_UNITS_COMPARED_SOME`], then the notice.
+pub const FAILED_UNITS_COMPARED: &str = "Failed units compared";
+/// [`FAILED_UNITS_COMPARED`] with `failed_units_names_unavailable`: a
+/// unit that recovered can hide another that newly failed.
+pub const FAILED_UNITS_COMPARED_COUNT: &str =
+    "by count only, not by name; a unit that recovered can hide another that newly failed";
+/// [`FAILED_UNITS_COMPARED`] with `failed_units_names_truncated`.
+pub const FAILED_UNITS_COMPARED_SOME: &str =
+    "by count, and by name only for the units listed; more units had failed than were listed";
 /// `Limits reopen at: <time>`, under the warnings, while a count limit is
 /// reached: when the window reopens, from the executor's clock.
 pub const LIMITS_REOPEN_AT: &str = "Limits reopen at";

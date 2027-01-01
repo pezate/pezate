@@ -24,6 +24,23 @@ use dbus::Path;
 
 pub(crate) const NAME: &str = "org.freedesktop.systemd1";
 const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
+
+/// One unit as the manager's `ListUnitsFiltered` and `ListUnitsByPatterns`
+/// list it (org.freedesktop.systemd1(5)): name, description, load state,
+/// active state, sub state, followed, object path, job id, job type, job
+/// path.
+type ListedUnit = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Path<'static>,
+    u32,
+    String,
+    Path<'static>,
+);
 pub(crate) const MANAGER: &str = "/org/freedesktop/systemd1";
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -553,6 +570,44 @@ impl Systemd {
             .map_err(|_| err("systemd_call_failed"))
     }
 
+    /// The names of the units whose `ActiveState` is `failed` now, as the
+    /// manager's `ListUnitsFiltered` lists them with the state `failed`
+    /// (org.freedesktop.systemd1(5)), checked here too, sorted and without
+    /// repeats, at most `max`; and whether more were failed. The names are
+    /// passed on as listed, never decoded: the caller checks their form.
+    /// Reads only, within [`TIMEOUT`]. Retried once on a new connection,
+    /// as [`Systemd::active_state`].
+    pub fn failed_unit_names(&mut self, max: usize) -> Result<(Vec<String>, bool), SystemdError> {
+        match self.failed_unit_names_once(max) {
+            Err(e) if e.code == "systemd_call_failed" => {
+                *self = Systemd::connect()?;
+                self.failed_unit_names_once(max)
+            }
+            other => other,
+        }
+    }
+
+    fn failed_unit_names_once(&self, max: usize) -> Result<(Vec<String>, bool), SystemdError> {
+        let manager = self.conn.with_proxy(self.owner.as_str(), MANAGER, TIMEOUT);
+        let (units,): (Vec<ListedUnit>,) = manager
+            .method_call(
+                "org.freedesktop.systemd1.Manager",
+                "ListUnitsFiltered",
+                (vec!["failed"],),
+            )
+            .map_err(|_| err("systemd_call_failed"))?;
+        let mut names: Vec<String> = units
+            .into_iter()
+            .filter(|u| u.3 == "failed")
+            .map(|u| u.0)
+            .collect();
+        names.sort();
+        names.dedup();
+        let truncated = names.len() > max;
+        names.truncate(max);
+        Ok((names, truncated))
+    }
+
     /// Every active `.service` unit and its
     /// `ActiveEnterTimestampMonotonic`, for the report of units restarted
     /// outside a procedure. `None` when more than `max` are active (their
@@ -580,21 +635,7 @@ impl Systemd {
     ) -> Result<Option<Vec<(String, u64)>>, SystemdError> {
         let end = std::time::Instant::now() + TIMEOUT;
         let manager = self.conn.with_proxy(self.owner.as_str(), MANAGER, TIMEOUT);
-        // name, description, load state, active state, sub state,
-        // followed, object path, job id, job type, job path.
-        type Listed = (
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            Path<'static>,
-            u32,
-            String,
-            Path<'static>,
-        );
-        let (units,): (Vec<Listed>,) = manager
+        let (units,): (Vec<ListedUnit>,) = manager
             .method_call(
                 "org.freedesktop.systemd1.Manager",
                 "ListUnitsFiltered",
@@ -779,23 +820,9 @@ impl crate::data_facts::UnitBus for DataBus {
         pattern: &str,
         left: Duration,
     ) -> Result<Vec<(String, String)>, crate::data_facts::BusError> {
-        // name, description, load state, active state, sub state,
-        // followed, object path, job id, job type, job path.
-        type Listed = (
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            Path<'static>,
-            u32,
-            String,
-            Path<'static>,
-        );
         let (s, left) = self.systemd(left)?;
         let manager = s.conn.with_proxy(s.owner.as_str(), MANAGER, left);
-        let (units,): (Vec<Listed>,) = manager
+        let (units,): (Vec<ListedUnit>,) = manager
             .method_call(
                 MANAGER_IFACE,
                 "ListUnitsByPatterns",
@@ -885,6 +912,14 @@ mod tests {
         );
         // Some count, read without error.
         let _ = s.n_failed_units().unwrap();
+        // Some list within a large bound; a bound of zero lists none and
+        // says it is truncated when any unit is failed.
+        let (names, truncated) = s.failed_unit_names(100_000).unwrap();
+        assert!(!truncated);
+        assert_eq!(
+            s.failed_unit_names(0).unwrap(),
+            (Vec::new(), !names.is_empty())
+        );
         let st = s.unit_status("dbus.service").unwrap().unwrap();
         assert_eq!(st.active_state, "active");
         assert!(st.service.is_some());

@@ -263,6 +263,55 @@ pub fn own_fetch_fields(o: &pezate_exec::OwnFetchNotCounted) -> serde_json::Map<
     m
 }
 
+/// The audit fields of [`pezate_exec::FailedUnitsNew`]: the check
+/// (`failed_units_increased`), the newly failed units by name
+/// (`failed_new`, at most [`pezate_exec::MAX_REPORTED_FAILED_NEW`] names
+/// of [`pezate_ipc::is_typed_unit_name`]'s form, checked again here) and
+/// how many there are (`failed_new_total`), the counts of failed units at
+/// the baseline and now, and `notice` when the names were not compared
+/// or not all listed.
+pub fn failed_units_new_fields(e: &pezate_exec::FailedUnitsNew) -> serde_json::Map<String, Value> {
+    use serde_json::json;
+    let names: Vec<&String> = e
+        .units
+        .iter()
+        .filter(|n| pezate_ipc::is_typed_unit_name(n))
+        .take(pezate_exec::MAX_REPORTED_FAILED_NEW)
+        .collect();
+    let mut m = serde_json::Map::new();
+    m.insert("check".into(), json!(pezate_exec::FAILED_UNITS_INCREASED));
+    m.insert("failed_new".into(), json!(names));
+    m.insert("failed_new_total".into(), json!(e.total));
+    m.insert("failed_before".into(), json!(e.failed_before));
+    m.insert("failed_now".into(), json!(e.failed_now));
+    if let Some(n) = e
+        .notice
+        .as_deref()
+        .filter(|n| pezate_ipc::FAILED_UNITS_NAMES_NOTICES.contains(n))
+    {
+        m.insert("notice".into(), json!(n));
+    }
+    m
+}
+
+/// The audit fields of [`pezate_exec::FailedNamesNotice`]: the check
+/// (`failed_units_increased`), the notice when it is one of
+/// [`pezate_ipc::FAILED_UNITS_NAMES_NOTICES`], and the counts of failed
+/// units at the baseline and now. Never a name.
+pub fn failed_units_names_notice_fields(
+    e: &pezate_exec::FailedNamesNotice,
+) -> serde_json::Map<String, Value> {
+    use serde_json::json;
+    let mut m = serde_json::Map::new();
+    m.insert("check".into(), json!(pezate_exec::FAILED_UNITS_INCREASED));
+    if pezate_ipc::FAILED_UNITS_NAMES_NOTICES.contains(&e.notice) {
+        m.insert("notice".into(), json!(e.notice));
+    }
+    m.insert("failed_before".into(), json!(e.failed_before));
+    m.insert("failed_now".into(), json!(e.failed_now));
+    m
+}
+
 /// The decision of the audit event `failed_units_excused`: the failed
 /// units went up only by the procedure's own stopped units, which are not
 /// counted, so the check passed and nothing is rolled back.
@@ -1631,6 +1680,27 @@ impl<H: Inner> Host for DaemonHost<H> {
         // A failure is fatal already: the state save after this fails.
         let _ = self.log(crate::event_kind::FAILED_UNITS_EXCUSED, Value::Object(data));
     }
+    fn failed_units_new(&mut self, e: &pezate_exec::FailedUnitsNew) {
+        let mut data = self.ctx.fields();
+        if let Some(h) = self.checked_plan_hash() {
+            data.insert("plan_hash".into(), Value::from(h));
+        }
+        data.extend(failed_units_new_fields(e));
+        // A failure is fatal already: the state save after this fails.
+        let _ = self.log(crate::event_kind::FAILED_UNITS_NEW, Value::Object(data));
+    }
+    fn failed_units_names_notice(&mut self, e: &pezate_exec::FailedNamesNotice) {
+        let mut data = self.ctx.fields();
+        if let Some(h) = self.checked_plan_hash() {
+            data.insert("plan_hash".into(), Value::from(h));
+        }
+        data.extend(failed_units_names_notice_fields(e));
+        // A failure is fatal already: the state save after this fails.
+        let _ = self.log(
+            crate::event_kind::FAILED_UNITS_NAMES_NOTICE,
+            Value::Object(data),
+        );
+    }
     fn package_units(&self, name: &str, arch: Option<&str>) -> Result<Vec<String>, HostError> {
         self.inner.package_units(name, arch)
     }
@@ -1651,6 +1721,12 @@ impl<H: Inner> Host for DaemonHost<H> {
     }
     fn own_fetch_state(&mut self) -> Result<Option<pezate_exec::OwnFetchState>, HostError> {
         self.inner.own_fetch_state()
+    }
+    fn failed_unit_names(
+        &mut self,
+        max: usize,
+    ) -> Result<Option<pezate_exec::FailedUnitList>, HostError> {
+        self.inner.failed_unit_names(max)
     }
     fn active_service_timestamps(
         &mut self,

@@ -1441,3 +1441,672 @@ fn the_decision_is_told_even_when_the_health_check_fails() {
     let y = Executor::restore(x.cfg.clone(), Fake::new(), &x.host.saved).unwrap();
     assert_eq!(y.check_marks_of("pp-1"), want);
 }
+
+/// [`approved`], on a host that lists the failed units by name: one,
+/// `old.service`, is failed before the run (the count is 1).
+fn approved_by_name(k: &Key) -> Executor<Fake> {
+    let mut x = approved(k, vec![restart_nginx(), unit_active()]);
+    x.host.list_failed = true;
+    x.host.failed_names = vec!["old.service".into()];
+    x
+}
+
+/// Run `x`'s plan with `brk` made after the apply.
+fn run_with(mut x: Executor<Fake>, brk: Tweak) -> (Executor<Fake>, Outcome) {
+    x.host.on_apply = Some(brk);
+    let out = x.run_next().unwrap();
+    (x, out)
+}
+
+fn rolled_back_failed(out: &Outcome) {
+    assert_eq!(
+        (out.state, out.reason),
+        (State::RolledBack, Some(FAILED_UNITS_INCREASED))
+    );
+}
+
+/// The newly failed units told and kept with `pp-1`.
+fn new_failed(units: &[&str], total: u32, before: u32, now: u32) -> FailedUnitsNew {
+    FailedUnitsNew {
+        units: units.iter().map(|u| u.to_string()).collect(),
+        total,
+        failed_before: before,
+        failed_now: now,
+        notice: None,
+    }
+}
+
+fn saved_failed_new(x: &Executor<Fake>) -> serde_json::Value {
+    let v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    v["plans"][0]["failed_units_new"].clone()
+}
+
+#[test]
+fn the_failed_names_are_kept_in_the_baseline() {
+    let k = Key::new(1);
+    let mut x = approved_by_name(&k);
+    x.host.failed_names = vec!["b.service".into(), "a.service".into(), "b.service".into()];
+    let (x, out) = run_with(x, |_| {});
+    assert_eq!(out.state, State::Verifying);
+    let b = saved_baseline(&x);
+    assert_eq!(
+        b["failed_names"],
+        serde_json::json!(["a.service", "b.service"])
+    );
+    assert_eq!(b.get("failed_names_truncated"), None);
+    assert_eq!(b["failed_units"], 1);
+    assert_eq!(saved_failed_new(&x), serde_json::Value::Null);
+    // None failed: an empty list is kept as a list, not as no list.
+    let mut x = approved_by_name(&k);
+    x.host.failed_names.clear();
+    let (x, _) = run_with(x, |_| {});
+    assert_eq!(saved_baseline(&x)["failed_names"], serde_json::json!([]));
+}
+
+#[test]
+fn a_unit_newly_failed_while_another_recovered_rolls_back() {
+    let k = Key::new(1);
+    // The count stays at 1.
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.failed_names = vec!["new.service".into()];
+    });
+    rolled_back_failed(&out);
+    assert_eq!(x.host.failed, 1);
+    let want = new_failed(&["new.service"], 1, 1, 1);
+    assert_eq!(x.host.failed_new, std::slice::from_ref(&want));
+    assert_eq!(saved_failed_new(&x), serde_json::to_value(&want).unwrap());
+    assert_eq!(x.host.log.last().unwrap(), "rollback snap-1");
+}
+
+#[test]
+fn a_renamed_unit_that_fails_rolls_back() {
+    let k = Key::new(1);
+    let mut x = approved_by_name(&k);
+    x.host.failed_names = vec!["app-old.service".into()];
+    let (x, out) = run_with(x, |f| f.failed_names = vec!["app-new.service".into()]);
+    rolled_back_failed(&out);
+    assert_eq!(x.host.failed_new[0].units, ["app-new.service"]);
+}
+
+#[test]
+fn recovered_units_and_the_same_set_pass() {
+    let k = Key::new(1);
+    // Only a recovery.
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.failed = 0;
+        f.failed_names.clear();
+    });
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.failed_new.is_empty());
+    // The same set, still failed.
+    let mut x = approved_by_name(&k);
+    x.host.failed = 2;
+    x.host.failed_names = vec!["a.service".into(), "b.service".into()];
+    let (x, out) = run_with(x, |f| {
+        f.failed_names = vec!["b.service".into(), "a.service".into()];
+    });
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.failed_new.is_empty());
+    assert!(x.host.excused.is_empty());
+}
+
+#[test]
+fn a_new_failure_on_top_rolls_back_and_is_named() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.failed = 2;
+        f.failed_names.push("new.service".into());
+    });
+    rolled_back_failed(&out);
+    assert_eq!(saved_failure(&x), FAILED_UNITS_INCREASED);
+    assert_eq!(x.host.failed_new, [new_failed(&["new.service"], 1, 1, 2)]);
+}
+
+#[test]
+fn the_count_still_rolls_back_when_the_names_are_the_same() {
+    let k = Key::new(1);
+    // Read apart: the count went up, the list did not show it yet.
+    let (x, out) = run_with(approved_by_name(&k), |f| f.failed = 2);
+    rolled_back_failed(&out);
+    assert_eq!(x.host.failed_new, [new_failed(&[], 0, 1, 2)]);
+}
+
+#[test]
+fn a_new_failure_by_name_at_the_second_check_rolls_back() {
+    let k = Key::new(1);
+    let (mut x, out) = run_with(approved_by_name(&k), |_| {});
+    assert_eq!(out.state, State::Verifying);
+    x.host.failed_names = vec!["new.service".into()];
+    advance(&mut x, SECOND_CHECK);
+    let out = x.run_next().unwrap();
+    assert_eq!(
+        (out.state, out.reason),
+        (State::RolledBack, Some(SECOND_CHECK_FAILED))
+    );
+    assert_eq!(saved_verify(&x)["check_code"], FAILED_UNITS_INCREASED);
+    assert_eq!(x.host.failed_new, [new_failed(&["new.service"], 1, 1, 1)]);
+}
+
+#[test]
+fn names_are_compared_byte_for_byte() {
+    let k = Key::new(1);
+    // An escape is not decoded, another instance is another unit, and
+    // case counts. The count stays the same; only the name changes.
+    let cases: [(&str, Tweak, &str); 4] = [
+        (
+            "a\\x2db.service",
+            |f| f.failed_names = vec!["a-b.service".into()],
+            "a-b.service",
+        ),
+        (
+            "a-b.service",
+            |f| f.failed_names = vec!["a\\x2db.service".into()],
+            "a\\x2db.service",
+        ),
+        (
+            "foo@a.service",
+            |f| f.failed_names = vec!["foo@b.service".into()],
+            "foo@b.service",
+        ),
+        (
+            "Old.service",
+            |f| f.failed_names = vec!["old.service".into()],
+            "old.service",
+        ),
+    ];
+    for (before, brk, now) in cases {
+        let mut x = approved_by_name(&k);
+        x.host.failed_names = vec![before.into()];
+        let (x, out) = run_with(x, brk);
+        rolled_back_failed(&out);
+        assert_eq!(x.host.failed_new[0].units, [now], "{before}");
+    }
+}
+
+#[test]
+fn the_newly_failed_names_told_are_bounded_and_checked() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        for i in 0..20 {
+            f.failed_names.push(format!("n{i:02}.service"));
+        }
+        // Not of a unit name's form: compared and counted, never told.
+        f.failed_names.push("bad name.service".into());
+        f.failed_names.push("no-type".into());
+    });
+    rolled_back_failed(&out);
+    let want: Vec<String> = (0..MAX_REPORTED_FAILED_NEW)
+        .map(|i| format!("n{i:02}.service"))
+        .collect();
+    assert_eq!(MAX_REPORTED_FAILED_NEW, 16);
+    let got = &x.host.failed_new[0];
+    assert_eq!((&got.units, got.total), (&want, 22));
+    // Only a name not of the form: still a new failure.
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.failed_names.push("bad\nname.service".into());
+    });
+    rolled_back_failed(&out);
+    assert_eq!(x.host.failed_new, [new_failed(&[], 1, 1, 1)]);
+}
+
+#[test]
+fn the_baseline_list_beyond_its_bound_or_unchecked_is_truncated() {
+    let list = |names: Vec<String>, truncated| Some(FailedUnitList { names, truncated });
+    let many: Vec<String> = (0..=MAX_BASELINE_FAILED_UNITS)
+        .map(|i| format!("u{i:03}.service"))
+        .collect();
+    let (kept, truncated) = baseline_failed_names(list(many.clone(), false));
+    assert_eq!(
+        (kept.unwrap().len(), truncated),
+        (MAX_BASELINE_FAILED_UNITS, true)
+    );
+    let fit = many[..MAX_BASELINE_FAILED_UNITS].to_vec();
+    assert!(!baseline_failed_names(list(fit.clone(), false)).1);
+    assert!(baseline_failed_names(list(fit, true)).1);
+    assert_eq!(
+        baseline_failed_names(list(
+            vec!["b.service".into(), "a.service".into(), "b.service".into()],
+            false
+        )),
+        (
+            Some(vec!["a.service".to_string(), "b.service".to_string()]),
+            false
+        )
+    );
+    assert_eq!(
+        baseline_failed_names(list(vec!["a b.service".into(), "c.service".into()], false)),
+        (Some(vec!["c.service".to_string()]), true)
+    );
+    assert_eq!(baseline_failed_names(None), (None, false));
+
+    // Too many failed at the baseline: marked, never read as empty; only
+    // the counts are compared.
+    let k = Key::new(1);
+    let mut x = approved_by_name(&k);
+    x.host.failed_names = many;
+    let (x, out) = run_with(x, |f| f.failed_names = vec!["new.service".into()]);
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_baseline(&x)["failed_names_truncated"], true);
+    let mut x = approved_by_name(&k);
+    x.host.failed_names = (0..=MAX_BASELINE_FAILED_UNITS)
+        .map(|i| format!("u{i:03}.service"))
+        .collect();
+    let (x, out) = run_with(x, |f| f.failed = 2);
+    rolled_back_failed(&out);
+    let mut want = new_failed(&[], 0, 1, 2);
+    want.notice = Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE.into());
+    assert_eq!(x.host.failed_new, [want]);
+}
+
+#[test]
+fn a_truncated_list_at_a_look_is_still_compared() {
+    let k = Key::new(1);
+    // More failed now than read: a new name among those read rolls back.
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.failed_names = (0..=MAX_BASELINE_FAILED_UNITS)
+            .map(|i| format!("u{i:03}.service"))
+            .collect();
+    });
+    rolled_back_failed(&out);
+    let got = &x.host.failed_new[0];
+    assert_eq!(got.total, u32::try_from(MAX_BASELINE_FAILED_UNITS).unwrap());
+    assert_eq!(got.units.len(), MAX_REPORTED_FAILED_NEW);
+    assert_eq!(
+        got.notice.as_deref(),
+        Some(pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED)
+    );
+}
+
+#[test]
+fn a_list_that_cannot_be_read_rolls_back_with_its_code() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.fact_error = Some("failed_unit_names");
+    });
+    assert_eq!(
+        (out.state, out.reason),
+        (State::RolledBack, Some("fact_unreadable"))
+    );
+    assert!(x.host.failed_new.is_empty());
+    // At the baseline: the run stops before the snapshot.
+    let mut x = approved_by_name(&k);
+    x.host.fact_error = Some("failed_unit_names");
+    let out = x.run_next().unwrap();
+    assert_eq!(
+        (out.state, out.reason),
+        (State::Invalid, Some("fact_unreadable"))
+    );
+    assert!(x.host.log.is_empty());
+}
+
+#[test]
+fn a_baseline_without_names_compares_the_counts() {
+    let k = Key::new(1);
+    // A host that cannot list them at the baseline: the swap is not seen,
+    // more failed units are.
+    let mut x = approved(&k, vec![restart_nginx(), unit_active()]);
+    x.host.failed_names = vec!["old.service".into()];
+    let (x, out) = run_with(x, |f| {
+        f.list_failed = true;
+        f.failed_names = vec!["new.service".into()];
+    });
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_baseline(&x).get("failed_names"), None);
+    let mut x = approved(&k, vec![restart_nginx(), unit_active()]);
+    x.host.failed_names = vec!["old.service".into()];
+    let (x, out) = run_with(x, |f| {
+        f.list_failed = true;
+        f.failed = 2;
+        f.failed_names.push("new.service".into());
+    });
+    rolled_back_failed(&out);
+    let mut want = new_failed(&[], 0, 1, 2);
+    want.notice = Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE.into());
+    assert_eq!(x.host.failed_new, [want]);
+
+    // A state saved before the names were kept loads, and its second
+    // check compares the counts although the host can list the names.
+    let (x, out) = run_with(approved_by_name(&k), |_| {});
+    assert_eq!(out.state, State::Verifying);
+    let mut v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    v["plans"][0]["baseline"]
+        .as_object_mut()
+        .unwrap()
+        .remove("failed_names")
+        .unwrap();
+    let old = serde_json::to_vec(&v).unwrap();
+    let restored = |swap: bool| {
+        let mut h = Fake::new();
+        h.now = x.host.now.clone();
+        h.active = x.host.active.clone();
+        h.ports = x.host.ports.clone();
+        h.list_failed = true;
+        h.failed = if swap { 1 } else { 2 };
+        h.failed_names = if swap {
+            vec!["new.service".into()]
+        } else {
+            vec!["old.service".into(), "new.service".into()]
+        };
+        let mut y = Executor::restore(x.cfg.clone(), h, &old).unwrap();
+        advance(&mut y, SECOND_CHECK);
+        let out = y.run_next().unwrap();
+        (y, out)
+    };
+    let (y, out) = restored(true);
+    assert_eq!(out.state, State::Done);
+    assert!(y.host.failed_new.is_empty());
+    // Never filled in from the look, and `status` is told why the swap
+    // was not seen.
+    assert_eq!(saved_baseline(&y).get("failed_names"), None);
+    assert_eq!(
+        y.host.names_notices.last().map(|n| n.notice),
+        Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE)
+    );
+    let (y, out) = restored(false);
+    assert_eq!(out.reason, Some(SECOND_CHECK_FAILED));
+    assert_eq!(saved_verify(&y)["check_code"], FAILED_UNITS_INCREASED);
+    assert_eq!(
+        y.host.failed_new[0].notice.as_deref(),
+        Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE)
+    );
+}
+
+#[test]
+fn the_plans_stopped_unit_is_not_counted_by_name_either() {
+    let k = Key::new(1);
+    // Its own stopped unit fails while old.service recovers: excused, and
+    // marked.
+    let mut x = stops_ftp(&k, |f| {
+        f.failed_names = vec!["legacy-ftp.service".into()];
+    });
+    x.host.list_failed = true;
+    x.host.failed_names = vec!["old.service".into()];
+    let out = x.run_next().unwrap();
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.failed_new.is_empty());
+    assert_eq!(
+        x.host.excused,
+        [FailedUnitsExcused {
+            units: vec!["legacy-ftp.service".into()],
+            failed_before: 1,
+            failed_now: 1,
+            own_fetch: None,
+        }]
+    );
+    // And an unrelated unit too: that one is named, not the stopped one.
+    let mut x = stops_ftp(&k, |f| {
+        f.failed_names = vec!["legacy-ftp.service".into(), "other.service".into()];
+    });
+    x.host.list_failed = true;
+    x.host.failed_names = vec!["old.service".into()];
+    rolled_back_failed(&x.run_next().unwrap());
+    assert_eq!(x.host.failed_new[0].units, ["other.service"]);
+    assert!(x.host.excused.is_empty());
+    // A transient or scope unit is not left out.
+    let mut x = stops_ftp(&k, |f| {
+        f.failed_names = vec!["run-u12.service".into(), "session-3.scope".into()];
+    });
+    x.host.list_failed = true;
+    x.host.failed_names = vec!["old.service".into()];
+    rolled_back_failed(&x.run_next().unwrap());
+    assert_eq!(
+        x.host.failed_new[0].units,
+        ["run-u12.service", "session-3.scope"]
+    );
+}
+
+/// A baseline with the failed unit names `names` (`None`: saved before
+/// they were kept) and `truncated`.
+fn names_baseline(names: Option<&[&str]>, truncated: bool) -> Baseline {
+    let mut v = serde_json::json!({
+        "units": [],
+        "ports": [],
+        "failed_units": 1,
+        "profiles": [],
+        "healthcheck": "sha256:settings",
+    });
+    if let Some(n) = names {
+        v["failed_names"] = serde_json::json!(n);
+    }
+    if truncated {
+        v["failed_names_truncated"] = serde_json::json!(true);
+    }
+    serde_json::from_value(v).unwrap()
+}
+
+fn listed(names: &[&str], truncated: bool) -> Option<FailedUnitList> {
+    Some(FailedUnitList {
+        names: names.iter().map(|n| n.to_string()).collect(),
+        truncated,
+    })
+}
+
+#[test]
+fn failed_names_are_compared_as_sets() {
+    let none = |_: &str| false;
+    let b = names_baseline(Some(&["old.service"]), false);
+    // One recovered, another newly failed: the count stays, the name
+    // fails, at every level.
+    for strict in [false, true] {
+        let got = compare_failed_names(&b, listed(&["new.service"], false), strict, none);
+        assert_eq!(got.new, ["new.service"]);
+        assert_eq!((got.notice, got.fail), (None, true));
+    }
+    // The same set, in any order and with repeats: passes.
+    let b2 = names_baseline(Some(&["a.service", "b.service"]), false);
+    let l = listed(&["b.service", "a.service", "b.service"], false);
+    assert_eq!(
+        compare_failed_names(&b2, l, true, none),
+        NamesCompared::default()
+    );
+    // A recovery alone passes.
+    let got = compare_failed_names(&b, listed(&[], false), true, none);
+    assert_eq!(got, NamesCompared::default());
+    // Not counted: the names the caller leaves out, and nothing else.
+    let got = compare_failed_names(
+        &b,
+        listed(&["own.service", "x.service"], false),
+        false,
+        |n| n == "own.service",
+    );
+    assert_eq!(
+        (got.new, got.not_counted),
+        (
+            vec!["x.service".to_string()],
+            vec!["own.service".to_string()]
+        )
+    );
+    // Byte for byte: an escape is not decoded, a name of another form is
+    // new (it can never be in a baseline).
+    let b3 = names_baseline(Some(&["a\\x2db.service"]), false);
+    let got = compare_failed_names(&b3, listed(&["a-b.service", "no-type"], false), false, none);
+    assert_eq!(got.new, ["a-b.service", "no-type"]);
+}
+
+#[test]
+fn a_failed_list_cut_at_its_limit_fails_where_names_are_required() {
+    let none = |_: &str| false;
+    let b = names_baseline(Some(&["old.service"]), false);
+    // Protect-2: a list read now that is not complete fails, even when
+    // none of the names read is new.
+    let got = compare_failed_names(&b, listed(&["old.service"], true), true, none);
+    assert!(got.fail);
+    assert!(got.new.is_empty());
+    assert_eq!(got.notice, Some(pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED));
+    // Protect-0 and 1: the names read are compared, with the notice.
+    let got = compare_failed_names(&b, listed(&["old.service"], true), false, none);
+    assert!(!got.fail);
+    assert_eq!(got.notice, Some(pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED));
+    let got = compare_failed_names(&b, listed(&["new.service"], true), false, none);
+    assert!(got.fail);
+    assert_eq!(got.new, ["new.service"]);
+    // A baseline list that is not complete, or none now: nothing is
+    // compared; only where names are required does it fail.
+    let cut = names_baseline(Some(&["old.service"]), true);
+    for (base, now) in [(&cut, listed(&["old.service"], false)), (&b, None)] {
+        for strict in [false, true] {
+            let got = compare_failed_names(base, now.clone(), strict, none);
+            assert_eq!(got.fail, strict);
+            assert!(got.new.is_empty());
+            assert_eq!(got.notice, Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE));
+        }
+    }
+}
+
+#[test]
+fn a_baseline_without_names_is_never_filled_in() {
+    // Saved before the names were kept: the look's list is not taken as
+    // the baseline, at any level; only the counts decide.
+    let old = names_baseline(None, false);
+    for strict in [false, true] {
+        let got = compare_failed_names(&old, listed(&["new.service"], false), strict, |_| false);
+        assert!(!got.fail);
+        assert!(got.new.is_empty());
+        assert_eq!(got.notice, Some(pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE));
+    }
+}
+
+#[test]
+fn names_are_required_from_protect_2_and_the_stricter_level_decides() {
+    use pezate_plan_model::protection_level::ProtectionLevel as L;
+    for (level, want) in [
+        (Declaration::Declared(L::Pl0), false),
+        (Declaration::Declared(L::Pl1), false),
+        (Declaration::Declared(L::Pl2), true),
+        (Declaration::Declared(L::Pl3), true),
+        (Declaration::NotDeclared, true),
+        (Declaration::Invalid, true),
+    ] {
+        assert_eq!(failed_names_required(level), want, "{level:?}");
+        assert_eq!(failed_names_required_at(Some(level.code())), want);
+    }
+    // Not kept (an older baseline): the level now decides alone; a code
+    // not known counts as required.
+    assert!(!failed_names_required_at(None));
+    assert!(failed_names_required_at(Some("PL9")));
+}
+
+#[test]
+fn the_baseline_keeps_its_level_and_refuses_without_names_at_protect_2() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_by_name(&k), |_| {});
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_baseline(&x)["protection_level"], "PL1");
+    // At Protect-2 the baseline needs a complete list: none from the
+    // host, more failed units than kept, or a name not of the form, stop
+    // the run there, before the snapshot.
+    let pl2 = Declaration::Declared(ProtectionLevel::Pl2);
+    let cases: [Tweak; 3] = [
+        |f| f.list_failed = false,
+        |f| {
+            f.failed_names = (0..=MAX_BASELINE_FAILED_UNITS)
+                .map(|i| format!("u{i}.service"))
+                .collect()
+        },
+        |f| f.failed_names = vec!["no-type".into()],
+    ];
+    for tweak in cases {
+        let mut x = approved_by_name(&k);
+        tweak(&mut x.host);
+        x.cfg.protection_level = pl2;
+        let proc = x.plans[0].proc.clone();
+        let res = x.resolve_unchanged("pp-1", &proc).unwrap();
+        let got = x.measure_baseline(0, &proc, res.as_ref()).map(|_| ());
+        assert_eq!(got.unwrap_err().code, FAILED_UNITS_NOT_LISTABLE);
+        assert!(!x.host.log.iter().any(|l| l.starts_with("snapshot")));
+        // At Protect-1 the same baseline is measured, with the counts.
+        x.cfg.protection_level = Declaration::Declared(ProtectionLevel::Pl1);
+        assert!(x.measure_baseline(0, &proc, res.as_ref()).is_ok());
+    }
+    let mut x = approved_by_name(&k);
+    x.cfg.protection_level = pl2;
+    let proc = x.plans[0].proc.clone();
+    let res = x.resolve_unchanged("pp-1", &proc).unwrap();
+    let b = x.measure_baseline(0, &proc, res.as_ref()).unwrap();
+    assert_eq!(b.protection_level.as_deref(), Some("PL2"));
+    assert_eq!(b.failed_names, Some(vec!["old.service".to_string()]));
+}
+
+#[test]
+fn the_level_kept_in_the_baseline_wins_when_stricter() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_by_name(&k), |_| {});
+    assert_eq!(out.state, State::Verifying);
+    // The level kept is made Protect-2 while the executor runs at
+    // Protect-1: a list cut at its limit at the second check now fails.
+    let mut v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    let restored = |v: &serde_json::Value| {
+        let mut h = Fake::new();
+        h.now = x.host.now.clone();
+        h.active = x.host.active.clone();
+        h.ports = x.host.ports.clone();
+        h.list_failed = true;
+        h.failed = MAX_BASELINE_FAILED_UNITS as u32 + 1;
+        h.failed_names = std::iter::once("old.service".to_string())
+            .chain((0..MAX_BASELINE_FAILED_UNITS).map(|i| format!("v{i}.service")))
+            .collect();
+        let mut y = Executor::restore(x.cfg.clone(), h, &serde_json::to_vec(v).unwrap()).unwrap();
+        advance(&mut y, SECOND_CHECK);
+        let out = y.run_next().unwrap();
+        (y, out)
+    };
+    // The baseline holds the first names the look reads (sorted), and
+    // the same count: at Protect-1 nothing is new.
+    let mut all: Vec<String> = std::iter::once("old.service".to_string())
+        .chain((0..MAX_BASELINE_FAILED_UNITS).map(|i| format!("v{i}.service")))
+        .collect();
+    all.sort();
+    all.truncate(MAX_BASELINE_FAILED_UNITS);
+    v["plans"][0]["baseline"]["failed_units"] = serde_json::json!(MAX_BASELINE_FAILED_UNITS + 1);
+    v["plans"][0]["baseline"]["failed_names"] = serde_json::json!(all);
+    let (y, out) = restored(&v);
+    // Protect-1: the names read (the first 256, sorted) are all in the
+    // baseline, the count is the same: passes with the notice.
+    assert_eq!(out.state, State::Done, "{:?}", y.host.failed_new);
+    assert_eq!(
+        y.host.names_notices.last().map(|n| n.notice),
+        Some(pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED)
+    );
+    let saved: serde_json::Value = serde_json::from_slice(&y.host.saved).unwrap();
+    assert_eq!(
+        saved["plans"][0]["failed_units_notice"],
+        pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED
+    );
+    v["plans"][0]["baseline"]["protection_level"] = serde_json::json!("PL2");
+    let (y, out) = restored(&v);
+    assert_eq!(out.reason, Some(SECOND_CHECK_FAILED));
+    assert_eq!(saved_verify(&y)["check_code"], FAILED_UNITS_INCREASED);
+    assert_eq!(
+        y.host.failed_new[0].notice.as_deref(),
+        Some(pezate_ipc::FAILED_UNITS_NAMES_TRUNCATED)
+    );
+    assert!(y.host.failed_new[0].units.is_empty());
+}
+
+#[test]
+fn a_pass_without_every_name_compared_is_told_and_kept() {
+    let k = Key::new(1);
+    // A host that cannot list them at the baseline: the counts only.
+    let mut x = approved(&k, vec![restart_nginx(), unit_active()]);
+    x.host.failed_names = vec!["old.service".into()];
+    let (x, out) = run_with(x, |_| {});
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(
+        x.host.names_notices,
+        [FailedNamesNotice {
+            notice: pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE,
+            failed_before: 1,
+            failed_now: 1,
+        }]
+    );
+    let v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    assert_eq!(
+        v["plans"][0]["failed_units_notice"],
+        pezate_ipc::FAILED_UNITS_NAMES_UNAVAILABLE
+    );
+    // Every name compared: nothing told, nothing kept.
+    let (x, _) = run_with(approved_by_name(&k), |_| {});
+    assert!(x.host.names_notices.is_empty());
+    let v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    assert_eq!(v["plans"][0].get("failed_units_notice"), None);
+}

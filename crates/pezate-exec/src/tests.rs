@@ -119,6 +119,10 @@ struct Fake {
     kept: Vec<(String, Vec<&'static str>)>,
     /// Every [`Host::failed_units_excused`], as given.
     excused: Vec<FailedUnitsExcused>,
+    /// Every [`Host::failed_units_new`], as given.
+    failed_new: Vec<FailedUnitsNew>,
+    /// Every [`Host::failed_units_names_notice`], as given.
+    names_notices: Vec<FailedNamesNotice>,
     /// Every check asked for, as `kind:name-or-profile-or-port`, failed
     /// or not.
     checked: Vec<String>,
@@ -144,13 +148,16 @@ struct Fake {
     on_own_fetch: Option<fn(&mut Fake)>,
     /// How many times [`Host::own_fetch_state`] was asked.
     own_fetch_asked: u32,
+    /// [`Host::failed_unit_names`] lists `failed_names`; otherwise it
+    /// gives `None`, as a host that cannot list them.
+    list_failed: bool,
     /// The `[healthcheck]` settings hash now; empty: `sha256:settings`.
     settings: String,
     /// A profile's file hash now; not listed: `sha256:<name>`.
     profile_hash: Vec<(String, String)>,
     /// When set, this fact cannot be measured (`package_units`,
-    /// `unit_active`, `listening_ports`, `failed_units`, `settings` or
-    /// `profile`).
+    /// `unit_active`, `listening_ports`, `failed_units`,
+    /// `failed_unit_names`, `settings` or `profile`).
     fact_error: Option<&'static str>,
     /// The profile lists the definitions were read for, in order.
     defs_asked: Vec<String>,
@@ -693,6 +700,12 @@ impl Host for Fake {
     fn failed_units_excused(&mut self, e: &FailedUnitsExcused) {
         self.excused.push(e.clone());
     }
+    fn failed_units_new(&mut self, e: &FailedUnitsNew) {
+        self.failed_new.push(e.clone());
+    }
+    fn failed_units_names_notice(&mut self, n: &FailedNamesNotice) {
+        self.names_notices.push(n.clone());
+    }
     fn take_stop_ended_failed(&mut self) -> bool {
         std::mem::take(&mut self.stop_failed)
     }
@@ -764,6 +777,18 @@ impl Host for Fake {
             f(self);
         }
         Ok(st)
+    }
+    fn failed_unit_names(&mut self, max: usize) -> Result<Option<FailedUnitList>, HostError> {
+        self.fact("failed_unit_names")?;
+        if !self.list_failed {
+            return Ok(None);
+        }
+        let mut names = self.failed_names.clone();
+        names.sort();
+        names.dedup();
+        let truncated = names.len() > max;
+        names.truncate(max);
+        Ok(Some(FailedUnitList { names, truncated }))
     }
     fn healthcheck_definitions(&mut self, profiles: &[String]) -> Definitions {
         self.defs_asked.push(format!("defs {}", profiles.join(",")));

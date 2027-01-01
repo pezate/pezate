@@ -135,7 +135,7 @@ Packages, after resolving dependencies:
     package files: as shipped
 Units restarted:
   nginx.service
-Default checks (always run): units still active, listening ports still listening, failed-unit count not increased.
+Default checks (always run): units still active, listening ports still listening, no unit newly failed.
 Cannot be rolled back:
   Manual changes made on the host after apply, and updates installed automatically since the snapshot (for example by unattended-upgrades), are lost when the snapshot is restored.
   ...

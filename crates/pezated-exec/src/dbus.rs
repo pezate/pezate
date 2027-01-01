@@ -627,6 +627,12 @@ impl Host for DbusHost {
     fn own_fetch_state(&mut self) -> Result<Option<pezate_exec::OwnFetchState>, HostError> {
         self.real.own_fetch_state()
     }
+    fn failed_unit_names(
+        &mut self,
+        max: usize,
+    ) -> Result<Option<pezate_exec::FailedUnitList>, HostError> {
+        self.real.failed_unit_names(max)
+    }
     fn active_service_timestamps(
         &mut self,
         max: usize,

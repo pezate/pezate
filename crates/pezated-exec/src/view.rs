@@ -330,6 +330,13 @@ pub struct PlanView {
     /// Why they are missing or not all there.
     #[serde(default)]
     pub left_behind_unread: Option<String>,
+    /// What failed the default check `failed_units_increased`.
+    #[serde(default)]
+    pub failed_units_new: Option<FailedUnitsNewView>,
+    /// Why the default check `failed_units_increased` passed without
+    /// comparing every name.
+    #[serde(default)]
+    pub failed_units_notice: Option<String>,
     /// A later look while `awaiting_reboot` differed from it.
     #[serde(default)]
     pub boot_changed_while_awaiting_reboot: bool,
@@ -558,6 +565,43 @@ pub fn shown_landing_detail(p: &PlanView) -> Option<String> {
     })
 }
 
+/// What failed the default check `failed_units_increased`, as saved.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FailedUnitsNewView {
+    /// The newly failed units by name.
+    #[serde(default)]
+    pub units: Vec<serde_json::Value>,
+    /// How many there are.
+    #[serde(default)]
+    pub total: u32,
+    /// Why the names are missing or not all there.
+    #[serde(default)]
+    pub notice: Option<String>,
+}
+
+/// What failed the default check `failed_units_increased`, as `status`
+/// gives it: only names of [`pezate_ipc::is_typed_unit_name`]'s form, at
+/// most [`pezate_ipc::MAX_FAILED_NEW`], and only a notice of
+/// [`pezate_ipc::FAILED_UNITS_NAMES_NOTICES`].
+pub fn shown_failed_units_new(p: &PlanView) -> Option<pezate_ipc::FailedUnitsNewStatus> {
+    let f = p.failed_units_new.as_ref()?;
+    Some(pezate_ipc::FailedUnitsNewStatus {
+        units: f
+            .units
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|n| pezate_ipc::is_typed_unit_name(n))
+            .take(pezate_ipc::MAX_FAILED_NEW)
+            .map(str::to_string)
+            .collect(),
+        total: f.total,
+        notice: f
+            .notice
+            .clone()
+            .filter(|n| pezate_ipc::FAILED_UNITS_NAMES_NOTICES.contains(&n.as_str())),
+    })
+}
+
 /// What a failed rollback switch may have left, as `status` gives it:
 /// only for a procedure in `needs_attention` with
 /// [`pezate_exec::ROLLBACK_OUTCOME_UNKNOWN`], and only numbers and a word
@@ -682,6 +726,12 @@ pub struct BaselineView {
     /// systemd's failed-unit count.
     #[serde(default)]
     pub failed_units: u64,
+    /// The names of the failed units, when a list was kept.
+    #[serde(default)]
+    pub failed_names: Option<Vec<serde_json::Value>>,
+    /// The list is not all of them.
+    #[serde(default)]
+    pub failed_names_truncated: bool,
     /// The health-check profiles whose files were hashed.
     #[serde(default)]
     pub profiles: Vec<serde_json::Value>,
@@ -699,6 +749,14 @@ impl BaselineView {
             json!(self.ports_truncated),
         );
         m.insert("baseline_failed_units".into(), json!(self.failed_units));
+        // How many names were kept; absent (the counts only) without a
+        // complete list. Never the names.
+        if let Some(n) = &self.failed_names {
+            m.insert("baseline_failed_names".into(), json!(n.len()));
+            if self.failed_names_truncated {
+                m.insert("baseline_failed_names_truncated".into(), json!(true));
+            }
+        }
         m.insert("baseline_profiles".into(), json!(self.profiles.len()));
         m
     }
@@ -907,6 +965,11 @@ impl View {
                 left_behind: shown_left_behind(p).0,
                 left_behind_unread: shown_left_behind(p).1,
                 cves_claimed: Some(p.proc.cves_claimed()),
+                failed_units_new: shown_failed_units_new(p),
+                failed_units_notice: p
+                    .failed_units_notice
+                    .clone()
+                    .filter(|n| pezate_ipc::FAILED_UNITS_NAMES_NOTICES.contains(&n.as_str())),
             })
             .collect()
     }

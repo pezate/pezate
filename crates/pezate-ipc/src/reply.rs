@@ -214,6 +214,20 @@ pub struct PlanStatus {
     /// from anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cves_claimed: Option<u64>,
+    /// When the default check `failed_units_increased` failed: the units
+    /// newly `failed` since the baseline, as compared by name. Absent
+    /// otherwise, and in an answer from an older executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_units_new: Option<FailedUnitsNewStatus>,
+    /// When the default check `failed_units_increased` passed without
+    /// comparing every name of the failed units: one of
+    /// [`FAILED_UNITS_NAMES_NOTICES`] ([`FAILED_UNITS_NAMES_UNAVAILABLE`]:
+    /// only the counts were compared; [`FAILED_UNITS_NAMES_TRUNCATED`]:
+    /// more units had failed than were listed, the names listed were
+    /// compared). Absent otherwise, and in an answer from an older
+    /// executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_units_notice: Option<String>,
 }
 
 /// The most [`PlanStatus::cves_claimed`] can be: every step of the
@@ -241,6 +255,45 @@ pub fn known_restore_backend(word: Option<&str>) -> Option<&'static str> {
     let word = word?;
     RESTORE_BACKENDS.iter().copied().find(|w| *w == word)
 }
+
+/// The units `failed` after a procedure's steps that were not `failed`
+/// at its baseline, compared by name, as `status` shows them (the
+/// executor's `failed_units_increased`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailedUnitsNewStatus {
+    /// The first of them by name, sorted, at most [`MAX_FAILED_NEW`], each
+    /// a unit name of [`is_typed_unit_name`]'s form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<String>,
+    /// How many there are, those not in `units` included.
+    pub total: u32,
+    /// Why the names are missing or may not all be there: one of
+    /// [`FAILED_UNITS_NAMES_UNAVAILABLE`] (the baseline has no usable
+    /// list: only the counts were compared) or
+    /// [`FAILED_UNITS_NAMES_TRUNCATED`] (more units were failed than
+    /// listed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+/// Most newly failed unit names in [`FailedUnitsNewStatus::units`] and in
+/// the executor's audit log.
+pub const MAX_FAILED_NEW: usize = 16;
+
+/// [`FailedUnitsNewStatus::notice`]: the baseline holds no usable list of
+/// failed unit names (saved before it had one, more failed units than
+/// it keeps, or a name not of [`is_typed_unit_name`]'s form), so only
+/// the counts of failed units were compared.
+pub const FAILED_UNITS_NAMES_UNAVAILABLE: &str = "failed_units_names_unavailable";
+
+/// [`FailedUnitsNewStatus::notice`]: more units were failed at the last
+/// look than are listed, so the names compared were not all of them.
+pub const FAILED_UNITS_NAMES_TRUNCATED: &str = "failed_units_names_truncated";
+
+/// The words of [`FailedUnitsNewStatus::notice`].
+pub const FAILED_UNITS_NAMES_NOTICES: &[&str] =
+    &[FAILED_UNITS_NAMES_UNAVAILABLE, FAILED_UNITS_NAMES_TRUNCATED];
 
 /// [`PlanStatus::approved_by`] of a procedure the executor approved
 /// automatically.
@@ -562,6 +615,28 @@ pub fn is_unit_name(s: &str) -> bool {
     (1..=255).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b":_.\\@-".contains(&b))
+}
+
+/// A unit name with its type (systemd.unit(5)): [`is_unit_name`]'s
+/// characters, at most 255 bytes, a non-empty prefix and one of the unit
+/// type suffixes (`.service`, `.socket`, `.device`, `.mount`,
+/// `.automount`, `.swap`, `.target`, `.path`, `.timer`, `.slice`,
+/// `.scope`). Escapes such as `\x2d` are kept as written, never decoded.
+pub fn is_typed_unit_name(s: &str) -> bool {
+    const TYPES: &[&str] = &[
+        ".service",
+        ".socket",
+        ".device",
+        ".mount",
+        ".automount",
+        ".swap",
+        ".target",
+        ".path",
+        ".timer",
+        ".slice",
+        ".scope",
+    ];
+    is_unit_name(s) && TYPES.iter().any(|t| s.len() > t.len() && s.ends_with(t))
 }
 
 /// The head of the executor's audit log, as answered by `status`.

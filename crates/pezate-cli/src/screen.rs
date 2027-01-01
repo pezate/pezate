@@ -2080,7 +2080,7 @@ mod tests {
         let line = format!("{}: {}\n", h::DEFAULT_CHECKS, h::DEFAULT_CHECKS_LINE);
         assert_eq!(s.matches(&line).count(), 1);
         assert!(line.contains(
-            "units still active, listening ports still listening, failed-unit count not increased."
+            "units still active, listening ports still listening, no unit newly failed."
         ));
         let mut want: Vec<&str> = h::NOT_ROLLED_BACK_LINES.to_vec();
         want.push(h::OUTSIDE_SNAPSHOT_UNKNOWN);

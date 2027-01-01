@@ -709,3 +709,39 @@ fn a_plain_pass_of_the_plans_own_check_keeps_the_fetch_mark() {
     assert_eq!(x.run_next().unwrap().state, State::Done);
     assert_eq!(marks_of(&x), fetch_marked());
 }
+
+/// On a host that lists the failed units by name, the fetch unit is left
+/// out of the names exactly when it is left out of the count, and by its
+/// fixed name only.
+#[test]
+fn the_fetch_unit_is_left_out_by_name_as_by_count() {
+    let k = Key::new(1);
+    let mut x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    x.host.list_failed = true;
+    let (x, out) = run_with(x, fetch_unreachable);
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.failed_new.is_empty());
+    assert_eq!(x.host.excused[0].units, [OWN_FETCH_UNIT]);
+    // While old.service recovers, too: the count stays, the name is not
+    // counted.
+    let mut x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    x.host.list_failed = true;
+    let (x, out) = run_with(x, |f| {
+        fetch_unreachable(f);
+        f.failed -= 1;
+        f.failed_names.retain(|n| n != "old.service");
+    });
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.failed_new.is_empty());
+    // A look that cannot tell (another exit): named as any other unit.
+    let mut x = approved_fetch(&k, "curl", Some(OwnFetchState::NotFailed));
+    x.host.list_failed = true;
+    let (x, out) = run_with(x, |f| {
+        fetch_unreachable(f);
+        f.failed -= 1;
+        f.failed_names.retain(|n| n != "old.service");
+        f.own_fetch = Some(OwnFetchState::FailedOther);
+    });
+    rolled_back_failed(&out);
+    assert_eq!(x.host.failed_new[0].units, [OWN_FETCH_UNIT]);
+}

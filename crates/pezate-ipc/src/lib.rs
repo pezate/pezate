@@ -27,12 +27,14 @@ pub use hand_off::{
     CauseDetail, HandOffFetched, HandOffState, HandOffStatus, NewPackage, Stage, Submitted,
 };
 pub use reply::{
-    check_mark, is_package_token, is_unit_name, known_cves_claimed, known_restore_backend,
-    package_summary, processes_read, warning, AuditLogSpace, AutoApprovalStatus, BootCheck,
-    BootRefused, CheckMarks, DeltaKind, DiffBackupStatus, ExecStatus, KeptAsIsStatus, LogPosition,
-    PackageDelta, PartwayState, PlanStatus, RestartedOutside, UnexpectedChanges,
-    APPROVED_AUTOMATICALLY, APPROVED_BY_SIGNATURE, LOG_SPACE_LOW, MAX_CHECK_MARKS,
-    MAX_CVES_CLAIMED, MAX_REPORTED, MAX_RESTARTED_REPORTED, RESTORE_BACKENDS, SUMMARY_NO_PACKAGES,
+    check_mark, is_package_token, is_typed_unit_name, is_unit_name, known_cves_claimed,
+    known_restore_backend, package_summary, processes_read, warning, AuditLogSpace,
+    AutoApprovalStatus, BootCheck, BootRefused, CheckMarks, DeltaKind, DiffBackupStatus,
+    ExecStatus, FailedUnitsNewStatus, KeptAsIsStatus, LogPosition, PackageDelta, PartwayState,
+    PlanStatus, RestartedOutside, UnexpectedChanges, APPROVED_AUTOMATICALLY, APPROVED_BY_SIGNATURE,
+    FAILED_UNITS_NAMES_NOTICES, FAILED_UNITS_NAMES_TRUNCATED, FAILED_UNITS_NAMES_UNAVAILABLE,
+    LOG_SPACE_LOW, MAX_CHECK_MARKS, MAX_CVES_CLAIMED, MAX_FAILED_NEW, MAX_REPORTED,
+    MAX_RESTARTED_REPORTED, RESTORE_BACKENDS, SUMMARY_NO_PACKAGES,
 };
 pub use scripts::{
     encode_scripts, parse_scripts, verify_scripts, DataSection, ScriptBundle, ScriptsError,
