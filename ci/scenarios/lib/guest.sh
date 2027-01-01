@@ -9300,9 +9300,12 @@ phase_real_osv_notice() {
 # manifest's index_modified is moved REAL_OLD_HOURS (96) hours back,
 # past its upstream_old_secs (72 hours); the records, the files list and
 # every other manifest key stay as real-osv-new left them. The collector
-# once, then a second plan, REAL_OLD_PLAN_ID, made and submitted as in
-# phase_plan (request, the case's recorded answer, submit) while the
-# first one still waits for approval. Markers in after_real_osv_old:
+# once, then the first plan is rejected and a second plan,
+# REAL_OLD_PLAN_ID, made and submitted as in phase_plan (request, the
+# case's recorded answer, submit). The first plan was shown in
+# real-osv-notice, so while it waits the executor refuses a newer plan
+# with one of its packages (package_in_reviewed_plan); a rejected plan
+# holds nothing back. Markers in after_real_osv_old:
 #   osv-staged:index-age-hours=<n>
 #   osv-staged:only-index-time-changed   the rewritten manifest is the
 #     old one byte for byte but for the index_modified value
@@ -9317,6 +9320,8 @@ phase_real_osv_notice() {
 #     collector's status file)
 #   real-osv:feed-unchanged | real-osv:feed-changed   the feed's sha256
 #     against before the run (recorded only)
+#   old-plan:reject-first-rc=<n>   pezate reject of the first plan
+#   old-plan:first-state=<state>|none   the first plan after it
 #   old-plan:submit-rc=<n>, old-plan:state=<state>|none
 #   real_osv_upstream_old_show's markers for the second plan (tag
 #   upstream-old-aged), and real_osv_mem's for the three units.
@@ -9324,6 +9329,12 @@ REAL_OLD_HOURS=96
 REAL_OLD_PLAN_ID=pp-20261122-0002
 
 real_osv_old_plan() {
+    rc=0
+    pezate reject "$PLAN_ID" --reason "next scenario round" > "$OUT/old-plan-reject-first.txt" 2>&1 || rc=$?
+    f81_mark "old-plan:reject-first-rc=$rc"
+    st=$(plan_state_once) || st=none
+    case $st in '' | *[!a-z_]*) st=none ;; esac
+    f81_mark "old-plan:first-state=$st"
     PLAN_ID=$REAL_OLD_PLAN_ID
     work=/var/lib/pezate/scenario-old
     rm -rf "$work"
@@ -16195,6 +16206,8 @@ keep_run() {
     observe phase "$1" path-present "$2:exit=$rc"
     code=$(sed -n 's/.*executor refused: \([a-z0-9_]*\).*/\1/p' "$f" | head -n 1)
     [ -z "$code" ] || observe phase "$1" path-present "$2:refused:$code"
+    code=$(sed -n 's/^pezate: refusing to continue: \([a-z0-9_]*\)$/\1/p' "$f" | head -n 1)
+    [ -z "$code" ] || observe phase "$1" path-present "$2:cli-refused:$code"
     ! grep -qF 'keep --reason is fixed_by_hand or accepted_as_is' "$f" ||
         observe phase "$1" path-present "$2:usage-reason"
     ! grep -qE '(^|\] )Kept as it is\. The procedure is done, kept by a person; nothing on the host was changed\.$' "$f" ||
@@ -16234,7 +16247,11 @@ keep_run() {
 # 3. The facts a keep must not change (keep_facts) to keep-facts-before.txt.
 # 4. KEEP_OTHER_KEY=yes: keep first with a key made here and never put
 #    in signers.d (keep_run, prefix keep-other-key); it must be refused
-#    and change nothing.
+#    and change nothing. The command refuses such a --key itself, before
+#    it asks the executor for the screen (keep-other-key:cli-refused:
+#    unknown_signer, no screen); keep-other-key:audit=unchanged |
+#    keep-other-key:audit=grew says whether the executor's audit log
+#    got a line during the try.
 # 5. The keep (keep_run, prefix keep).
 # 6. KEEP_PROBES=yes: keep with --reason it-is-fine (prefix
 #    keep-bad-reason: refused by the command with exit status 2, nothing
@@ -16279,7 +16296,14 @@ phase_keep() {
         ok=$BASE/keep-other-key
         [ -f "$ok" ] || ssh-keygen -q -t ed25519 -N "$KEY_PASSPHRASE" -C keep-other -f "$ok" ||
             infra "cannot make the other key"
+        a0=$(wc -l < /var/log/pezate-exec/audit.jsonl 2>/dev/null) || a0=none
         keep_run after_keep keep-other-key "$kid" "$ok" "$reason"
+        a1=$(wc -l < /var/log/pezate-exec/audit.jsonl 2>/dev/null) || a1=none
+        if [ "$a0" != none ] && [ "$a0" = "$a1" ]; then
+            observe phase after_keep path-present keep-other-key:audit=unchanged
+        else
+            observe phase after_keep path-present keep-other-key:audit=grew
+        fi
     fi
     keep_run after_keep keep "$kid" "$KEY" "$reason"
     if [ "$(conf_opt KEEP_PROBES)" = yes ]; then

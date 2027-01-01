@@ -40,8 +40,8 @@
         "keep-before-resume:exit=1",
         "keep-before-resume:refused:host_blocked",
         "keep-other-key:exit=1",
-        "keep-other-key:refused:unknown_signer",
-        "keep-other-key-screen:title",
+        "keep-other-key:cli-refused:unknown_signer",
+        "keep-other-key:audit=unchanged",
         "keep:exit=0",
         "keep:kept",
         "keep-screen:lead",
@@ -76,6 +76,9 @@
         "keep-screen:no-restore-point-lead",
         "keep-screen:procedure=other",
         "keep-other-key:kept",
+        "keep-other-key:refused:*",
+        "keep-other-key-screen:*",
+        "keep-other-key:audit=grew",
         "keep-facts:*:changed",
         "kept-json:null",
         "keep-before-resume:ok",
@@ -101,7 +104,6 @@
     "state_changed[to=approved]",
     "request_refused[code=host_blocked]",
     "keep_issued[op=show_keep,state=needs_attention,reason=rollback_manual_required,person_reason=fixed_by_hand]",
-    "keep_refused[op=keep,code=unknown_signer]",
     "keep_as_is[op=keep,from=needs_attention,person_reason=fixed_by_hand,reason=rollback_manual_required]",
     "state_changed[from=needs_attention,to=done,reason=kept_as_is]",
     "resumed",
@@ -118,7 +120,8 @@
     "keep_refused[code=keep_state_not_allowed]",
     "keep_refused[code=record_mismatch]",
     "keep_refused[code=approval_reused]",
-    "keep_refused[code=keep_record_expired]"
+    "keep_refused[code=keep_record_expired]",
+    "keep_refused[code=unknown_signer]"
   ],
   "plan_audit_in_order": [
     "plan_submitted[plan_id=pp-20261122-0001]",

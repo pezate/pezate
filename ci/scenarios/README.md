@@ -1406,8 +1406,12 @@ on the real records:
   collector once: it says `upstream_old` in its journal
   (`collect-said:upstream-old`, hours 96, limit 72) and its status file
   has `osv_upstream_old` with no `osv_fallback` (the USN database is
-  off). Then a second plan, `pp-20261122-0002`, is made and submitted as
-  in `plan` while the first still waits for approval, and the same
+  off). Then the first plan is rejected (`old-plan:reject-first-rc=0`,
+  `old-plan:first-state=rejected`: it was shown in `real-osv-notice`, so
+  while it waits the executor refuses a newer plan with one of its
+  packages, `package_in_reviewed_plan`), a second plan,
+  `pp-20261122-0002`, is made and submitted as in `plan`
+  (`old-plan:state=pending`), and the same
   `pezate show` checks now require the line first under the heading of
   the planner's claims (`== Claims from the planner (checked by the
   planner only) ==`, `upstream-old:show-line-under-claims=yes`) and not
@@ -2572,10 +2576,15 @@ is refused with `keep_state_not_allowed`. Two phases:
   state (`next-plan-before-keep:state=<state>`). It tries `pezate resume`
   before and after (`keep-before-resume:*`, `keep-after-resume:*`).
   `KEEP_OTHER_KEY=yes` first keeps with a key made in the VM and never
-  put in `signers.d` (`keep-other-key:*`); `KEEP_PROBES=yes` also tries
+  put in `signers.d` (`keep-other-key:*`): the command refuses that
+  `--key` itself before any screen (`keep-other-key:cli-refused:unknown_signer`)
+  and the executor's audit log gets no line during the try
+  (`keep-other-key:audit=unchanged`); `KEEP_PROBES=yes` also tries
   `--reason it-is-fine` (`keep-bad-reason:*`, exit status 2) and an
   unknown plan id (`keep-unknown-plan:*`). Each try gives
-  `<prefix>:exit=<n>`, `<prefix>:refused:<code>`, `<prefix>:kept`,
+  `<prefix>:exit=<n>`, `<prefix>:refused:<code>` (the executor's
+  refusal), `<prefix>:cli-refused:<code>` (the command's own
+  `refusing to continue: <code>`), `<prefix>:kept`,
   `<prefix>:second-needed`, `<prefix>:usage-reason` and the screen's
   lines as `<prefix>-screen:*` (lead, title, procedure, state, stopped
   for, your reason). The packages, the default subvolume, the snapper
@@ -2588,7 +2597,7 @@ is refused with `keep_state_not_allowed`. Two phases:
 
 | case | what it shows |
 |---|---|
-| `keep-ub24-top-manual-required` | `[rollback] mode = manual`: the plan stops `needs_attention` with `rollback_manual_required`, resume is refused with `host_blocked`, a second plan stays `approved`; a keep with a key not in `signers.d` is refused (`unknown_signer`), the keep with the scenario key ends the plan `done` with `kept_as_is`, changes nothing on the machine, resume is accepted and the second plan runs |
+| `keep-ub24-top-manual-required` | `[rollback] mode = manual`: the plan stops `needs_attention` with `rollback_manual_required`, resume is refused with `host_blocked`, a second plan stays `approved`; a keep with a key not in `signers.d` is refused by the command before any screen (`unknown_signer`; nothing reaches the executor's audit log), the keep with the scenario key ends the plan `done` with `kept_as_is`, changes nothing on the machine, resume is accepted and the second plan runs |
 | `keep-ub24-top-group-c-refused` | the `s91-ub24-btrfs-missing-at-rollback` setup (`btrfs_not_found`, class C): the keep is refused with `keep_state_not_allowed` (exit status 1) before any record is issued, the plan and the machine stay as they were and the host still holds; a bad `--reason` and an unknown plan id are refused too |
 
 ### Pattern pins in apt preferences (a01 to a06)
