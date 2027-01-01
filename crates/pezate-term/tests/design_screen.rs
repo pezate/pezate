@@ -184,8 +184,11 @@ fn r5_every_mode_entered_is_turned_off_by_the_reset() {
         assert!(allowed.contains(on) && allowed.contains(off));
         assert!(reset.contains(off), "{on}: no {off} in the reset");
     }
-    // Leaving the alternate screen comes first, showing the cursor last.
-    assert_eq!(reset.first().map(String::as_str), Some("CSI ?1049l"));
+    // Leaving the alternate screen comes right after the two resets that
+    // put the cursor home (so they move only the alternate screen's
+    // cursor), showing the cursor last.
+    assert_eq!(reset[..3], ["CSI r", "CSI ?6l", "CSI ?1049l"]);
+    assert!(!reset[3..].iter().any(|n| n == "CSI r" || n == "CSI ?6l"));
     assert_eq!(reset.last().map(String::as_str), Some("CSI ?25h"));
     // The mouse: every kind off, none ever on.
     for m in [9, 1000, 1002, 1003, 1005, 1006, 1015] {

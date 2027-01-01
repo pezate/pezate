@@ -33,8 +33,15 @@ pub const TERMINAL_ENTER: &[u8] = b"\x1b[?1049h\x1b[?1l\x1b>\x1b[?2004h\x1b[?25l
 /// Written when the terminal is given back, in this order
 /// (console_codes(4) and the xterm control sequences):
 ///
-/// - `ESC [ ? 1049 l`: leave the alternate screen (first: it restores
-///   the saved cursor state);
+/// - `ESC [ r`: the scrolling region is the whole screen;
+/// - `ESC [ ? 6 l`: origin mode off. Both of these put the cursor home,
+///   so they are written while the alternate screen is still shown:
+///   there they move only the cursor of the screen that is about to go;
+/// - `ESC [ ? 1049 l`: leave the alternate screen. It puts the cursor
+///   back where [`TERMINAL_ENTER`]'s `ESC [ ? 1049 h` saved it (as
+///   DECRC does), and nothing after it moves the cursor: the shell's
+///   next prompt comes below what was on the normal screen, not over
+///   its top lines;
 /// - `ESC [ ? 9 l`, `? 1000 l`, `? 1002 l`, `? 1003 l`, `? 1005 l`,
 ///   `? 1006 l`, `? 1015 l`: every kind of mouse reporting and of mouse
 ///   coordinates off;
@@ -42,13 +49,19 @@ pub const TERMINAL_ENTER: &[u8] = b"\x1b[?1049h\x1b[?1l\x1b>\x1b[?2004h\x1b[?25l
 /// - `ESC [ ? 1 l`, `ESC >`: cursor keys and keypad in their normal
 ///   modes;
 /// - `SI`, `ESC ( B`: G0, and G0 the ASCII set;
-/// - `ESC [ 0 m`: all attributes off;
-/// - `ESC [ r`: the scrolling region is the whole screen;
-/// - `ESC [ ? 6 l`, `ESC [ ? 7 h`: origin mode off, autowrap on;
+/// - `ESC [ 0 m`: all attributes off (after the restore of the cursor,
+///   which also puts back the attributes and the character set saved
+///   with it);
+/// - `ESC [ ? 7 h`: autowrap on;
 /// - `ESC [ ? 25 h`: show the cursor.
 ///
-/// The screen is not cleared: what was there before comes back.
-pub const TERMINAL_RESET: &[u8] = b"\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>\x0f\x1b(B\x1b[0m\x1b[r\x1b[?6l\x1b[?7h\x1b[?25h";
+/// The screen is not cleared: what was there before comes back, with the
+/// cursor where it was. No `ESC 7` / `ESC 8` pair is used (as the setup's
+/// root part does after ssh-keygen): the cursor to go back to was saved
+/// by `ESC [ ? 1049 h` itself, and a second save on the alternate screen
+/// would overwrite it on a terminal that keeps one saved cursor for both
+/// screens.
+pub const TERMINAL_RESET: &[u8] = b"\x1b[r\x1b[?6l\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>\x0f\x1b(B\x1b[0m\x1b[?7h\x1b[?25h";
 
 /// How long the reader waits for the rest of a sequence that has begun.
 /// An `ESC` with nothing after it for this long is the Esc key; any

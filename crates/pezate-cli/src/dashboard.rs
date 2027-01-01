@@ -247,7 +247,7 @@ const HELP_READ_ONLY: &str = "This screen only reads. Approving, rejecting and e
 const HELP_APPROVE: &[&str] = &[
     "In an open plan that waits for its first approval: a reads it in full here, x rejects it.",
     "The approve key works only after the last line of the plan was shown (End and G go there).",
-    "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it.",
+    "You then confirm with y in line form, and ssh-keygen asks for your passphrase; pezate does not read it. Nothing appears while you type.",
     "The second stage, rollback and keep are done with the line shown, typed after you leave the screen.",
 ];
 

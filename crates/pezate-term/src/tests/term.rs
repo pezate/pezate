@@ -23,10 +23,29 @@ fn pos(bytes: &[u8], part: &[u8]) -> usize {
 fn the_reset_bytes_are_the_fixed_ones() {
     assert_eq!(
         TERMINAL_RESET,
-        b"\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>\x0f\x1b(B\x1b[0m\x1b[r\x1b[?6l\x1b[?7h\x1b[?25h"
+        b"\x1b[r\x1b[?6l\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?1l\x1b>\x0f\x1b(B\x1b[0m\x1b[?7h\x1b[?25h"
     );
-    // Leaves the alternate screen first.
-    assert!(TERMINAL_RESET.starts_with(b"\x1b[?1049l"));
+    // The two resets that put the cursor home come while the alternate
+    // screen is still shown; after the alternate screen is left, which
+    // puts the normal screen's cursor back, nothing moves the cursor.
+    assert!(TERMINAL_RESET.starts_with(b"\x1b[r\x1b[?6l\x1b[?1049l"));
+    let after = &TERMINAL_RESET[pos(TERMINAL_RESET, b"\x1b[?1049l")..];
+    for moves in [
+        &b"\x1b[r"[..],
+        b"\x1b[?6l",
+        b"\x1b[?6h",
+        b"\x1b[H",
+        b"\x1b8",
+        b"\x1bc",
+        b"\n",
+        b"\r",
+    ] {
+        assert!(!has(after, moves), "{moves:?} after leaving");
+    }
+    // Attributes and the character set are reset after the cursor's
+    // restore, which puts back the ones saved with it.
+    assert!(pos(TERMINAL_RESET, b"\x1b[?1049l") < pos(TERMINAL_RESET, b"\x1b[0m"));
+    assert!(pos(TERMINAL_RESET, b"\x1b[?1049l") < pos(TERMINAL_RESET, b"\x0f"));
     // Mouse reporting off, in every kind.
     for mouse in [
         &b"\x1b[?9l"[..],
