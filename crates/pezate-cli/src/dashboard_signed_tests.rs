@@ -1158,3 +1158,6 @@ fn the_questions_are_in_the_display_language() {
         "The rollback signed here did not complete. Before you sign a new one, open this plan to see why it stopped, and check the server by hand."
     );
 }
+
+#[path = "dashboard_second_tests.rs"]
+mod second_tests;

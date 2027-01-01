@@ -18,7 +18,9 @@
 //! new request kind and no new fact: a value neither command has is not
 //! shown. Only `a` in an open procedure that waits for its first
 //! approval asks for `show`, once, through the functions of `pezate
-//! approve` ([`approve`]).
+//! approve` ([`approve`]); the signed entries of the Menu ask, in the
+//! same way, for the record of their command (`show_second`,
+//! `show_rollback`, `show_keep`).
 //!
 //! It writes no file, runs nothing as root and never runs sudo. The first
 //! approval of a plan and its rejection can be done from the screen when
@@ -33,8 +35,11 @@
 //! command, and, with a [`signed::Signer`], the manual rollback and the
 //! keep of the plan chosen ([`signed`]), each read to the end, asked and
 //! signed in line form with the functions of `pezate rollback` and
-//! `pezate keep`. Everything else that needs root or a signature (the
-//! second stage) is shown as one line to type after leaving the screen.
+//! `pezate keep`, and, with a [`second::Seconder`], the second approval
+//! of a plan in `awaiting_second` ([`second`]), each marked step asked
+//! in turn, with the functions of `pezate approve --dangerous` (any
+//! answer but a yes only goes back there). Everything else that needs
+//! root is shown as one line to type after leaving the screen.
 //!
 //! # Line form or full screen
 //!
@@ -85,8 +90,9 @@
 //! Menu; `?` shows the help. No key changes the state of anything: in
 //! an open procedure waiting for its first approval, `a` reads it in
 //! full and `x` rejects it, and both end in a question in line form
-//! that only `y` answers; `pause` and `resume` are only in the Menu,
-//! and each ends in such a question too.
+//! that only `y` answers; `pause`, `resume`, the rollback, the keep and
+//! the second approval are only in the Menu, and each ends in such a
+//! question too.
 //!
 //! Recent events are only what this screen saw change between two
 //! reads; they are kept in memory and are gone when it ends.
@@ -216,6 +222,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.open_approve", OPEN_APPROVE),
     ("dash.open_second", OPEN_SECOND),
     ("dash.open_reject", OPEN_REJECT),
+    ("dash.open_keys", OPEN_KEYS),
+    ("dash.open_menu", OPEN_MENU),
     ("dash.open_changed", OPEN_CHANGED),
     ("dash.open_gone", OPEN_GONE),
     ("dash.unit_running_since", h::UNIT_RUNNING_SINCE),
@@ -287,7 +295,7 @@ pub fn small_line(lang: pezate_i18n::Lang, size: Option<Size>) -> String {
 }
 /// The one line drawn while the terminal is too small (in English; the
 /// screens show it with [`t`]).
-pub const TOO_SMALL: &str = "The terminal is too small: the live view needs at least 80x24.";
+pub const TOO_SMALL: &str = "The terminal is too small: the live view needs at least 80x24. Make it larger and the screen comes back.";
 
 const E_UNKNOWN_OPTION: &str = "unknown option";
 const E_INTERVAL_VALUE: &str = "--interval needs a value";
@@ -350,6 +358,12 @@ const PACKAGES: &str = "Packages: {summary}";
 const OPEN_APPROVE: &str = "To read it in full and approve it, leave this screen and type:";
 const OPEN_SECOND: &str = "It waits for its second stage. The command below shows only the marked steps, one at a time; any answer other than yes rejects the whole plan. To go on, leave this screen and type:";
 const OPEN_REJECT: &str = "To reject it, type:";
+/// How to go on in an open plan that waits for its first approval, when
+/// the screen offers approvals.
+const OPEN_KEYS: &str = "Press a to read it in full and approve it, or x to reject it.";
+/// How to go on in an open plan that waits for its second approval,
+/// when the screen offers approvals.
+const OPEN_MENU: &str = "It waits for its second approval. Press q, then m, and choose Second approval. To reject it, choose Reject there.";
 const OPEN_CHANGED: &str =
     "This procedure changed since it was opened (now {state}). Go back and open it again.";
 const OPEN_GONE: &str = "This procedure is no longer listed. Go back.";
@@ -435,7 +449,7 @@ pub const HELP_APPROVE: &[(&str, &str)] = &[
     ),
     (
         "dash.help_rollback_keep",
-        "Roll back this plan and Keep it as it is are in the Menu (m): read to the end, a, then y in line form and ssh-keygen, in the same way.",
+        "Second approval, Roll back this plan and Keep it as it is are in the Menu (m): read to the end, a, then y in line form and ssh-keygen, in the same way.",
     ),
     (
         "dash.help_wait",
@@ -443,7 +457,7 @@ pub const HELP_APPROVE: &[(&str, &str)] = &[
     ),
     (
         "dash.help_second",
-        "The second stage is done with the line shown, typed after you leave the screen.",
+        "In the dashboard, answering no to a step of the second approval only goes back. With pezate approve --dangerous, it rejects the whole plan.",
     ),
 ];
 
@@ -1293,9 +1307,11 @@ impl Model {
     }
 
     /// What opening `id` shows: [`PACKAGES`] with the SUMMARY of the
-    /// list, the text of `pezate status <plan_id>`, then the lines to
-    /// type.
-    fn open_lines(&self, id: &str) -> Vec<Text> {
+    /// list, the text of `pezate status <plan_id>`, then, for a plan that
+    /// waits for an approval, how to go on: with `approvals` (the screen
+    /// offers them), the keys or the Menu entry to use ([`OPEN_KEYS`],
+    /// [`OPEN_MENU`]); without, the lines to type.
+    fn open_lines(&self, id: &str, approvals: bool) -> Vec<Text> {
         let Some(p) = self.plan(id) else {
             return vec![Text::own(self.t(OPEN_GONE))];
         };
@@ -1309,6 +1325,16 @@ impl Model {
         out.extend(st::human_one_at(p, self.local.now).lines().map(Text::own));
         let id = ident(&p.plan_id);
         match st::shown_state(p, self.local.now) {
+            State::Pending if approvals => {
+                out.push(Text::own(""));
+                out.push(Text::own(self.t(OPEN_KEYS)));
+                return out;
+            }
+            State::AwaitingSecond if approvals => {
+                out.push(Text::own(""));
+                out.push(Text::own(self.t(OPEN_MENU)));
+                return out;
+            }
             State::Pending => {
                 out.push(Text::own(""));
                 out.push(Text::own(self.t(OPEN_APPROVE)));
@@ -1548,6 +1574,9 @@ pub enum Action {
     /// Keep this procedure as it is, read to the end and signed
     /// ([`signed::keep`]).
     Keep(String),
+    /// The second approval of this procedure, read to the end, each
+    /// marked step confirmed and signed ([`second::second`]).
+    Second(String),
     /// Pause, after a yes ([`menu::pause`]).
     Pause,
     /// Resume, after a yes ([`menu::resume`]).
@@ -1866,7 +1895,7 @@ impl App {
 
     /// Open `id` (after a new read).
     pub fn open(&mut self, id: String) {
-        let lines = self.model.open_lines(&id);
+        let lines = self.model.open_lines(&id, self.approvals);
         let plan = self.model.plan(&id);
         let state = plan.map(|p| st::shown_state(p, self.model.local.now));
         let hash = plan.map(|p| p.plan_hash.clone());
@@ -1969,6 +1998,7 @@ impl App {
                     (menu::Item::Reject, Some(p)) => Action::Reject(p.plan_id, p.plan_hash),
                     (menu::Item::Rollback, Some(p)) => Action::Rollback(p.plan_id),
                     (menu::Item::Keep, Some(p)) => Action::Keep(p.plan_id),
+                    (menu::Item::Second, Some(p)) => Action::Second(p.plan_id),
                     (menu::Item::Planner, Some(p)) => Action::Planner(p.plan_id),
                     (menu::Item::Pause, _) => Action::Pause,
                     (menu::Item::Resume, _) => Action::Resume,
@@ -2547,7 +2577,11 @@ pub fn run<D: Device, S: Source>(
 /// [`run`], and with `dec` the first approval and the rejection of an
 /// open procedure ([`approve`]), their texts in `lang`. While a decision is made, the reads
 /// stop; the panes are read again right after it.
-pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + signed::Signer>(
+pub fn run_with<
+    D: Device,
+    S: Source,
+    A: approve::Decider + menu::Commands + signed::Signer + second::Seconder,
+>(
     dev: D,
     src: &mut S,
     first: Snapshot,
@@ -2631,6 +2665,19 @@ pub fn run_with<D: Device, S: Source, A: approve::Decider + menu::Commands + sig
                                 wall: st::now,
                             };
                             let (t, out) = signed::keep(term, d, &id, clock)?;
+                            term = t;
+                            app.after_decision(&id, out);
+                        }
+                        read_now = true;
+                    }
+                    Action::Second(id) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            let clock = signed::Clock {
+                                lang,
+                                now: &mut now,
+                                wall: st::now,
+                            };
+                            let (t, out) = second::second(term, d, &id, clock)?;
                             term = t;
                             app.after_decision(&id, out);
                         }
@@ -2733,6 +2780,9 @@ pub mod menu;
 
 #[path = "dashboard_signed.rs"]
 pub mod signed;
+
+#[path = "dashboard_second.rs"]
+pub mod second;
 
 #[cfg(test)]
 #[path = "dashboard_tests.rs"]

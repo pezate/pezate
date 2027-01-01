@@ -1566,7 +1566,7 @@ fn an_open_second_stage_says_what_the_command_shows() {
     let (mut app, _) = app_after(vec![Ok(s)], Local::default());
     let lines: Vec<String> = app
         .model
-        .open_lines(ID_B)
+        .open_lines(ID_B, false)
         .iter()
         .map(|t| t.as_str().to_string())
         .collect();
@@ -1607,6 +1607,100 @@ fn an_open_second_stage_says_what_the_command_shows() {
     );
     let typed = page.find(&format!("pezate approve --dangerous {ID_B}"));
     assert!(said.is_some() && said < typed, "{page}");
+}
+
+/// With approvals offered, an open plan that waits for an approval
+/// says the keys or the Menu entry to use, never a line to type after
+/// leaving the screen; in English and in Japanese.
+#[test]
+fn an_open_plan_points_to_the_keys_or_the_menu_when_approvals_are_offered() {
+    use pezate_i18n::Lang;
+    let s = status(
+        vec![
+            real_plan(ID_A, State::Pending, "1 package: openssl"),
+            real_plan(ID_B, State::AwaitingSecond, "1 package: curl"),
+        ],
+        &[],
+    );
+    for lang in [Lang::En, Lang::Ja] {
+        let (mut app, _) = app_after(vec![Ok(s.clone())], Local::default());
+        app.set_lang(lang);
+        let pending: Vec<String> = app
+            .model
+            .open_lines(ID_A, true)
+            .iter()
+            .map(|t| t.as_str().to_string())
+            .collect();
+        let second: Vec<String> = app
+            .model
+            .open_lines(ID_B, true)
+            .iter()
+            .map(|t| t.as_str().to_string())
+            .collect();
+        for lines in [&pending, &second] {
+            assert!(
+                !lines
+                    .iter()
+                    .any(|l| l.contains("pezate approve") || l.contains("pezate reject")),
+                "{lines:#?}"
+            );
+        }
+        let (keys, menu) = match lang {
+            Lang::Ja => (
+                "a \u{3067}\u{5168}\u{90e8}\u{3092}\u{8aad}\u{3093}\u{3067}\u{627f}\u{8a8d}\u{3001}x \u{3067}\u{5374}\u{4e0b}\u{3067}\u{304d}\u{307e}\u{3059}\u{3002}",
+                "2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3092}\u{5f85}\u{3063}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}q \u{3067}\u{623b}\u{308a}\u{3001}m \u{306e}\u{30e1}\u{30cb}\u{30e5}\u{30fc}\u{304b}\u{3089}\u{300c}2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{300d}\u{3092}\u{9078}\u{3093}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}\u{5374}\u{4e0b}\u{3059}\u{308b}\u{306b}\u{306f}\u{3001}\u{540c}\u{3058}\u{30e1}\u{30cb}\u{30e5}\u{30fc}\u{306e}\u{300c}\u{5374}\u{4e0b}\u{3059}\u{308b}\u{300d}\u{3092}\u{9078}\u{3073}\u{307e}\u{3059}\u{3002}",
+            ),
+            _ => (
+                "Press a to read it in full and approve it, or x to reject it.",
+                "It waits for its second approval. Press q, then m, and choose Second approval. To reject it, choose Reject there.",
+            ),
+        };
+        assert_eq!(
+            pending.last().map(String::as_str),
+            Some(keys),
+            "{pending:#?}"
+        );
+        assert_eq!(second.last().map(String::as_str), Some(menu), "{second:#?}");
+        // The open page shows it.
+        app.allow_approvals();
+        app.open(ID_B.to_string());
+        let (rows, _) = app.render(BIG, Some(T0));
+        assert!(!screen(&rows).contains("pezate approve --dangerous"));
+    }
+}
+
+/// The help says how `no` differs from the command, and the too-small
+/// line says the screen comes back, in English and in Japanese.
+#[test]
+fn the_help_of_the_second_approval_and_the_too_small_line() {
+    use pezate_i18n::Lang;
+    assert_eq!(
+        t(Lang::En, HELP_APPROVE[6].1),
+        "In the dashboard, answering no to a step of the second approval only goes back. With pezate approve --dangerous, it rejects the whole plan."
+    );
+    assert_eq!(
+        t(Lang::Ja, HELP_APPROVE[6].1),
+        "\u{30c0}\u{30c3}\u{30b7}\u{30e5}\u{30dc}\u{30fc}\u{30c9}\u{3067}\u{306f}\u{3001}2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{306e}\u{624b}\u{9806}\u{306b}\u{300c}\u{3044}\u{3044}\u{3048}\u{300d}\u{3068}\u{7b54}\u{3048}\u{3066}\u{3082}\u{3001}\u{623b}\u{308b}\u{3060}\u{3051}\u{3067}\u{3059}\u{3002}pezate approve --dangerous \u{3067}\u{306f}\u{3001}\u{8a08}\u{753b}\u{5168}\u{4f53}\u{3092}\u{5374}\u{4e0b}\u{3057}\u{307e}\u{3059}\u{3002}"
+    );
+    assert!(!HELP_APPROVE
+        .iter()
+        .any(|(_, l)| l.contains("typed after you leave")));
+    assert_eq!(
+        TOO_SMALL,
+        "The terminal is too small: the live view needs at least 80x24. Make it larger and the screen comes back."
+    );
+    assert!(t(Lang::Ja, TOO_SMALL).ends_with(
+        "\u{5e83}\u{3052}\u{308b}\u{3068}\u{3001}\u{5143}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}"
+    ));
+    // The Japanese of the UX review of the dashboard's texts.
+    for (en, ja) in [
+        (h::UNIT_NEVER_RAN, "\u{4e00}\u{5ea6}\u{3082}\u{52d5}\u{3044}\u{3066}\u{3044}\u{307e}\u{305b}\u{3093}"),
+        (HEAD_LEVEL_NONE, "\u{4fdd}\u{8b77}\u{30ec}\u{30d9}\u{30eb}: \u{5206}\u{304b}\u{308a}\u{307e}\u{305b}\u{3093}\u{ff08}\u{5b9f}\u{884c}\u{5f79}\u{304b}\u{3089}\u{306e}\u{5831}\u{544a}\u{304c}\u{3042}\u{308a}\u{307e}\u{305b}\u{3093}\u{ff09}"),
+        (HELP_LINES[6].1, "  m  \u{30e1}\u{30cb}\u{30e5}\u{30fc}\u{ff08}\u{9078}\u{3093}\u{3060}\u{8a08}\u{753b}\u{3068}\u{3001}\u{3053}\u{306e}\u{30b5}\u{30fc}\u{30d0}\u{30fc}\u{306b}\u{5bfe}\u{3057}\u{3066}\u{3067}\u{304d}\u{308b}\u{64cd}\u{4f5c}\u{ff09}"),
+        (OPEN_SECOND, "2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}\u{3092}\u{5f85}\u{3063}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}\u{4e0b}\u{306e}\u{30b3}\u{30de}\u{30f3}\u{30c9}\u{306f}\u{3001}\u{5370}\u{306e}\u{4ed8}\u{3044}\u{305f}\u{30b9}\u{30c6}\u{30c3}\u{30d7}\u{3060}\u{3051}\u{3092} 1 \u{3064}\u{305a}\u{3064}\u{8868}\u{793a}\u{3057}\u{307e}\u{3059}\u{3002}1 \u{3064}\u{3067}\u{3082} yes \u{4ee5}\u{5916}\u{3067}\u{7b54}\u{3048}\u{308b}\u{3068}\u{3001}\u{8a08}\u{753b}\u{5168}\u{4f53}\u{304c}\u{5374}\u{4e0b}\u{3055}\u{308c}\u{307e}\u{3059}\u{3002}\u{9032}\u{3081}\u{308b}\u{306b}\u{306f}\u{3001}\u{3053}\u{306e}\u{753b}\u{9762}\u{3092}\u{51fa}\u{3066}\u{6b21}\u{3092}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}:"),
+    ] {
+        assert_eq!(t(Lang::Ja, en), ja, "{en}");
+    }
 }
 
 #[test]

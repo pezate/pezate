@@ -221,6 +221,15 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.ev_rollback", EV_ROLLBACK),
     ("dash.ev_rollback_refused", EV_ROLLBACK_REFUSED),
     ("dash.ev_kept", EV_KEPT),
+    // The second stage ([`super::second`]).
+    ("dash.second_shows_only", super::second::SHOWS_ONLY),
+    ("dash.keys_second", super::second::KEYS_SECOND),
+    ("dash.second_step_of", super::second::STEP_OF),
+    ("dash.second_step_ask", super::second::STEP_ASK),
+    ("dash.second_whole_ask", super::second::WHOLE_ASK),
+    ("dash.second_not_decided", super::second::NOT_DECIDED),
+    ("dash.second_same_key", super::second::SAME_KEY),
+    ("dash.ev_second", super::second::EV_SECOND),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -515,7 +524,7 @@ fn big(size: pezate_term::Size) -> bool {
     size.cols >= MIN_SIZE.cols && size.rows >= MIN_SIZE.rows
 }
 
-fn plan_title(plan_id: &str, lang: Lang) -> String {
+pub(super) fn plan_title(plan_id: &str, lang: Lang) -> String {
     pezate_i18n::subst(
         super::t(lang, super::T_PLAN),
         &[("plan_id", &ident(plan_id))],
@@ -523,12 +532,12 @@ fn plan_title(plan_id: &str, lang: Lang) -> String {
 }
 
 /// Split `text` into its lines.
-fn lines_of(text: &str) -> Vec<String> {
+pub(super) fn lines_of(text: &str) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
 
 /// Write each line of `text` in line form.
-fn write_lines<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
+pub(super) fn write_lines<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
     for line in text.lines() {
         lent.write_line(&Text::own(line))?;
     }
@@ -537,12 +546,12 @@ fn write_lines<D: Device>(lent: &mut Lent<D>, text: &str) -> io::Result<()> {
 
 /// The end of the line form, as an approval's
 /// ([`super::approve::BACK`]).
-fn finish<D: Device>(lent: Lent<D>, lang: Lang) -> io::Result<Term<D>> {
+pub(super) fn finish<D: Device>(lent: Lent<D>, lang: Lang) -> io::Result<Term<D>> {
     super::approve::finish(lent, lang)
 }
 
 /// Whether the error line `e` is the executor's refusal with `code`.
-fn refused_with(e: &str, code: &str) -> bool {
+pub(super) fn refused_with(e: &str, code: &str) -> bool {
     e.starts_with(&format!("executor refused: {code} ("))
 }
 
@@ -594,15 +603,17 @@ fn choose_reason<D: Device>(
 }
 
 /// How the reading ended.
-enum Read {
+pub(super) enum Read {
+    /// A key that goes back, or the end of input: nothing was read.
     Back,
+    /// `a` after the last line was shown.
     Go(ReadToEnd),
 }
 
 /// Page `review` on `term` until `a` after its last line was shown, or
 /// a key that goes back. What was typed before the end was shown is
 /// dropped.
-fn read_to_end<D: Device>(
+pub(super) fn read_to_end<D: Device>(
     term: &mut Term<D>,
     review: &Review,
     title: &str,
@@ -716,7 +727,7 @@ pub fn keep<D: Device, S: Signer>(
     signed(term, dec, a, plan_id, clock).map(|(term, out, _)| (term, out))
 }
 
-fn reopen(r: Reopen, lang: Lang) -> Outcome {
+pub(super) fn reopen(r: Reopen, lang: Lang) -> Outcome {
     Outcome::Notice(match r {
         Reopen::Changed => vec![t(lang, CHANGED).to_string()],
         Reopen::TooOld => vec![t(lang, TOO_OLD).to_string()],

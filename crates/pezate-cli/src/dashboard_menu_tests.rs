@@ -140,6 +140,30 @@ impl crate::dashboard::signed::Signer for Cmds {
     }
 }
 
+impl crate::dashboard::second::Seconder for Cmds {
+    type Second = ();
+
+    fn second_prepare(&mut self, plan_id: &str) -> Result<(), String> {
+        self.calls.push(format!("second_prepare {plan_id}"));
+        Err("not offered in this test".into())
+    }
+    fn second_parts<'a>(&self, _: &'a ()) -> &'a crate::dashboard::second::Parts {
+        panic!("no record")
+    }
+    fn second_still(&mut self, _: &()) -> Result<(), Reopen> {
+        panic!("no record")
+    }
+    fn second_too_old(&self, _: &()) -> bool {
+        panic!("no record")
+    }
+    fn second_can_ask(&mut self) -> Result<(), String> {
+        panic!("no question")
+    }
+    fn second_sign_send(&mut self, _: (), _: &CheckValue) -> Result<String, String> {
+        panic!("nothing is signed in these tests")
+    }
+}
+
 const ENTER: &[u8] = b"\r";
 const DOWN: &[u8] = b"\x1b[B";
 const BACK_TAB: &[u8] = b"\x1b[Z";
@@ -1233,4 +1257,91 @@ fn rollback_and_keep_start_only_from_the_menu() {
             "{c}: {a:?}"
         );
     }
+}
+
+/// `Second approval` is offered, with `Reject`, only for a plan the
+/// last read shows in `awaiting_second`; it is reached only by the Menu
+/// and Enter, and no other key starts it.
+#[test]
+fn second_approval_is_offered_only_for_a_plan_awaiting_it() {
+    let entries = |state: State| {
+        let mut app = menu_app(
+            status(vec![real_plan(ID_C, state, "1 package: curl")], &[]),
+            Lang::En,
+        );
+        if !matches!(state, State::Pending | State::AwaitingSecond) {
+            app.key(Key::Tab);
+        }
+        app.open_menu();
+        match &app.screen {
+            Screen::Menu(m) => m.items.clone(),
+            _ => panic!("no menu"),
+        }
+    };
+    assert_eq!(
+        entries(State::AwaitingSecond)[..3],
+        [Item::Second, Item::Reject, Item::Planner]
+    );
+    for s in [
+        State::Pending,
+        State::Approved,
+        State::Verifying,
+        State::Done,
+        State::NeedsAttention,
+        State::RollingBack,
+        State::Expired,
+    ] {
+        assert!(!entries(s).contains(&Item::Second), "{s:?}");
+    }
+    // Past its expiry, a plan in awaiting_second is shown expired: not
+    // offered.
+    let mut p = real_plan(ID_C, State::AwaitingSecond, "1 package: curl");
+    p.expires_at = Some("2020-01-01T00:00:00Z".to_string());
+    let mut app = menu_app(status(vec![p], &[]), Lang::En);
+    app.open_menu();
+    if let Screen::Menu(m) = &app.screen {
+        assert!(!m.items.contains(&Item::Second), "{:?}", m.items);
+    }
+    // Without the commands, not offered.
+    let p = menu::Chosen {
+        plan_id: ID_C.into(),
+        state: State::AwaitingSecond,
+        plan_hash: "sha256:x".into(),
+        keepable: false,
+        rolled_here: false,
+        stopped_here: false,
+    };
+    assert!(!menu::items(Some(&p), Some(false), false).contains(&Item::Second));
+    // In Japanese.
+    assert_eq!(
+        menu::t(Lang::Ja, menu::SECOND),
+        "2 \u{56de}\u{76ee}\u{306e}\u{627f}\u{8a8d}"
+    );
+    // Only the Menu and Enter reach it: keys on the panes and in the
+    // open plan do nothing, then m and Enter ask for its record once.
+    let s = status(
+        vec![real_plan(ID_C, State::AwaitingSecond, "1 package: curl")],
+        &[],
+    );
+    let mut steps = script(&[b"a", b"s", b"d", b"\r", b"a", b"x", b"q", b"m", ENTER]);
+    steps.extend(script(&[b"q", b"q"]));
+    let tty = Tty::new(BIG, steps);
+    let mut fake = Fake::one(s);
+    let mut cmds = Cmds::new();
+    go_with(&tty, &mut fake, &mut cmds, Lang::En);
+    assert_eq!(cmds.calls, [format!("second_prepare {ID_C}")]);
+    assert!(not_reads(&fake).is_empty(), "{:?}", fake.requests);
+    // Reject is offered for it too, through the rejection of the screen.
+    let s = status(
+        vec![real_plan(ID_C, State::AwaitingSecond, "1 package: curl")],
+        &[],
+    );
+    let mut steps = script(&[b"m"]);
+    steps.extend(key(DOWN));
+    steps.extend(script(&[ENTER, b"q", b"q"]));
+    let tty = Tty::new(BIG, steps);
+    let mut fake = Fake::one(s);
+    let mut cmds = Cmds::new();
+    go_with(&tty, &mut fake, &mut cmds, Lang::En);
+    assert_eq!(cmds.calls, [format!("still_listed {ID_C}")]);
 }

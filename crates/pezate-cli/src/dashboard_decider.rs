@@ -15,8 +15,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use pezate_cli::dashboard::approve::{Decider, Listed, Reopen, OPEN_FOR};
+use pezate_cli::dashboard::approve::{self, Decider, Listed, Reopen, OPEN_FOR};
 use pezate_cli::dashboard::menu::Commands;
+use pezate_cli::dashboard::second::{self, Seconder};
 use pezate_cli::dashboard::signed::{self, Kind, Parts, Sent, Signer};
 use pezate_cli::{screen, status};
 use pezate_ipc::{AdminRequest, ExecStatus, State};
@@ -28,6 +29,10 @@ use super::{check, Args, Prepared};
 /// can lack one, and the screen never has one).
 const NO_FINGERPRINT: &str =
     "the key's fingerprint cannot be shown here; approve with: pezate approve {plan}";
+
+/// The first line of a first approval the plan needs a second one for,
+/// on the screen.
+const APPROVED_STAGE1: &str = "Approved (stage 1).";
 
 /// The deciding part on the executor's admin socket.
 pub(super) struct Tui {
@@ -137,8 +142,16 @@ impl Decider for Tui {
     }
 
     fn still_listed(&mut self, plan_id: &str, plan_hash: &str) -> Result<(), Reopen> {
-        let listed = self.listed(plan_id)?;
-        if listed.plan_hash != plan_hash {
+        // A rejection of a plan that waits for its first or its second
+        // approval (the Menu offers `Reject` for both).
+        let s: ExecStatus =
+            super::call(&self.socket, &AdminRequest::Status {}).map_err(Reopen::Failed)?;
+        let p = status::find(&s, plan_id).map_err(|_| Reopen::Changed)?;
+        let waits = matches!(
+            status::shown_state(p, status::now()),
+            State::Pending | State::AwaitingSecond
+        );
+        if !waits || p.plan_hash != plan_hash {
             return Err(Reopen::Changed);
         }
         Ok(())
@@ -192,6 +205,11 @@ impl Decider for Tui {
         let (a, socket) = (&self.base, &self.socket);
         let sent = super::approve_sign_send(a, socket, p, drawn)
             .map_err(|e| super::refusal_advice(a, socket, e))?;
+        if sent.state == State::AwaitingSecond {
+            // The second approval is in the Menu, not a line to type; the
+            // result does not go on to it.
+            return Ok(format!("{APPROVED_STAGE1}\n{}\n", approve::NEEDS_SECOND));
+        }
         Ok(super::approve_report_text(&self.socket, &sent))
     }
 
@@ -418,5 +436,116 @@ impl Signer for Tui {
                     .map_err(|e| super::refusal_advice(a, socket, e))
             }
         }
+    }
+}
+
+/// What [`Seconder::second_prepare`] made ready: the key, the checked
+/// records of one `show_second` answer and what the screen shows of
+/// them. Used for one signature at most; nothing of it is written to a
+/// file.
+#[derive(Debug)]
+pub(super) struct Second {
+    plan_id: String,
+    key: PathBuf,
+    c: check::CheckedSecond,
+    parts: second::Parts,
+    opened: std::time::Instant,
+    opened_wall: std::time::SystemTime,
+}
+
+/// `pezate approve --dangerous` for the dashboard's Menu: the key of
+/// [`super::approval_key_with_fingerprint`], the answer of
+/// [`super::second_fetch`], the screens of each step of
+/// [`screen::second_step_screen`], the signature and request of
+/// [`super::second_sign`] and the result of [`super::second_report_text`].
+///
+/// The executor's answers do not say which key made the first approval,
+/// so [`second::Parts::first_signer`] is `None` here: the executor
+/// itself refuses the same key when the second approval needs another
+/// person (`second_signer_must_differ`).
+impl Seconder for Tui {
+    type Second = Second;
+
+    fn second_prepare(&mut self, plan_id: &str) -> Result<Second, String> {
+        let (key, fingerprint) = self.signed_key(plan_id, "approve --dangerous")?;
+        let c = super::second_fetch(&self.socket, plan_id)
+            .map_err(|e| super::refusal_advice(&self.base, &self.socket, e))?;
+        let (opened, opened_wall) = (std::time::Instant::now(), std::time::SystemTime::now());
+        let mut steps = Vec::with_capacity(c.steps.len());
+        for &i in &c.steps {
+            // As the command: a marked step the procedure does not have
+            // is never approved.
+            let text = screen::second_step_screen(&c, i).ok_or_else(|| {
+                super::stop(pezate_cli::Stop {
+                    code: "marked_step_missing",
+                })
+            })?;
+            steps.push((i, text));
+        }
+        let first_signer = None;
+        let parts = second::Parts {
+            not_reviewed: c.not_reviewed.as_deref().map(screen::not_reviewed_line),
+            steps,
+            check: record_check(&c.plan_hash, &c.second.approval_id)?,
+            confirm: screen::second_confirm_lines(plan_id, &c, first_signer, &key, &fingerprint),
+            first_signer: first_signer.map(str::to_string),
+            fingerprint,
+            not_after: c.first.not_after.clone(),
+        };
+        Ok(Second {
+            plan_id: plan_id.to_string(),
+            key,
+            c,
+            parts,
+            opened,
+            opened_wall,
+        })
+    }
+
+    fn second_parts<'a>(&self, a: &'a Second) -> &'a second::Parts {
+        &a.parts
+    }
+
+    fn second_still(&mut self, a: &Second) -> Result<(), Reopen> {
+        let s: ExecStatus =
+            super::call(&self.socket, &AdminRequest::Status {}).map_err(Reopen::Failed)?;
+        let p = status::find(&s, &a.plan_id).map_err(|_| Reopen::Changed)?;
+        if status::shown_state(p, status::now()) != State::AwaitingSecond
+            || p.plan_hash != a.c.plan_hash
+        {
+            return Err(Reopen::Changed);
+        }
+        Ok(())
+    }
+
+    fn second_too_old(&self, a: &Second) -> bool {
+        let wall = std::time::SystemTime::now()
+            .duration_since(a.opened_wall)
+            .unwrap_or(Duration::ZERO);
+        a.opened.elapsed() >= OPEN_FOR || wall >= OPEN_FOR
+    }
+
+    fn second_can_ask(&mut self) -> Result<(), String> {
+        if !super::question_terminal() {
+            return Err(super::E_SECOND_TERMINAL.into());
+        }
+        super::signing_terminal(&self.base)
+    }
+
+    fn second_sign_send(&mut self, a: Second, drawn: &CheckValue) -> Result<String, String> {
+        if a.parts.check != *drawn {
+            return Err(super::stop(pezate_cli::Stop {
+                code: super::REVIEW_DIFFERS,
+            }));
+        }
+        self.args_for(&a.plan_id);
+        let Second {
+            plan_id, key, c, ..
+        } = a;
+        let (args, socket) = (&self.base, &self.socket);
+        let req = super::second_sign(args, &key, &plan_id, &c)?;
+        let _: State =
+            super::call(socket, &req).map_err(|e| super::refusal_advice(args, socket, e))?;
+        Ok(super::second_report_text(socket, &c.proc.plan_id))
     }
 }

@@ -1037,13 +1037,7 @@ fn approve_dangerous(a: &Args, socket: &std::path::Path) -> Result<(), String> {
         return Err(E_SECOND_TERMINAL.into());
     }
     signing_terminal(a)?;
-    let shown: ShownSecond = call(
-        socket,
-        &AdminRequest::ShowSecond {
-            plan_id: id.clone(),
-        },
-    )?;
-    let c = check::stage2(&shown).map_err(stop)?;
+    let c = second_fetch(socket, &id)?;
     // The whole procedure first, when the auditor did not review it.
     let whole = match &c.not_reviewed {
         Some(reason) => {
@@ -1072,19 +1066,61 @@ fn approve_dangerous(a: &Args, socket: &std::path::Path) -> Result<(), String> {
         )?;
         return Err("declined; the procedure was rejected".into());
     }
-    key_has_passphrase(a, &key)?;
-    let sig = sign::sign(a.ssh_keygen(), &key, &c.second_bytes).map_err(stop)?;
-    let _: State = call(
+    let req = second_sign(a, &key, &id, &c)?;
+    let _: State = call(socket, &req)?;
+    print!("{}", second_report_text(socket, &c.proc.plan_id));
+    Ok(())
+}
+
+/// The first part of a second stage, for `pezate approve --dangerous`
+/// and the dashboard alike: one `show_second` for `id`, and the answer
+/// checked ([`check::stage2`]).
+fn second_fetch(socket: &std::path::Path, id: &str) -> Result<check::CheckedSecond, String> {
+    let shown: ShownSecond = call(
         socket,
-        &AdminRequest::ApproveDangerous {
-            plan_id: id,
-            plan_hash: c.plan_hash,
-            signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+        &AdminRequest::ShowSecond {
+            plan_id: id.to_string(),
         },
     )?;
-    println!("Approved (stage 2).");
-    print_run_result(socket, &c.proc.plan_id);
-    Ok(())
+    check::stage2(&shown).map_err(stop)
+}
+
+/// The signature of a second stage, for `pezate approve --dangerous` and
+/// the dashboard alike: the key's passphrase checked again right before
+/// it ([`key_has_passphrase`]), ssh-keygen signing the exact bytes of the
+/// checked stage-2 record (it asks for the passphrase on the terminal;
+/// pezate never reads it), and the one request for `id` that carries it.
+/// Nothing is sent here.
+fn second_sign(
+    a: &Args,
+    key: &std::path::Path,
+    id: &str,
+    c: &check::CheckedSecond,
+) -> Result<AdminRequest, String> {
+    key_has_passphrase(a, key)?;
+    let sig = sign::sign(a.ssh_keygen(), key, &c.second_bytes).map_err(stop)?;
+    Ok(AdminRequest::ApproveDangerous {
+        plan_id: id.to_string(),
+        plan_hash: c.plan_hash.clone(),
+        signature: String::from_utf8(sig).map_err(|_| "bad signature".to_string())?,
+    })
+}
+
+/// The line that says a second stage was taken
+/// ([`approve_dangerous`]).
+const APPROVED_STAGE2: &str = "Approved (stage 2).";
+
+/// The end of a second stage that the executor took: [`APPROVED_STAGE2`],
+/// then, when the plan's run has already ended in a rollback after a
+/// failure, what to do next ([`failed_rolled_back_note`]); each line
+/// with its line end.
+fn second_report_text(socket: &std::path::Path, id: &str) -> String {
+    let mut out = format!("{APPROVED_STAGE2}\n");
+    if let Some(t) = failed_rolled_back_note(socket, id) {
+        out.push_str(&t);
+        out.push('\n');
+    }
+    out
 }
 
 /// A manual rollback: fetch the record, check it, show the procedure, the
@@ -4326,6 +4362,189 @@ mod tests {
         assert!(t.take_calls().contains("-Y sign -n pezate-rollback/1"));
     }
 
+    /// A `show_second` answer for `plan_id` whose step 1 the auditor
+    /// marked, and whose stage-1 record (approval id `approval_id`) was
+    /// approved: built as the executor builds it; and the stage-2
+    /// record's bytes.
+    fn second_shown(plan_id: &str, approval_id: &str) -> (serde_json::Value, String) {
+        use pezate_approval::record;
+        use pezate_plan_model as plan;
+        let p: plan::Procedure = serde_json::from_value(serde_json::json!({
+            "schema": plan::SCHEMA,
+            "plan_id": plan_id,
+            "host_id": "0123456789abcdef0123456789abcdef",
+            "created_at": "2098-12-31T03:00:00Z",
+            "expires_at": "2099-01-01T03:00:00Z",
+            "inventory_hash": format!("sha256:{}", "a".repeat(64)),
+            "steps": [
+                {"op": "snapshot"},
+                {"op": "unit", "action": "restart", "name": "ssh.service"},
+            ],
+        }))
+        .unwrap();
+        let bytes = plan::canonical(&p).unwrap();
+        let audit = pezate_ipc::AuditResult {
+            outcome: pezate_ipc::AuditOutcome::Reviewed,
+            reason: None,
+            marks: vec![],
+            request_sha256: None,
+            answer_sha256: None,
+        };
+        let marks = pezate_exec::marks::Marks::new(&p, &[1], None);
+        let first = record::stage1(
+            &p,
+            approval_id,
+            None,
+            &marks.second_stage(),
+            pezate_exec::audit_seen(&audit),
+            pezate_exec::RestoreBackend::Snapper,
+        )
+        .unwrap();
+        let second = record::stage2(&first).unwrap();
+        let second = String::from_utf8(record::to_bytes(&second).unwrap()).unwrap();
+        let shown = serde_json::json!({
+            "format": "deb",
+            "plan": String::from_utf8(bytes.clone()).unwrap(),
+            "plan_hash": plan::hash_bytes(&bytes),
+            "resolution": null,
+            "stage1": String::from_utf8(record::to_bytes(&first).unwrap()).unwrap(),
+            "stage2": second,
+        });
+        (shown, second)
+    }
+
+    /// The second approval from the dashboard sends what `pezate approve
+    /// --dangerous` sends: the same `show_second`, then (after one
+    /// `status` that finds the plan in `awaiting_second` under the same
+    /// hash) the same `approve_dangerous` request, byte for byte, with
+    /// the signature ssh-keygen made over the same stage-2 record bytes
+    /// in the approval namespace, and the same `status` for the result.
+    #[test]
+    fn a_second_approval_from_the_dashboard_sends_the_bytes_of_pezate_approve_dangerous() {
+        use pezate_cli::dashboard::approve::Reopen;
+        use pezate_cli::dashboard::second::Seconder;
+        let t = KeyTree::new("dash-second");
+        t.add_good_key();
+        let keygen = signing_ssh_keygen(&t);
+        let (shown, record) = second_shown("pp-7", ID_A);
+        let hash = shown["plan_hash"].as_str().unwrap().to_string();
+        let approved = ok_answer(&serde_json::json!("approved"));
+        let after = status_answer("pp-7", &hash, "approved");
+        // The command line's functions, as `pezate approve --dangerous`
+        // calls them after every step was confirmed.
+        let cli = FakeExec::start(
+            &t.0,
+            "cli.sock",
+            vec![ok_answer(&shown), approved.clone(), after.clone()],
+        );
+        let a = approve_args(&t, "pp-7", &cli.sock, &keygen);
+        let key = super::approval_key(&a).unwrap();
+        let c = super::second_fetch(&cli.sock, "pp-7").unwrap();
+        assert_eq!(c.steps, [1]);
+        assert_eq!(c.second_bytes, record.as_bytes());
+        let req = super::second_sign(&a, &key, "pp-7", &c).unwrap();
+        let _: State = super::call(&cli.sock, &req).unwrap();
+        let cli_text = super::second_report_text(&cli.sock, "pp-7");
+        assert_eq!(cli_text, "Approved (stage 2).\n");
+        let cli_sums = take_sums(&t);
+        let cli_seen = cli.seen();
+        assert_eq!(
+            ops(&cli_seen),
+            ["show_second", "approve_dangerous", "status"]
+        );
+        // The dashboard's.
+        let dash = FakeExec::start(
+            &t.0,
+            "dash.sock",
+            vec![
+                ok_answer(&shown),
+                status_answer("pp-7", &hash, "pending"),
+                status_answer(
+                    "pp-7",
+                    &format!("sha256:{}", "c".repeat(64)),
+                    "awaiting_second",
+                ),
+                status_answer("pp-7", &hash, "awaiting_second"),
+                approved,
+                after,
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &dash.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, dash.sock.clone());
+        let act = d.second_prepare("pp-7").unwrap();
+        let p = d.second_parts(&act).clone();
+        assert_eq!(
+            p.check,
+            pezate_review::CheckValue::approval(&hash, ID_A).unwrap()
+        );
+        assert_eq!(p.not_reviewed, None);
+        assert_eq!(p.steps.len(), 1);
+        assert_eq!(p.steps[0].0, 1);
+        assert_eq!(
+            Some(p.steps[0].1.clone()),
+            pezate_cli::screen::second_step_screen(&c, 1)
+        );
+        assert_eq!(p.not_after, "2099-01-01T03:00:00Z");
+        assert_eq!(p.first_signer, None);
+        assert_eq!(p.fingerprint, good_key_fingerprint(&t));
+        assert!(
+            p.confirm.starts_with(&format!(
+                "Plan: pp-7\nplan_hash {hash} approval_id {ID_A}\nSignature: second approval of 1 marked steps (namespace pezate-approval/1)\nFirst approval signed by: not shown by the executor\nSigning key: "
+            )),
+            "{}",
+            p.confirm
+        );
+        assert!(
+            p.confirm.ends_with(&format!(
+                "\nKey fingerprint: {}\n",
+                good_key_fingerprint(&t)
+            )),
+            "{}",
+            p.confirm
+        );
+        // Not in awaiting_second, or under another hash: opened again.
+        assert_eq!(d.second_still(&act), Err(Reopen::Changed));
+        assert_eq!(d.second_still(&act), Err(Reopen::Changed));
+        assert_eq!(d.second_still(&act), Ok(()));
+        assert!(!d.second_too_old(&act));
+        // What was drawn must be this record: nothing signed or sent.
+        let other = pezate_review::CheckValue::approval(&hash, ID_B).unwrap();
+        t.take_calls();
+        let act_other = act;
+        assert!(d.second_sign_send(act_other, &other).is_err());
+        assert!(take_sums(&t).is_empty());
+        assert_eq!(
+            ops(&dash.seen()),
+            ["show_second", "status", "status", "status"]
+        );
+        // Again, then signed with the check value drawn.
+        let dash2 = FakeExec::start(
+            &t.0,
+            "dash2.sock",
+            vec![
+                ok_answer(&shown),
+                ok_answer(&serde_json::json!("approved")),
+                status_answer("pp-7", &hash, "approved"),
+            ],
+        );
+        let mut a = approve_args(&t, "pp-7", &dash2.sock, &keygen);
+        a.plan_id = None;
+        let mut d = super::dashboard_decider::Tui::with_args(a, dash2.sock.clone());
+        let act = d.second_prepare("pp-7").unwrap();
+        let said = d.second_sign_send(act, &p.check).unwrap();
+        assert_eq!(said, cli_text);
+        let dash_sums = take_sums(&t);
+        let dash_seen = dash2.seen();
+        // One signature each, over the same bytes: the stage-2 record's.
+        assert_eq!(cli_sums.len(), 1);
+        assert_eq!(dash_sums, cli_sums);
+        assert_eq!(dash_seen, cli_seen);
+        let calls = t.take_calls();
+        assert!(calls.contains("-Y sign -n pezate-approval/1"), "{calls}");
+        assert!(!calls.contains("pezate-rollback"), "{calls}");
+    }
+
     /// A keep from the dashboard sends what `pezate keep --reason` sends,
     /// byte for byte; before the question, one `status` must still say
     /// the plan may be kept.
@@ -4485,7 +4704,15 @@ mod tests {
         assert_eq!(d.still_pending(&p), Ok(None));
         t.take_calls();
         let said = d.sign_send(p, &drawn).unwrap();
-        assert!(said.contains("pp-7"), "{said}");
+        // The second approval is in the Menu: no line to type.
+        assert_eq!(
+            said,
+            format!(
+                "Approved (stage 1).\n{}\n",
+                pezate_cli::dashboard::approve::NEEDS_SECOND
+            )
+        );
+        assert!(!said.contains("--dangerous"), "{said}");
         assert!(t.take_calls().contains("-Y sign"));
         let seen = x.seen();
         assert_eq!(

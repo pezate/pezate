@@ -39,7 +39,9 @@
 //!
 //! For the plan chosen in the pane in use (Waiting for approval, or
 //! Apply and rollback), a plan waiting for its first approval has `Read
-//! in full` and `Reject` (the `a` and `x` of an open plan); a plan in
+//! in full` and `Reject` (the `a` and `x` of an open plan); a plan
+//! waiting for its second approval has `Second approval` (signed,
+//! [`super::second`]) and `Reject`; a plan in
 //! `verifying`, `done` or `needs_attention` has `Roll back this plan`,
 //! and one the last `status` says may be kept has `Keep it as it is`
 //! (both signed, [`super::signed`]); a plan being rolled back has no
@@ -76,6 +78,8 @@ pub const SERVER_HEAD: &str = "This server";
 pub const READ_IN_FULL: &str = "Read in full";
 /// Reject a plan waiting for its first approval.
 pub const REJECT: &str = "Reject";
+/// `pezate approve --dangerous <plan_id>`, from the Menu only.
+pub const SECOND: &str = "Second approval";
 /// `pezate rollback <plan_id>`, from the Menu only.
 pub const ROLLBACK: &str = "Roll back this plan";
 /// `pezate keep <plan_id>`, from the Menu only.
@@ -152,6 +156,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.menu_reject", REJECT),
     ("dash.menu_planner", PLANNER),
     ("dash.menu_rollback", ROLLBACK),
+    ("dash.menu_second", SECOND),
     ("dash.menu_keep", KEEP),
     ("dash.menu_pause", PAUSE),
     ("dash.menu_resume", RESUME),
@@ -242,8 +247,12 @@ impl Commands for super::approve::ReadOnly {
 pub enum Item {
     /// Read the chosen plan in full, to approve it (as `a`).
     ReadInFull,
-    /// Reject the chosen plan (as `x`).
+    /// Reject the chosen plan (as `x` for a plan that waits for its
+    /// first approval).
     Reject,
+    /// The second approval of the chosen plan
+    /// ([`super::second::second`]).
+    Second,
     /// Roll the chosen plan back ([`super::signed::rollback`]).
     Rollback,
     /// Keep the chosen plan as it is ([`super::signed::keep`]).
@@ -270,6 +279,7 @@ impl Item {
         match self {
             Item::ReadInFull => READ_IN_FULL,
             Item::Reject => REJECT,
+            Item::Second => SECOND,
             Item::Rollback => ROLLBACK,
             Item::Keep => KEEP,
             Item::Planner => PLANNER,
@@ -285,7 +295,12 @@ impl Item {
     fn of_plan(self) -> bool {
         matches!(
             self,
-            Item::ReadInFull | Item::Reject | Item::Rollback | Item::Keep | Item::Planner
+            Item::ReadInFull
+                | Item::Reject
+                | Item::Second
+                | Item::Rollback
+                | Item::Keep
+                | Item::Planner
         )
     }
 }
@@ -331,6 +346,9 @@ pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec
     if let (Some(p), true) = (plan, commands) {
         if p.state == State::Pending {
             out.extend([Item::ReadInFull, Item::Reject]);
+        }
+        if p.state == State::AwaitingSecond {
+            out.extend([Item::Second, Item::Reject]);
         }
         if super::signed::can_roll_back(p.state) && !p.rolled_here {
             out.push(Item::Rollback);

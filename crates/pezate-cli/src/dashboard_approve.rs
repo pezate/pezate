@@ -50,8 +50,9 @@
 //!
 //! # Reject
 //!
-//! `x` in an open plan or while paging: one `status`
-//! ([`Decider::still_listed`]: still pending, under the plan_hash it was
+//! `x` in an open plan or while paging, or `Reject` in the Menu (also
+//! for a plan that waits for its second approval): one `status`
+//! ([`Decider::still_listed`]: still waiting for an approval, under the plan_hash it was
 //! opened with; once the banner says the plan changed, no request and
 //! the plan has to be opened again), the terminal given back, the plan id and
 //! the question for the reason (one line, [`pezate_ipc::MAX_FIELD`]
@@ -119,6 +120,9 @@ pub const PLAN_LINE: &str = "Plan: {plan}";
 pub const NEW_PLAN: &str = "A new plan was listed while you were reading. Go back to see it.";
 /// The key line of an open plan that waits for its first approval.
 pub const KEYS_OPEN: &str = "a Read to approve  x Reject  q Back  ? Help";
+/// The result of a first approval that the plan now needs a second
+/// one for: not a line to type, as the second approval is in the Menu.
+pub const NEEDS_SECOND: &str = "This plan needs a second approval. Open it again from the list.";
 /// The event of an approval sent from this screen.
 pub const EV_APPROVED: &str = "approved on this screen";
 /// The event of a rejection sent from this screen.
@@ -148,6 +152,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.ev_rejected", EV_REJECTED),
     ("dash.not_approved", NOT_APPROVED),
     ("dash.rejected_done", REJECTED),
+    ("dash.needs_second", NEEDS_SECOND),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -204,8 +209,8 @@ pub trait Decider {
     /// summary as that answer lists it (for the lines to confirm on).
     fn still_pending(&mut self, p: &Self::Prepared) -> Result<Option<String>, Reopen>;
 
-    /// Before a rejection: whether the plan still waits for its first
-    /// approval under `plan_hash`, from one `status`.
+    /// Before a rejection: whether the plan still waits for its first or
+    /// its second approval under `plan_hash`, from one `status`.
     fn still_listed(&mut self, plan_id: &str, plan_hash: &str) -> Result<(), Reopen>;
 
     /// While the plan is read: the plans one `status` lists, for the
@@ -662,7 +667,7 @@ fn confirm_and_sign<D: Device, A: Decider>(
                 Ok(c) if c.question() == QuestionKind::ApproveStage1 => {
                     match dec.sign_send(p, c.check()) {
                         Ok(report) => {
-                            write_lines(&mut lent, &report)?;
+                            write_lines(&mut lent, &report_in(&report, lang))?;
                             event = Some(EV_APPROVED);
                         }
                         Err(e) => write_lines(&mut lent, &e)?,
@@ -673,6 +678,21 @@ fn confirm_and_sign<D: Device, A: Decider>(
         }
     }
     Ok((finish(lent, lang)?, Outcome::Done { event }))
+}
+
+/// The result lines of [`Decider::sign_send`] with [`NEEDS_SECOND`] in
+/// `lang`; the other lines are those of `pezate approve`, as they are.
+fn report_in(report: &str, lang: Lang) -> String {
+    let mut out = String::new();
+    for l in report.lines() {
+        out.push_str(if l == NEEDS_SECOND {
+            t(lang, NEEDS_SECOND)
+        } else {
+            l
+        });
+        out.push('\n');
+    }
+    out
 }
 
 fn reopen(r: Reopen, lang: Lang) -> Outcome {
