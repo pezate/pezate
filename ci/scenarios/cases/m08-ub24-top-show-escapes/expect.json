@@ -13,6 +13,7 @@
       "paths_present": [
         "show-text:no-raw-unsafe",
         "show-text:long-line-whole",
+        "show-text:long-line-fits",
         "show-text:escape:001B",
         "show-text:escape:000D",
         "show-text:escape:0007",
@@ -28,7 +29,8 @@
       ],
       "paths_absent": [
         "show-text:raw-unsafe:*",
-        "show-text:not-utf8"
+        "show-text:not-utf8",
+        "show-text:long-line-too-wide=*"
       ]
     },
     "after_run": {

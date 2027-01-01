@@ -13798,8 +13798,20 @@ phase_again() {
 #   show-text:raw-unsafe:<HEX>       one that is (each distinct one)
 #   show-text:not-utf8               the text is not UTF-8
 #   show-text:escape:<HEX>           the visible escape \u{<HEX>} is there
-#   show-text:long-line-whole        one line holds both LONGSTART and
-#                                    LONGEND (nothing cut from it)
+#   show-text:long-line-whole        the explanation's long line is
+#                                    there whole: pezate wraps it to the
+#                                    width (AI_WIDTH, 80 off a terminal)
+#                                    and every wrapped line starts with
+#                                    "AI> ", so the run of lines from the
+#                                    one that starts "AI> LONGSTART-" to
+#                                    the first that ends "-LONGEND", each
+#                                    "AI> " taken off and joined, is
+#                                    LONGSTART-, LONG_LINE_LEN "x" and
+#                                    -LONGEND, with nothing cut or added
+#   show-text:long-line-wrapped=<n>  how many lines that run takes
+#   show-text:long-line-fits         no line of that run is wider than
+#                                    AI_WIDTH columns
+#   show-text:long-line-too-wide=<n> the widest one when one is
 #   show-text:longest-line=<n>       in characters
 phase_show_text() {
     [ ! -e "$OUT/submit-refused" ] || return 0
@@ -13812,9 +13824,12 @@ phase_show_text() {
         fi
         infra "pezate show failed"
     fi
-    python3 -I - "$OUT/show.txt" <<'PY' > "$OUT/show-text-marks.txt" || infra "cannot read show.txt"
+    # pezate show writes to a file here, not a terminal: the AI's text is
+    # wrapped to pezate-render's FRAME_WIDTH_DEFAULT.
+    python3 -I - "$OUT/show.txt" "$(long_line | wc -c)" 80 <<'PY' > "$OUT/show-text-marks.txt" || infra "cannot read show.txt"
 import re, sys
 raw = open(sys.argv[1], "rb").read()
+long_len, ai_width = int(sys.argv[2]), int(sys.argv[3])
 out = []
 try:
     text = raw.decode("utf-8")
@@ -13832,8 +13847,25 @@ bad = sorted({"%04X" % ord(c) for c in text if unsafe(c)})
 out += ["show-text:raw-unsafe:" + h for h in bad] or ["show-text:no-raw-unsafe"]
 out += ["show-text:escape:" + h for h in sorted(set(re.findall(r"\\u\{([0-9A-F]{4,6})\}", text)))]
 lines = text.split("\n")
-if any("LONGSTART" in l and "LONGEND" in l for l in lines):
-    out.append("show-text:long-line-whole")
+prefix = "AI> "
+start = next((i for i, l in enumerate(lines) if l.startswith(prefix + "LONGSTART-")), None)
+if start is not None:
+    run = []
+    for l in lines[start:]:
+        if not l.startswith(prefix):
+            break
+        run.append(l)
+        if l.endswith("-LONGEND"):
+            break
+    joined = "".join(l[len(prefix):] for l in run)
+    if run[-1].endswith("-LONGEND") and joined == "LONGSTART-" + "x" * long_len + "-LONGEND":
+        out.append("show-text:long-line-whole")
+    out.append("show-text:long-line-wrapped=%d" % len(run))
+    widest = max(len(l) for l in run)
+    if widest <= ai_width:
+        out.append("show-text:long-line-fits")
+    else:
+        out.append("show-text:long-line-too-wide=%d" % widest)
 out.append("show-text:longest-line=%d" % max(len(l) for l in lines))
 print("\n".join(out))
 PY

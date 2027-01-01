@@ -1956,7 +1956,12 @@ as JSON `\u` escapes, and the long line is made in the VM
   `show-text:no-raw-unsafe` (or `show-text:raw-unsafe:<HEX>` for each
   character the renderer must escape that is there as it is),
   `show-text:escape:<HEX>` for each visible escape `\u{<HEX>}`,
-  `show-text:long-line-whole` and `show-text:longest-line=<n>`.
+  `show-text:long-line-whole` (the long line, which pezate wraps to 80
+  columns off a terminal with `AI> ` at the start of every wrapped line,
+  is there whole once each `AI> ` is taken off and the lines are joined),
+  `show-text:long-line-wrapped=<n>`, `show-text:long-line-fits` (no
+  wrapped line wider than 80 columns; `show-text:long-line-too-wide=<n>`
+  otherwise) and `show-text:longest-line=<n>`.
 - `snap-extra` (approved while paused, before `resume`) makes one more
   snapper snapshot as `pezate-exec`, labelled for `EXTRA_SNAPSHOT_PLAN`
   (another plan id): newer than the approval, older than the plan's own

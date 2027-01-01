@@ -73,7 +73,17 @@ OUTSIDER = os.environ.get("PEZATE_DASHBOARD_OUTSIDER", "")
 PANES = ("Server", "Flow", "Waiting for approval (", "Apply and rollback",
          "Recent events (seen by this screen)")
 KEYS_MAIN = "q Quit  r Refresh  Enter Open  Tab Next pane  ? Help"
-NARROW_LINE = "The live view needs a terminal of at least 80x24."
+# The first and last line of the line form on a terminal under 80x24:
+# with the size the terminal reports, or the text for a terminal that
+# reports none (0x0).
+SMALL_LINE = ("The terminal is {cols} columns by {rows} rows; the live view needs "
+              "at least 80 by 24. Make the window or pane larger and run pezate "
+              "dashboard again.")
+NO_SIZE_LINE = ("The terminal did not report its size; the live view needs at least "
+                "80 columns by 24 rows. Run stty cols 80 rows 24 (or your real size), "
+                "then pezate dashboard again.")
+# What both texts say.
+SMALL_NEEDS = "the live view needs at least 80"
 TOO_SMALL = "The terminal is too small: the live view needs at least 80x24."
 # What fits on one line of a 60-column terminal.
 TOO_SMALL_START = "The terminal is too small"
@@ -554,10 +564,31 @@ class Dashboard(unittest.TestCase):
             self.assertNotIn(ALT_ON, p.out, (cols, rows))
             self.assertNotIn(KEYS_MAIN.encode(), p.out)
             lines = [x for x in p.out.decode("utf-8").splitlines() if x.strip()]
-            self.assertEqual(lines[-1], NARROW_LINE, (cols, rows))
+            want = SMALL_LINE.format(cols=cols, rows=rows)
+            # First, so the reason comes first; last, so it is still on the
+            # screen after a long state; and only there.
+            self.assertEqual(lines[0], want, (cols, rows))
+            self.assertEqual(lines[-1], want, (cols, rows))
+            self.assertEqual(lines.count(want), 2, (cols, rows))
+            self.assertNotIn(NO_SIZE_LINE, lines, (cols, rows))
             p.screen(final=True)
             self.assertEqual(p.after(), p.before)
             p.close()
+
+    def test_a_terminal_without_a_size_gets_the_stty_line(self):
+        # 0x0: the terminal did not set its size. The screen is not
+        # replayed (it has no cells); the bytes are read as lines.
+        p = self.start(cols=0, rows=0)
+        self.assertEqual(p.wait_exit(), self.status_exit)
+        self.assertNotIn(ALT_ON, p.out)
+        self.assertNotIn(KEYS_MAIN.encode(), p.out)
+        lines = [x for x in p.out.decode("utf-8").splitlines() if x.strip()]
+        self.assertEqual(lines[0], NO_SIZE_LINE)
+        self.assertEqual(lines[-1], NO_SIZE_LINE)
+        self.assertEqual(lines.count(NO_SIZE_LINE), 2)
+        self.assertFalse([x for x in lines if x.startswith("The terminal is ")], lines)
+        self.assertEqual(p.after(), p.before)
+        p.close()
 
     def test_plain_prints_the_line_form_once_on_a_terminal(self):
         ids = waiting_ids(ADMIN)
@@ -566,7 +597,7 @@ class Dashboard(unittest.TestCase):
             self.assertEqual(p.wait_exit(), self.status_exit, (args, env))
             self.assertNotIn(b"\x1b", p.out, (args, env))
             text = p.out.decode("utf-8")
-            self.assertNotIn(NARROW_LINE, text)
+            self.assertNotIn(SMALL_NEEDS, text, (args, env))
             self.assertNotIn(KEYS_MAIN, text)
             if ids:
                 self.assertIn(L_TYPE, text)
