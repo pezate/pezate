@@ -1406,9 +1406,9 @@ fn the_back_and_stop_texts_are_exact() {
     );
     assert_eq!(
         t::HELP_BACK,
-        "Esc goes back one screen and keeps your answers. After the facts were sent, you can go \
-         back up to 3 times; each time the AI service's answer is dropped and the facts must be \
-         sent again."
+        "Esc goes back one screen and keeps your answers. After the facts were sent, going back \
+         drops the AI service's answer, and the facts must be sent again. They can be sent again \
+         up to 3 times in one setup, also counting a new try after a refused API key."
     );
     assert_eq!(
         t::KEYS_CHECKS,
@@ -1441,7 +1441,7 @@ fn the_back_and_stop_texts_are_exact() {
     );
     assert_eq!(
         ja(t::HELP_BACK),
-        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306b}\u{623b}\u{308c}\u{308b}\u{306e}\u{306f} 3 \u{56de}\u{307e}\u{3067}\u{3067}\u{3001}\u{623b}\u{308b}\u{305f}\u{3073}\u{306b} AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6d88}\u{3048}\u{3001}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308b}\u{3053}\u{3068}\u{306b}\u{306a}\u{308a}\u{307e}\u{3059}\u{3002}"
+        "Esc \u{3067}1\u{3064}\u{524d}\u{306e}\u{753b}\u{9762}\u{306b}\u{623b}\u{308a}\u{307e}\u{3059}\u{3002}\u{7b54}\u{3048}\u{306f}\u{6b8b}\u{308a}\u{307e}\u{3059}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{3063}\u{305f}\u{5f8c}\u{306b}\u{623b}\u{308b}\u{3068}\u{3001}AI \u{306e}\u{30b5}\u{30fc}\u{30d3}\u{30b9}\u{306e}\u{7b54}\u{3048}\u{306f}\u{6d88}\u{3048}\u{3001}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308b}\u{3053}\u{3068}\u{306b}\u{306a}\u{308a}\u{307e}\u{3059}\u{3002}\u{9001}\u{308a}\u{76f4}\u{305b}\u{308b}\u{306e}\u{306f}\u{3001}API \u{30ad}\u{30fc}\u{304c}\u{65ad}\u{3089}\u{308c}\u{3066}\u{3084}\u{308a}\u{76f4}\u{3059}\u{5206}\u{3082}\u{542b}\u{3081}\u{3066}\u{3001}1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067} 3 \u{56de}\u{307e}\u{3067}\u{3067}\u{3059}\u{3002}"
     );
     assert_eq!(
         ja(t::KEYS_CHECKS),

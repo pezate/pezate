@@ -562,8 +562,9 @@ pub enum AfterSend {
     /// ([`AiLink::can_renew`]): going back stays possible and drops
     /// the AI's answer ([`t::CONSENT_BACK_AGAIN`]).
     BackAgain,
-    /// The person went back [`crate::AI_RENEW_MAX`] times, the most
-    /// one setup allows: no way back this time
+    /// The facts were sent again [`crate::AI_RENEW_MAX`] times, the
+    /// most one setup allows (after going back or a refused key): no
+    /// way back this time
     /// ([`t::CONSENT_NO_BACK_USED`]).
     BackUsed,
 }
@@ -1198,6 +1199,14 @@ struct ToSend<'a> {
 }
 
 impl Given {
+    /// Forget that the AI service refused the key: the service or the
+    /// endpoint changed, and nothing was sent to the new one yet, so its
+    /// key's page and its consent page are the first-time ones.
+    fn forget_refusal(&mut self) {
+        self.key_refused = None;
+        self.refused_sent = false;
+    }
+
     fn to_send(&self) -> Option<ToSend<'_>> {
         match (&self.endpoint, &self.key, &self.model) {
             (Some((endpoint, _)), Some(key), Some(model)) => Some(ToSend {
@@ -1295,6 +1304,9 @@ fn ask_before_sending(
                         g.key_erased = false;
                         g.endpoint = None;
                         g.model = None;
+                        // Nothing was sent to it yet: its pages are the
+                        // first ones, without a word of a refusal.
+                        g.forget_refusal();
                     }
                     g.service = Some(s);
                     if let Some(e) = fixed_endpoint(ui, lang, s)? {
@@ -1321,6 +1333,10 @@ fn ask_before_sending(
                         // The key was typed for the endpoint before.
                         g.key = None;
                         g.key_erased = true;
+                    }
+                    if !same {
+                        // Another endpoint: nothing was sent to it yet.
+                        g.forget_refusal();
                     }
                     g.endpoint = Some((e, h));
                     blank(ui).map_err(c)?;
@@ -1531,11 +1547,12 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
         tries: [0; 7],
     };
     let mut resume = None;
-    // How many times the person went back from the page of the
-    // changes.
-    let mut gone_back = 0usize;
+    // How many new AI parts were started, for either reason: going
+    // back from the page of the changes or a refused key. Both count
+    // toward the launcher's limit, so both use up the way back.
+    let mut renewed = 0usize;
     loop {
-        let used = ui.full() && gone_back >= crate::AI_RENEW_MAX;
+        let used = ui.full() && renewed >= crate::AI_RENEW_MAX;
         let after = if ui.full() && ai.can_renew() {
             AfterSend::BackAgain
         } else if used {
@@ -1561,6 +1578,7 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
                 drop(asked.given.key.take());
                 asked.given.key_erased = false;
                 renew_ai(ui, lang, ai)?;
+                renewed += 1;
                 asked.given.key_refused = Some(status);
                 resume = Some(Page::Key);
                 continue;
@@ -1587,8 +1605,8 @@ fn dialogue(start: &Start, ui: &mut dyn Ui, ai: &mut dyn AiLink) -> Step<Outcome
                 // The socket to this AI part is closed before the
                 // launcher starts a new one; that takes a while, and
                 // the page says so meanwhile.
-                gone_back += 1;
                 renew_ai(ui, lang, ai)?;
+                renewed += 1;
                 asked.given.answer_dropped = true;
                 resume = Some(Page::Consent);
             }
@@ -1748,8 +1766,9 @@ struct After<'a> {
     facts: &'a Facts,
     /// Esc goes back from the page of the changes.
     back: bool,
-    /// The person went back [`crate::AI_RENEW_MAX`] times: the page
-    /// of the changes says why there is no way back
+    /// The facts were sent again [`crate::AI_RENEW_MAX`] times (after
+    /// going back or a refused key): the page of the changes says why
+    /// there is no way back
     /// ([`t::NO_BACK_LEFT_LINE`]).
     used: bool,
 }

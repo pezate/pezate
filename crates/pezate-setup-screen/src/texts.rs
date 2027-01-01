@@ -68,8 +68,9 @@ pub const HELP_STOP: &str = "Ctrl-C stops the setup after one question; nothing 
 
 /// The help: going back.
 pub const HELP_BACK: &str = "Esc goes back one screen and keeps your answers. After the facts \
-     were sent, you can go back up to 3 times; each time the AI service's answer is dropped and \
-     the facts must be sent again.";
+     were sent, going back drops the AI service's answer, and the facts must be sent again. They \
+     can be sent again up to 3 times in one setup, also counting a new try after a refused API \
+     key.";
 
 /// The help: what is typed and pasted.
 pub const HELP_SECRET: &str = "The API key itself is never shown: each character appears as *. \

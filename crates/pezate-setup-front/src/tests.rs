@@ -5582,13 +5582,13 @@ mod pages {
             ),
             (
                 t::CONSENT_NO_BACK_USED,
-                "You have gone back 3 times, the most one setup allows. After you choose Send this time, you cannot go back.",
-                "1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067}\u{623b}\u{308c}\u{308b} 3 \u{56de}\u{3092}\u{4f7f}\u{3044}\u{307e}\u{3057}\u{305f}\u{3002}\u{4eca}\u{56de}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3093}\u{3060}\u{5f8c}\u{306f}\u{3001}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}",
+                "The facts can be sent again 3 times in one setup, and this is the third. After you choose Send, you cannot go back.",
+                "\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{308a}\u{76f4}\u{305b}\u{308b}\u{306e}\u{306f} 1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067} 3 \u{56de}\u{307e}\u{3067}\u{3067}\u{3001}\u{4eca}\u{56de}\u{304c} 3 \u{56de}\u{76ee}\u{3067}\u{3059}\u{3002}\u{300c}\u{9001}\u{308b}\u{300d}\u{3092}\u{9078}\u{3093}\u{3060}\u{5f8c}\u{306f}\u{3001}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}",
             ),
             (
                 t::NO_BACK_LEFT_LINE,
-                "You cannot go back from here: 3 times is the most one setup allows, because each time the facts are sent again. To change an earlier answer, press Ctrl-C to stop (nothing is written), then run pezate setup again.",
-                "\u{3053}\u{3053}\u{304b}\u{3089}\u{306f}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}\u{623b}\u{308b}\u{305f}\u{3073}\u{306b}\u{4e8b}\u{5b9f}\u{3092}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{9001}\u{308b}\u{305f}\u{3081}\u{3001}1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067} 3 \u{56de}\u{307e}\u{3067}\u{306b}\u{3057}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}\u{524d}\u{306e}\u{7b54}\u{3048}\u{3092}\u{5909}\u{3048}\u{308b}\u{306b}\u{306f}\u{3001}Ctrl-C \u{3067}\u{3084}\u{3081}\u{3066}\u{ff08}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093}\u{ff09}\u{3001}\u{3082}\u{3046}\u{4e00}\u{5ea6} pezate setup \u{3092}\u{5b9f}\u{884c}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
+                "You cannot go back from here: the facts can be sent again 3 times in one setup, and all 3 are used. To change an earlier answer, press Ctrl-C to stop (nothing is written), then run pezate setup again.",
+                "\u{3053}\u{3053}\u{304b}\u{3089}\u{306f}\u{623b}\u{308c}\u{307e}\u{305b}\u{3093}\u{3002}\u{4e8b}\u{5b9f}\u{3092}\u{9001}\u{308a}\u{76f4}\u{305b}\u{308b}\u{306e}\u{306f} 1 \u{56de}\u{306e}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3067} 3 \u{56de}\u{307e}\u{3067}\u{3067}\u{3001}3 \u{56de}\u{3068}\u{3082}\u{4f7f}\u{3044}\u{307e}\u{3057}\u{305f}\u{3002}\u{524d}\u{306e}\u{7b54}\u{3048}\u{3092}\u{5909}\u{3048}\u{308b}\u{306b}\u{306f}\u{3001}Ctrl-C \u{3067}\u{3084}\u{3081}\u{3066}\u{ff08}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093}\u{ff09}\u{3001}\u{3082}\u{3046}\u{4e00}\u{5ea6} pezate setup \u{3092}\u{5b9f}\u{884c}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}",
             ),
             (
                 t::BACK_QUESTION,
@@ -5983,6 +5983,200 @@ mod pages {
         let o = flow::run(&start(Language::En, None), &mut term, &mut ai);
         assert_eq!(detail(&o).1, "ai=ai_unauthorized status=401");
         assert!(ai.rounds.is_empty());
+    }
+
+    /// After a refusal, another service or another endpoint: nothing
+    /// was sent to it yet, so its key's page and its consent page are
+    /// the first-time ones (no word of the refusal, nor of the facts
+    /// sent once). The same service picked again keeps the refusal.
+    #[test]
+    fn another_service_or_endpoint_after_a_refusal_starts_afresh() {
+        let later: &[(&[u8; 4], &[u8])] = &[(&frame::AI_PROPOSAL, PROPOSAL.as_bytes())];
+        let refused = t::fill(Lang::En, t::KEY_REFUSED_LINE, &[("status", "401")]);
+        let first_time = |r: &Ran| {
+            let all = r.term.borrow().plain();
+            let after = &all[all.find(t::RENEW_STARTING_LINE).unwrap()..];
+            // The pages after the refusal's key page (drawn again for
+            // each key pressed there, until Esc).
+            let later = &after[after.rfind("Type the API key again").unwrap() + 1..];
+            let later = &later[later.find("pezate setup").unwrap()..];
+            for text in [
+                refused.as_str(),
+                t::KEY_AGAIN_PROMPT,
+                t::CONSENT_AFTER_REFUSED,
+            ] {
+                assert!(!bare(later).contains(&bare(text)), "{text}: {later}");
+            }
+            let consent = last_page_with(&all, "Do not send");
+            assert!(
+                bare(&consent).contains(&bare(t::CONSENT_BACK_AGAIN)),
+                "{consent}"
+            );
+        };
+        // Another service (Anthropic, one above the one before).
+        let service = vec![esc(), esc(), ty(key::END), ty(key::UP), ty(key::ENTER)];
+        let script = [
+            to_consent(),
+            send(),
+            service,
+            field(NEW_KEY),
+            after_new_key(),
+        ]
+        .concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        bundle_of(&r.outcome);
+        first_time(&r);
+        assert_eq!(
+            sent_of(&r.ai.sent, frame::AI_ENDPOINT),
+            [crate::ANTHROPIC_ENDPOINT.as_bytes()]
+        );
+        assert_eq!(sent_of(&r.ai.sent, frame::AI_KEY), [NEW_KEY.as_bytes()]);
+        // Another endpoint only.
+        let endpoint = vec![esc(), ty(key::BACKSPACE), ty(b"2"), ty(key::ENTER)];
+        let script = [
+            to_consent(),
+            send(),
+            endpoint,
+            field(NEW_KEY),
+            after_new_key(),
+        ]
+        .concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        bundle_of(&r.outcome);
+        first_time(&r);
+        let mut changed = ENDPOINT[..ENDPOINT.len() - 1].to_string();
+        changed.push('2');
+        assert_eq!(
+            sent_of(&r.ai.sent, frame::AI_ENDPOINT),
+            [changed.as_bytes()]
+        );
+        // The same service picked again: still the refusal's pages.
+        let same = vec![esc(), esc(), ty(key::END), ty(key::ENTER)];
+        let script = [
+            to_consent(),
+            send(),
+            same,
+            vec![ty(key::ENTER)],
+            field(NEW_KEY),
+            after_new_key(),
+        ]
+        .concat();
+        let r = run_renewing(refusing(REFUSED_401, 3, later), script);
+        bundle_of(&r.outcome);
+        let all = r.term.borrow().plain();
+        // After the service's page (the last one that lists the
+        // services), the key's page still says why the key is asked.
+        let page = &all[all.rfind("Anthropic (Claude)").unwrap()..];
+        assert!(bare(page).contains(&bare(&refused)), "{page}");
+        assert!(bare(page).contains(&bare(t::KEY_AGAIN_PROMPT)), "{page}");
+        // And the consent page that follows says the facts were sent.
+        assert!(
+            bare(page).contains(&bare(t::CONSENT_AFTER_REFUSED)),
+            "{page}"
+        );
+    }
+
+    /// The way back is used up by new AI parts for either reason: a
+    /// refused key and going back from the page of the changes count
+    /// together. Once 3 are used, the consent page and the page of the
+    /// changes say why there is no way back; before, neither does.
+    #[test]
+    fn refusals_and_times_back_use_up_the_way_back_together() {
+        let max = crate::AI_RENEW_MAX;
+        let proposal: (&[u8; 4], &[u8]) = (&frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+        let refusal: (&[u8; 4], &[u8]) = (&frame::AI_REFUSED, REFUSED_401);
+        let retype = || {
+            [
+                field(NEW_KEY),
+                vec![ty(key::END), ty(key::ENTER)],
+                vec![ty(key::END), ty(key::ENTER)],
+            ]
+            .concat()
+        };
+        // One refusal, then back twice; then two refusals, then back
+        // once. The first AI part refuses the key in both.
+        // The answers of the new AI parts, and the steps.
+        type Case<'a> = (Vec<(&'a [u8; 4], &'a [u8])>, Vec<Step>);
+        let cases: [Case; 2] = [
+            (
+                vec![proposal, proposal, proposal],
+                [
+                    to_consent(),
+                    send(),
+                    retype(),
+                    send(),
+                    back_out(),
+                    send(),
+                    back_out(),
+                ]
+                .concat(),
+            ),
+            (
+                vec![refusal, proposal, proposal],
+                [
+                    to_consent(),
+                    send(),
+                    retype(),
+                    send(),
+                    retype(),
+                    send(),
+                    back_out(),
+                ]
+                .concat(),
+            ),
+        ];
+        for (later, script) in cases {
+            let script = [script, send(), vec![esc(), ty(key::ENTER)], take_all()].concat();
+            let r = run_renewing(refusing(REFUSED_401, max, &later), script);
+            bundle_of(&r.outcome);
+            assert_eq!(r.ai.rounds.len(), max);
+            assert_eq!(r.ai.renews, 0);
+            let all = r.term.borrow().plain();
+            let consent = last_page_with(&all, "Do not send");
+            assert!(
+                bare(&consent).contains(&bare(t::CONSENT_NO_BACK_USED)),
+                "{consent}"
+            );
+            assert!(
+                !bare(&consent).contains(&bare(t::CONSENT_BACK_AGAIN)),
+                "{consent}"
+            );
+            let at = all.rfind("Do not send").unwrap();
+            let changes = &all[at..];
+            let changes = &changes[changes
+                .find("You cannot go back from here")
+                .unwrap_or_else(|| panic!("{changes}"))..];
+            assert!(
+                bare(changes).starts_with(&bare(t::NO_BACK_LEFT_LINE)),
+                "{changes}"
+            );
+            assert!(!changes.contains(st::KEYS_CHECKS_BACK), "{changes}");
+            assert!(changes.contains(st::STOP_QUESTION), "{changes}");
+            // Before the third new AI part, neither line.
+            let before = &all[..all.rfind(t::RENEW_STARTING_LINE).unwrap()];
+            for text in [t::CONSENT_NO_BACK_USED, t::NO_BACK_LEFT_LINE] {
+                assert!(!bare(before).contains(&bare(text)), "{text}");
+            }
+        }
+        // Two new AI parts only: the way back stays, and neither line
+        // shows.
+        let later = [proposal, proposal];
+        let script = [
+            to_consent(),
+            send(),
+            retype(),
+            send(),
+            back_out(),
+            send(),
+            take_all(),
+        ]
+        .concat();
+        let r = run_renewing(refusing(REFUSED_401, max, &later), script);
+        bundle_of(&r.outcome);
+        let all = r.term.borrow().plain();
+        for text in [t::CONSENT_NO_BACK_USED, t::NO_BACK_LEFT_LINE] {
+            assert!(!bare(&all).contains(&bare(text)), "{text}");
+        }
     }
 
     /// The texts of a refused key, in English and in Japanese; the other

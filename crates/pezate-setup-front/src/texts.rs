@@ -334,17 +334,19 @@ pub const ANSWER_DROPPED_LINE: &str = "You went back, so the AI service's answer
 pub const RENEW_FAILED_LINE: &str =
     "A new AI part could not be started, so the setup stops here. Nothing was written.";
 
-/// Under [`CONSENT_SEND`] on the pages once the person went back
-/// [`crate::AI_RENEW_MAX`] times (in place of [`CONSENT_NO_BACK`]):
-/// this time there is no way back after Send.
-pub const CONSENT_NO_BACK_USED: &str = "You have gone back 3 times, the most one setup allows. \
-     After you choose Send this time, you cannot go back.";
+/// Under [`CONSENT_SEND`] on the pages once the facts were sent again
+/// [`crate::AI_RENEW_MAX`] times, whether after going back or after a
+/// refused key (in place of [`CONSENT_NO_BACK`]): this time there is no
+/// way back after Send.
+pub const CONSENT_NO_BACK_USED: &str = "The facts can be sent again 3 times in one setup, and \
+     this is the third. After you choose Send, you cannot go back.";
 
-/// On the page of the changes once the person went back
-/// [`crate::AI_RENEW_MAX`] times: why its key line has no `Esc Back`.
-pub const NO_BACK_LEFT_LINE: &str = "You cannot go back from here: 3 times is the most one setup \
-     allows, because each time the facts are sent again. To change an earlier answer, press \
-     Ctrl-C to stop (nothing is written), then run pezate setup again.";
+/// On the page of the changes once the facts were sent again
+/// [`crate::AI_RENEW_MAX`] times, for either reason: why its key line
+/// has no `Esc Back`.
+pub const NO_BACK_LEFT_LINE: &str = "You cannot go back from here: the facts can be sent again 3 \
+     times in one setup, and all 3 are used. To change an earlier answer, press Ctrl-C to stop \
+     (nothing is written), then run pezate setup again.";
 
 /// The question asked once before Esc goes back from the page of the
 /// changes, over it.
