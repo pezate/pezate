@@ -1161,3 +1161,6 @@ fn the_questions_are_in_the_display_language() {
 
 #[path = "dashboard_second_tests.rs"]
 mod second_tests;
+
+#[path = "dashboard_write_out_tests.rs"]
+mod write_out_tests;

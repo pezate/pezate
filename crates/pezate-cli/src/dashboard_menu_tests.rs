@@ -164,6 +164,20 @@ impl crate::dashboard::second::Seconder for Cmds {
     }
 }
 
+impl crate::dashboard::write_out::Writer for Cmds {
+    fn as_root(&self) -> bool {
+        false
+    }
+    fn before(&mut self, _: &str, plan_id: &str) -> Result<(), crate::hand_off::Failed> {
+        self.calls.push(format!("hand_off_before {plan_id}"));
+        Ok(())
+    }
+    fn write(&mut self, dest: &str, plan_id: &str) -> Result<String, crate::hand_off::Failed> {
+        self.calls.push(format!("hand_off_write {dest} {plan_id}"));
+        Ok(format!("Written to: {dest}/{plan_id}\n"))
+    }
+}
+
 const ENTER: &[u8] = b"\r";
 const DOWN: &[u8] = b"\x1b[B";
 const BACK_TAB: &[u8] = b"\x1b[Z";
@@ -411,6 +425,7 @@ fn a_gone_entry_leaves_the_choice_on_all_plans() {
         keepable: false,
         rolled_here: false,
         stopped_here: false,
+        hand_off: None,
     };
     let p = chosen(State::Pending);
     let mut m = menu::Menu::new(Some(p.clone()), menu::items(Some(&p), Some(false), true));
@@ -1017,6 +1032,7 @@ fn the_menu_texts_are_in_the_tables() {
         menu::KEYED,
         crate::dashboard::approve::KEYED,
         crate::dashboard::signed::KEYED,
+        crate::dashboard::write_out::KEYED,
         crate::dashboard::KEYED,
         crate::dashboard::HELP_LINES,
         crate::dashboard::HELP_APPROVE,
@@ -1026,6 +1042,7 @@ fn the_menu_texts_are_in_the_tables() {
         menu::VERBATIM,
         crate::dashboard::approve::VERBATIM,
         crate::dashboard::signed::VERBATIM,
+        crate::dashboard::write_out::VERBATIM,
         crate::dashboard::VERBATIM,
     ]
     .concat();
@@ -1310,6 +1327,7 @@ fn second_approval_is_offered_only_for_a_plan_awaiting_it() {
         keepable: false,
         rolled_here: false,
         stopped_here: false,
+        hand_off: None,
     };
     assert!(!menu::items(Some(&p), Some(false), false).contains(&Item::Second));
     // In Japanese.
@@ -1344,4 +1362,167 @@ fn second_approval_is_offered_only_for_a_plan_awaiting_it() {
     let mut cmds = Cmds::new();
     go_with(&tty, &mut fake, &mut cmds, Lang::En);
     assert_eq!(cmds.calls, [format!("still_listed {ID_C}")]);
+}
+
+const HO: &str = "pp-20270115-080000-5a6b7c8d";
+
+/// Two plans and a stored hand-off (and, with `expired`, a second one
+/// past its time).
+fn with_hand_offs(expired: bool) -> ExecStatus {
+    let mut s = two_plans();
+    let one = |id: &str, state: &str| {
+        serde_json::from_value::<pezate_ipc::hand_off::HandOffStatus>(serde_json::json!({
+            "plan_id": id,
+            "plan_hash": HASH,
+            "state": state,
+            "reasons": ["outside_restore_scope"],
+            "causes": ["outside_snapshot"],
+            "stored_at": "2027-01-15T08:00:05Z",
+            "expires_at": "2027-01-16T08:00:00Z",
+        }))
+        .unwrap()
+    };
+    s.hand_offs.push(one(HO, "stored"));
+    if expired {
+        s.hand_offs.push(one(ID_C, "expired"));
+    }
+    s
+}
+
+/// `Plans prepared for you to run` is offered only with a stored
+/// hand-off and the commands; `Write it out as files` only for a
+/// hand-off in `stored`, never for another plan.
+#[test]
+fn write_out_is_offered_only_for_a_stored_hand_off() {
+    let items = |app: &App| match &app.screen {
+        Screen::Menu(m) => m.items.clone(),
+        _ => panic!("no menu"),
+    };
+    let mut app = menu_app(two_plans(), Lang::En);
+    app.open_menu();
+    assert!(!items(&app).contains(&Item::HandOffs));
+    assert!(!items(&app).contains(&Item::WriteOut));
+    let mut app = menu_app(with_hand_offs(true), Lang::En);
+    app.open_menu();
+    let got = items(&app);
+    assert_eq!(
+        got[got.len() - 4..],
+        [Item::AllPlans, Item::HandOffs, Item::Integrity, Item::Audit]
+    );
+    assert!(!got.contains(&Item::WriteOut));
+    // From the Apply and rollback pane too: not for that plan.
+    app.back_to_main();
+    app.key(Key::Tab);
+    app.open_menu();
+    assert!(!items(&app).contains(&Item::WriteOut));
+    // Without the commands, not offered.
+    let (mut app, _) = app_after(vec![Ok(with_hand_offs(false))], Local::default());
+    app.open_menu();
+    assert_eq!(items(&app), [Item::AllPlans]);
+    // No state of a plan gives it.
+    for state in [
+        State::Pending,
+        State::AwaitingSecond,
+        State::Verifying,
+        State::Done,
+        State::NeedsAttention,
+        State::RollingBack,
+    ] {
+        let p = menu::Chosen {
+            plan_id: ID_A.into(),
+            state,
+            plan_hash: HASH.into(),
+            keepable: true,
+            rolled_here: false,
+            stopped_here: false,
+            hand_off: None,
+        };
+        assert!(!menu::items_with(Some(&p), Some(false), true, true).contains(&Item::WriteOut));
+    }
+}
+
+/// The hand-offs listed, one chosen: the Menu about it shows what
+/// `status` says of it and offers `Write it out as files` (while it is
+/// stored); an expired one only its record. 80x24, English and
+/// Japanese. Nothing is sent.
+#[test]
+fn the_menu_of_a_hand_off_fits_80x24() {
+    for (lang, write, title) in [
+        (Lang::En, "> Write it out as files", "Plans prepared for you to run"),
+        (
+            Lang::Ja,
+            "> \u{30d5}\u{30a1}\u{30a4}\u{30eb}\u{306b}\u{66f8}\u{304d}\u{51fa}\u{3059}",
+            "\u{3042}\u{306a}\u{305f}\u{304c}\u{5b9f}\u{884c}\u{3059}\u{308b}\u{305f}\u{3081}\u{306b}\u{7528}\u{610f}\u{3057}\u{305f}\u{8a08}\u{753b}",
+        ),
+    ] {
+        let mut app = menu_app(with_hand_offs(true), lang);
+        app.open_menu();
+        for k in [Key::End, Key::Up, Key::Up, Key::Enter] {
+            assert_eq!(app.key(k), Action::None);
+        }
+        let (rows, _) = app.render(BIG, Some(T0));
+        assert!(rows[0].as_str().starts_with(&format!("+- {title} -")), "{}", rows[0].as_str());
+        let body = pane_rows(&rows, title);
+        assert!(body[0].starts_with(&format!("> {HO}  stored  reasons=outside_restore_scope")), "{body:?}");
+        assert!(body[2].starts_with(&format!("  {ID_C}  expired")), "{body:?}");
+        assert_eq!(app.key(Key::Enter), Action::None);
+        let (rows, _) = app.render(BIG, Some(T0));
+        assert_eq!(rows.len(), 24);
+        for r in &rows {
+            assert!(pezate_i18n::width(r.as_str()) <= 80, "{}", r.as_str());
+        }
+        let menu_title = menu::t(lang, menu::T_MENU);
+        let body = pane_rows(&rows, menu_title);
+        let head = match lang {
+            Lang::Ja => format!("\u{8a08}\u{753b} {HO}   hand_off"),
+            _ => format!("Plan {HO}   hand_off"),
+        };
+        assert_eq!(body[0], head);
+        assert!(body.contains(&"  State: stored".to_string()), "{body:?}");
+        assert!(body.contains(&"  Reasons: outside_restore_scope".to_string()), "{body:?}");
+        assert!(body.iter().any(|l| l.starts_with("  Expires at: ")), "{body:?}");
+        assert!(!body.iter().any(|l| l.contains("pezate hand-off")), "{body:?}");
+        assert!(body.contains(&write.to_string()), "{body:?}");
+        assert_eq!(app.key(Key::Enter), Action::WriteOut(HO.to_string()));
+        // An expired one: no entry to write it out.
+        app.key(Key::Char('q'));
+        app.open_menu();
+        for k in [Key::End, Key::Up, Key::Up, Key::Enter, Key::Down] {
+            app.key(k);
+        }
+        app.key(Key::Enter);
+        let Screen::Menu(m) = &app.screen else {
+            panic!("no menu")
+        };
+        assert_eq!(m.plan.as_ref().map(|p| p.plan_id.as_str()), Some(ID_C));
+        assert_eq!(m.items[0], Item::Planner);
+        assert!(!m.items.contains(&Item::WriteOut));
+    }
+}
+
+/// From the panes to the files: the Menu, the list, the hand-off, its
+/// entry, the folder and a yes. The writing part is called once, with
+/// what was typed, after the checks; nothing is sent to the executor but
+/// the reads. With `n`, nothing is written.
+#[test]
+fn write_out_from_the_menu_calls_the_writer_once() {
+    for (answer, writes) in [(&b"y\n"[..], 1), (b"n\n", 0)] {
+        let mut steps = script(&[b"m"]);
+        steps.extend(key(b"G"));
+        steps.extend(script(&[b"k", b"k", ENTER, ENTER, ENTER]));
+        steps.extend(typed(b"/home/u/out\n"));
+        steps.extend(typed(answer));
+        steps.extend(typed(b"\n"));
+        steps.extend(key(b"q"));
+        let tty = Tty::new(BIG, steps);
+        let mut fake = Fake::one(with_hand_offs(false));
+        let mut cmds = Cmds::new();
+        go_with(&tty, &mut fake, &mut cmds, Lang::En);
+        assert!(not_reads(&fake).is_empty(), "{:?}", fake.requests);
+        let mut want = vec![format!("hand_off_before {HO}")];
+        if writes == 1 {
+            want.push(format!("hand_off_write /home/u/out {HO}"));
+        }
+        assert_eq!(cmds.calls, want, "{}", out(&tty));
+    }
 }

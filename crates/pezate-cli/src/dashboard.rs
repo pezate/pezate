@@ -22,7 +22,11 @@
 //! same way, for the record of their command (`show_second`,
 //! `show_rollback`, `show_keep`).
 //!
-//! It writes no file, runs nothing as root and never runs sudo. The first
+//! This module writes no file. With a [`write_out::Writer`], a stored
+//! hand-off chosen in the Menu can be written out as files, after a
+//! folder typed and a yes in line form, by the functions of `pezate
+//! hand-off` (the one writer, as the person's own uid; never as root).
+//! It runs nothing as root and never runs sudo. The first
 //! approval of a plan and its rejection can be done from the screen when
 //! the `pezate` command gives a [`approve::Decider`] ([`run_with`]): the
 //! plan is read in full on the screen, and the decision is asked in line
@@ -949,6 +953,13 @@ impl Model {
         self.good.as_ref().map_or(&[], |(_, p)| p.as_slice())
     }
 
+    /// The stored hand-offs of the last good read.
+    fn hand_offs(&self) -> &[pezate_ipc::hand_off::HandOffStatus] {
+        self.good
+            .as_ref()
+            .map_or(&[], |(s, _)| s.hand_offs.as_slice())
+    }
+
     fn plan(&self, id: &str) -> Option<&PlanStatus> {
         self.good.as_ref().and_then(|(s, _)| st::find(s, id).ok())
     }
@@ -1480,6 +1491,9 @@ enum ViewKind {
     AllPlans(Option<State>),
     /// Lines naming plans, each to be opened.
     Pick,
+    /// The stored hand-offs, each to be chosen for the Menu; made again
+    /// at each read.
+    HandOffs,
 }
 
 /// A page the Menu opened: its title, the lines that stay at its top,
@@ -1589,6 +1603,9 @@ pub enum Action {
     Audit,
     /// Show the planner's record of this procedure.
     Planner(String),
+    /// Write this stored hand-off out as files
+    /// ([`write_out::write_out`]).
+    WriteOut(String),
 }
 
 /// The state of the screen: the model, the pane in use, the place in
@@ -1691,7 +1708,9 @@ impl App {
 
     /// The plan `id` as the Menu is about it, from the last read.
     fn chosen_of(&self, id: &str) -> Option<menu::Chosen> {
-        let p = self.model.plans().iter().find(|p| p.plan_id == id)?;
+        let Some(p) = self.model.plans().iter().find(|p| p.plan_id == id) else {
+            return self.hand_off_of(id);
+        };
         let warnings = self
             .model
             .good
@@ -1704,13 +1723,46 @@ impl App {
             keepable: signed::keepable(p, warnings),
             rolled_here: self.rolled_here.iter().any(|r| r == id),
             stopped_here: self.stopped_here.iter().any(|r| r == id),
+            hand_off: None,
+        })
+    }
+
+    /// The stored hand-off `id` as the Menu is about it, from the last
+    /// read: what `status <plan_id>` says of it, but its first line (the
+    /// Menu's own line names it) and the line on the command (the Menu
+    /// has the entry).
+    fn hand_off_of(&self, id: &str) -> Option<menu::Chosen> {
+        let x = self
+            .model
+            .hand_offs()
+            .iter()
+            .find(|x| x.plan_id == id && pezate_plan_model::is_plan_id(id))?;
+        let summary = st::human_hand_off(x)
+            .lines()
+            .skip(1)
+            .filter(|l| *l != h::HAND_OFF_HINT)
+            .map(str::to_string)
+            .collect();
+        Some(menu::Chosen {
+            plan_id: x.plan_id.clone(),
+            // Not a state of a hand-off: nothing is offered by it.
+            state: State::Superseded,
+            plan_hash: x.plan_hash.clone(),
+            keepable: false,
+            rolled_here: false,
+            stopped_here: false,
+            hand_off: Some(menu::HandOffShown {
+                lines: summary,
+                stored: x.state == pezate_ipc::hand_off::HandOffState::Stored,
+            }),
         })
     }
 
     /// The entries of the Menu about `plan`, now.
     fn menu_items(&self, plan: Option<&menu::Chosen>) -> Vec<menu::Item> {
         let paused = self.model.good.as_ref().map(|(s, _)| s.paused);
-        menu::items(plan, paused, self.approvals)
+        let hand_offs = !self.model.hand_offs().is_empty();
+        menu::items_with(plan, paused, self.approvals, hand_offs)
     }
 
     /// Open the Menu, about the plan chosen in the pane in use. Nothing
@@ -1724,6 +1776,49 @@ impl App {
         let plan = id.and_then(|id| self.chosen_of(&id));
         let items = self.menu_items(plan.as_ref());
         self.screen = Screen::Menu(menu::Menu::new(plan, items));
+    }
+
+    /// Open the Menu about the stored hand-off `id`. Nothing is sent.
+    fn open_menu_for(&mut self, id: &str) {
+        let plan = self.chosen_of(id);
+        let items = self.menu_items(plan.as_ref());
+        self.screen = Screen::Menu(menu::Menu::new(plan, items));
+    }
+
+    /// Show the stored hand-offs, each to be chosen.
+    fn show_hand_offs(&mut self, chosen: Option<String>) {
+        let mut v = View::text(menu::t(self.lang, menu::HAND_OFFS), &[], 0);
+        v.kind = ViewKind::HandOffs;
+        v.chosen = chosen;
+        self.screen = Screen::View(v);
+        self.make_hand_offs();
+    }
+
+    /// Make the list of the stored hand-offs again from the last read:
+    /// one line each, as `pezate status` lists them.
+    fn make_hand_offs(&mut self) {
+        let Screen::View(v) = &self.screen else {
+            return;
+        };
+        if v.kind != ViewKind::HandOffs {
+            return;
+        }
+        let rows: Vec<(String, Option<String>)> = self
+            .model
+            .good
+            .as_ref()
+            .map(|(s, _)| {
+                st::hand_offs_listed(s)
+                    .into_iter()
+                    .map(|(x, id)| (st::hand_off_row(x), id.map(str::to_string)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Screen::View(v) = &mut self.screen {
+            v.lines = rows.iter().map(|(l, _)| Text::own(l)).collect();
+            v.picks = rows.into_iter().map(|(_, id)| id).collect();
+            v.settle();
+        }
     }
 
     /// Back to the panes.
@@ -1943,6 +2038,7 @@ impl App {
             }
         }
         self.make_all_plans();
+        self.make_hand_offs();
     }
 
     /// Handle one key.
@@ -2000,6 +2096,15 @@ impl App {
                     (menu::Item::Keep, Some(p)) => Action::Keep(p.plan_id),
                     (menu::Item::Second, Some(p)) => Action::Second(p.plan_id),
                     (menu::Item::Planner, Some(p)) => Action::Planner(p.plan_id),
+                    (menu::Item::WriteOut, Some(p))
+                        if p.hand_off.as_ref().is_some_and(|x| x.stored) =>
+                    {
+                        Action::WriteOut(p.plan_id)
+                    }
+                    (menu::Item::HandOffs, _) => {
+                        self.show_hand_offs(None);
+                        Action::None
+                    }
                     (menu::Item::Pause, _) => Action::Pause,
                     (menu::Item::Resume, _) => Action::Resume,
                     (menu::Item::Check, _) => Action::Check,
@@ -2035,6 +2140,12 @@ impl App {
             }
             Key::Enter => {
                 if let Some(id) = v.at().and_then(|a| v.picks[a].clone()) {
+                    if v.kind == ViewKind::HandOffs {
+                        // What `status` says of it, in the Menu with its
+                        // entries; nothing is sent.
+                        self.open_menu_for(&id);
+                        return Action::None;
+                    }
                     return Action::Open(id);
                 }
             }
@@ -2247,7 +2358,7 @@ impl App {
         let keys = match v.kind {
             ViewKind::Text => t(self.lang, KEYS_BACK),
             ViewKind::AllPlans(_) => menu::t(self.lang, menu::KEYS_LIST),
-            ViewKind::Pick => menu::t(self.lang, menu::KEYS_MENU),
+            ViewKind::Pick | ViewKind::HandOffs => menu::t(self.lang, menu::KEYS_MENU),
         };
         out.push(self.key_line(cols, keys, None));
         self.screen = Screen::View(v);
@@ -2580,7 +2691,7 @@ pub fn run<D: Device, S: Source>(
 pub fn run_with<
     D: Device,
     S: Source,
-    A: approve::Decider + menu::Commands + signed::Signer + second::Seconder,
+    A: approve::Decider + menu::Commands + signed::Signer + second::Seconder + write_out::Writer,
 >(
     dev: D,
     src: &mut S,
@@ -2730,6 +2841,13 @@ pub fn run_with<
                             app.show_text(title, &lines, 1);
                         }
                     }
+                    Action::WriteOut(id) => {
+                        if let Some(d) = dec.as_deref_mut() {
+                            term = write_out::write_out(term, d, &id, lang)?;
+                            app.back_to_main();
+                        }
+                        read_now = true;
+                    }
                     Action::Planner(id) => {
                         if let Some(d) = dec.as_deref_mut() {
                             let got = d.planner_record(&id);
@@ -2783,6 +2901,9 @@ pub mod signed;
 
 #[path = "dashboard_second.rs"]
 pub mod second;
+
+#[path = "dashboard_write_out.rs"]
+pub mod write_out;
 
 #[cfg(test)]
 #[path = "dashboard_tests.rs"]

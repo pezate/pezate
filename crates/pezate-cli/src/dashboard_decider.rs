@@ -571,3 +571,23 @@ pub(super) fn second_signer_other(config: Option<&[u8]>) -> bool {
         })
         .is_some_and(|c| c.approval.second_signer == pezate_config::SecondSigner::Other)
 }
+
+/// `pezate hand-off` for the dashboard's Menu: the checks and the export
+/// of the command itself ([`super::hand_off_export`], the one writer),
+/// for the uid of this process. Root is never asked to write.
+impl pezate_cli::dashboard::write_out::Writer for Tui {
+    fn as_root(&self) -> bool {
+        rustix::process::geteuid().is_root() || rustix::process::getuid().is_root()
+    }
+
+    fn before(&mut self, dest: &str, plan_id: &str) -> Result<(), pezate_cli::hand_off::Failed> {
+        use pezate_cli::hand_off as ho;
+        let uid = ho::process_uid().map_err(ho::Failed::Refused)?;
+        ho::check_before_fetch(dest, plan_id, uid).map_err(ho::Failed::Refused)
+    }
+
+    fn write(&mut self, dest: &str, plan_id: &str) -> Result<String, pezate_cli::hand_off::Failed> {
+        let (folder, files) = super::hand_off_export(&self.socket, dest, plan_id)?;
+        Ok(pezate_cli::hand_off::screen(&folder, &files))
+    }
+}

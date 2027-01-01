@@ -287,6 +287,29 @@ fn fetched_text(n: u32) -> String {
     }
 }
 
+/// The line of one stored hand-off in the hand-offs section of `status`
+/// (without its indent): `<plan_id>  <state>  reasons=<codes>
+/// expires_at=<time>  fetched=yes|no`, every value checked.
+pub fn hand_off_row(x: &HandOffStatus) -> String {
+    format!(
+        "{}  {}  reasons={}  expires_at={}  fetched={}",
+        or_unknown(hand_off_id(x)),
+        x.state.code(),
+        reasons_text(x, ","),
+        or_unknown(utc_time(&x.expires_at)),
+        if x.fetched > 0 { "yes" } else { "no" },
+    )
+}
+
+/// The stored hand-offs of `s` that are shown, each with its plan id
+/// only when it is a plan id.
+pub fn hand_offs_listed(s: &ExecStatus) -> Vec<(&HandOffStatus, Option<&str>)> {
+    hand_offs_shown(s)
+        .iter()
+        .map(|x| (x, hand_off_id(x)))
+        .collect()
+}
+
 /// The hand-offs section of `status` for a person: the count and the
 /// limit, one line per hand-off, then the hint when there is one.
 fn hand_offs_text(s: &ExecStatus) -> String {
@@ -298,15 +321,7 @@ fn hand_offs_text(s: &ExecStatus) -> String {
         s.hand_offs.len()
     );
     for x in hand_offs_shown(s) {
-        let _ = writeln!(
-            o,
-            "  {}  {}  reasons={}  expires_at={}  fetched={}",
-            or_unknown(hand_off_id(x)),
-            x.state.code(),
-            reasons_text(x, ","),
-            or_unknown(utc_time(&x.expires_at)),
-            if x.fetched > 0 { "yes" } else { "no" },
-        );
+        let _ = writeln!(o, "  {}", hand_off_row(x));
     }
     let more = s.hand_offs.len().saturating_sub(MAX_HAND_OFF);
     if more > 0 {

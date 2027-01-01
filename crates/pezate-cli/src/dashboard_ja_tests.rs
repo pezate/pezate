@@ -18,6 +18,7 @@ fn all_keyed() -> Vec<(&'static str, &'static str)> {
         approve::KEYED,
         menu::KEYED,
         signed::KEYED,
+        write_out::KEYED,
     ]
     .concat()
 }
@@ -356,6 +357,7 @@ fn the_new_texts_are_in_the_tables() {
         approve::VERBATIM,
         menu::VERBATIM,
         signed::VERBATIM,
+        write_out::VERBATIM,
     ]
     .concat();
     let errors = pezate_i18n::check_keyed("dash.", &keyed, &verbatim);

@@ -123,7 +123,7 @@ pub const REFUSALS: &[&str] = &[
 ];
 
 /// Most bytes of `<dir>`.
-const MAX_DEST: usize = 4096;
+pub const MAX_DEST: usize = 4096;
 
 /// Most bytes of one name in a folder (`NAME_MAX` on Linux): a file
 /// step's last name, its temporary name and its kept name.
@@ -1265,12 +1265,50 @@ pub fn write(dest: &str, files: &Files, uid: u32) -> Result<String, Stop> {
         let _ = rustix::fs::unlinkat(&base, id, AtFlags::REMOVEDIR);
         return Err(e);
     }
+    Ok(folder_of(dest, id))
+}
+
+/// Why [`export`] wrote nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failed {
+    /// One of the checks of this module refused, with its code.
+    Refused(Stop),
+    /// The fetch itself failed (the executor refused, or it could not
+    /// be reached): its error line, as it came.
+    Fetch(String),
+}
+
+/// `pezate hand-off <plan_id> --out <dest>` from start to end, for the
+/// command and for the dashboard alike (one writer): the checks that
+/// need nothing fetched ([`check_before_fetch`], so that a refused
+/// export is no fetch and no audit event), then `fetch` once (the
+/// `hand_off` request), `config` (the bytes of the configuration now),
+/// [`build`] and [`write`]. Gives the folder written and the files.
+/// Nothing is written unless every check passed.
+pub fn export(
+    dest: &str,
+    plan_id: &str,
+    uid: u32,
+    fetch: impl FnOnce() -> Result<HandOffFetched, String>,
+    config: impl FnOnce() -> Option<Vec<u8>>,
+) -> Result<(String, Files), Failed> {
+    check_before_fetch(dest, plan_id, uid).map_err(Failed::Refused)?;
+    let fetched = fetch().map_err(Failed::Fetch)?;
+    let config = config();
+    let files = build(&fetched, plan_id, config.as_deref()).map_err(Failed::Refused)?;
+    let folder = write(dest, &files, uid).map_err(Failed::Refused)?;
+    Ok((folder, files))
+}
+
+/// The folder [`write`] creates for `plan_id` under `dest`, as it names
+/// it: `<dest>/<plan_id>`, without a doubled `/`.
+pub fn folder_of(dest: &str, plan_id: &str) -> String {
     let dest = dest.trim_end_matches('/');
-    Ok(if dest.is_empty() {
-        format!("/{id}")
+    if dest.is_empty() {
+        format!("/{plan_id}")
     } else {
-        format!("{dest}/{id}")
-    })
+        format!("{dest}/{plan_id}")
+    }
 }
 
 /// What the screen shows after writing: where, the hash of `run.sh`, and

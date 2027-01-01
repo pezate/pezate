@@ -1533,30 +1533,55 @@ fn show_status(a: &Args, socket: &std::path::Path) -> Result<(), String> {
 /// as files for a person to read and run ([`pezate_cli::hand_off`]).
 /// Nothing is written unless every check passed.
 fn hand_off(a: &Args, socket: &std::path::Path) -> Result<(), String> {
-    use pezate_cli::hand_off as ho;
     let id = a.plan_id.clone().ok_or("plan_id needed")?;
     let out = a.out.clone().ok_or("--out needed")?;
-    // Every check of the destination that needs nothing fetched comes
-    // first (its characters, its owner and mode, no `<dir>/<plan_id>`
-    // yet): a fetch is an audit event, so a refused export makes none.
-    // `write` checks all of it again.
-    let uid = ho::process_uid().map_err(stop)?;
-    ho::check_before_fetch(&out, &id, uid).map_err(stop)?;
-    let fetched: pezate_ipc::HandOffFetched = call(
-        socket,
-        &AdminRequest::HandOff {
-            plan_id: id.clone(),
-        },
-    )?;
-    // The configuration now, for the file steps' allow list (readable by
-    // every user: root:root 0644).
-    let config = pezate_cli::status::config::read_current(std::path::Path::new(
-        pezate_cli::status::config::CONFIG_PATH,
-    ));
-    let files = ho::build(&fetched, &id, config.as_deref()).map_err(stop)?;
-    let folder = ho::write(&out, &files, uid).map_err(stop)?;
-    print!("{}", ho::screen(&folder, &files));
+    let (folder, files) = hand_off_export(socket, &out, &id).map_err(hand_off_error)?;
+    print!("{}", pezate_cli::hand_off::screen(&folder, &files));
     Ok(())
+}
+
+/// The export of `pezate hand-off` ([`pezate_cli::hand_off::export`]),
+/// with the request and the configuration of the command: the one
+/// writer of both the command and the dashboard's Menu. Every check of
+/// the destination that needs nothing fetched comes first (its
+/// characters, its owner and mode, no `<dir>/<plan_id>` yet): a fetch
+/// is an audit event, so a refused export makes none. `write` checks all
+/// of it again.
+fn hand_off_export(
+    socket: &std::path::Path,
+    out: &str,
+    id: &str,
+) -> Result<(String, pezate_cli::hand_off::Files), pezate_cli::hand_off::Failed> {
+    use pezate_cli::hand_off as ho;
+    let uid = ho::process_uid().map_err(ho::Failed::Refused)?;
+    ho::export(
+        out,
+        id,
+        uid,
+        || {
+            call(
+                socket,
+                &AdminRequest::HandOff {
+                    plan_id: id.to_string(),
+                },
+            )
+        },
+        // The configuration now, for the file steps' allow list
+        // (readable by every user: root:root 0644).
+        || {
+            pezate_cli::status::config::read_current(std::path::Path::new(
+                pezate_cli::status::config::CONFIG_PATH,
+            ))
+        },
+    )
+}
+
+/// The error line of the command for `f`.
+fn hand_off_error(f: pezate_cli::hand_off::Failed) -> String {
+    match f {
+        pezate_cli::hand_off::Failed::Refused(s) => stop(s),
+        pezate_cli::hand_off::Failed::Fetch(e) => e,
+    }
 }
 
 /// Read only: the discovery scanner's facts file, which only an
@@ -2985,6 +3010,171 @@ mod tests {
         ] {
             assert!(args(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// The files of `dir`, each as its path below `dir`, its mode and
+    /// its bytes (a folder with no bytes), in order.
+    fn tree(dir: &std::path::Path) -> Vec<(String, u32, Vec<u8>)> {
+        use std::os::unix::fs::PermissionsExt;
+        let mut out = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let e = e.unwrap();
+                let m = std::fs::symlink_metadata(e.path()).unwrap();
+                let rel = e.path().strip_prefix(dir).unwrap().display().to_string();
+                let mode = m.permissions().mode() & 0o7777;
+                if m.is_dir() {
+                    todo.push(e.path());
+                    out.push((rel, mode, Vec::new()));
+                } else {
+                    out.push((rel, mode, std::fs::read(e.path()).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The dashboard's `Write it out as files` sends what `pezate
+    /// hand-off` sends (one `hand_off`, only after the checks) and
+    /// writes the same files, with the same names and modes; a folder
+    /// that is refused is refused before anything is sent, as by the
+    /// command.
+    #[test]
+    fn the_dashboard_writes_out_what_the_command_writes() {
+        use pezate_cli::dashboard::write_out::Writer;
+        use pezate_cli::hand_off as ho;
+        use pezate_plan_model as plan;
+        use std::os::unix::fs::PermissionsExt;
+        let proc = plan::Procedure {
+            schema: plan::SCHEMA.into(),
+            plan_id: "pp-1".into(),
+            host_id: "0123456789abcdef0123456789abcdef".into(),
+            created_at: "2026-11-21T03:00:00Z".into(),
+            expires_at: "2026-11-22T03:00:00Z".into(),
+            inventory_hash: format!("sha256:{}", "a".repeat(64)),
+            steps: vec![
+                plan::Step::Snapshot {},
+                plan::Step::Package(plan::PackageStep {
+                    action: plan::PackageAction::Upgrade,
+                    name: "openssl".into(),
+                    from: "1.0-1".into(),
+                    to: Some("1.0-2".into()),
+                    cves: vec![],
+                }),
+                plan::Step::Unit(plan::UnitStep {
+                    action: plan::UnitAction::Restart,
+                    name: "nginx.service".into(),
+                }),
+                plan::Step::Check(plan::CheckStep {
+                    kind: plan::CheckKind::UnitActive,
+                    name: Some("nginx.service".into()),
+                    port: None,
+                    url: None,
+                    expect: None,
+                    profile: None,
+                }),
+            ],
+            explain: Some("Upgrade openssl.".into()),
+            notices_incomplete: false,
+            osv_upstream_old_hours: None,
+            affected_not_planned: None,
+            fixed_unverified: Vec::new(),
+            to_replaced: Vec::new(),
+        };
+        let bytes = String::from_utf8(plan::canonical(&proc).unwrap()).unwrap();
+        let fetched = pezate_ipc::HandOffFetched {
+            plan_id: "pp-1".into(),
+            plan_hash: plan::hash_bytes(bytes.as_bytes()),
+            plan: bytes,
+            scripts: vec![],
+            format: "deb".into(),
+            reasons: vec!["outside_restore_scope".into()],
+            causes: vec!["outside_snapshot".into()],
+            outside_scope: vec![],
+            new_packages: vec![],
+            details: vec![],
+            config_sha256: None,
+            stored_at: "2026-11-21T03:00:05Z".into(),
+            expires_at: proc.expires_at.clone(),
+        };
+        let answer = ok_answer(&serde_json::to_value(&fetched).unwrap());
+        let t = KeyTree::new("dash-hand-off");
+        let out = |name: &str| {
+            let d = t.0.join(name);
+            std::fs::create_dir(&d).unwrap();
+            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+            d
+        };
+        let (cli_dir, tui_dir) = (out("cli"), out("tui"));
+        let cli = FakeExec::start(&t.0, "ho-cli.sock", vec![answer.clone()]);
+        let a = args(&[
+            "hand-off",
+            "pp-1",
+            "--out",
+            cli_dir.to_str().unwrap(),
+            "--socket",
+            cli.sock.to_str().unwrap(),
+        ])
+        .unwrap();
+        super::run(&a).unwrap();
+        let by_cli = cli.seen();
+        let tui = FakeExec::start(&t.0, "ho-tui.sock", vec![answer]);
+        let mut d = super::dashboard_decider::Tui::new(tui.sock.clone());
+        let dest = tui_dir.to_str().unwrap();
+        assert!(!d.as_root());
+        d.before(dest, "pp-1").unwrap();
+        let text = d.write(dest, "pp-1").unwrap();
+        let by_tui = tui.seen();
+        assert_eq!(by_cli.len(), 1, "{by_cli:?}");
+        assert_eq!(by_tui, by_cli);
+        let v: serde_json::Value = serde_json::from_str(by_tui[0].trim_end()).unwrap();
+        assert_eq!(v["op"], "hand_off");
+        let (a, b) = (tree(&cli_dir), tree(&tui_dir));
+        assert!(a.iter().any(|(p, _, _)| p == "pp-1/run.sh"), "{a:?}");
+        assert!(
+            a.iter().any(|(p, m, _)| p == "pp-1" && *m == 0o700),
+            "{a:?}"
+        );
+        assert!(a
+            .iter()
+            .filter(|(_, _, b)| !b.is_empty())
+            .all(|(_, m, _)| *m == 0o600));
+        assert_eq!(a, b);
+        assert!(
+            text.contains(&format!("{}/pp-1", tui_dir.display())),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("cd '{}/pp-1'", tui_dir.display())),
+            "{text}"
+        );
+        // Written once already, or a folder others can write: refused
+        // before anything is sent, with the command's codes.
+        let again = FakeExec::start(&t.0, "ho-again.sock", vec![refused_answer("x")]);
+        let mut d = super::dashboard_decider::Tui::new(again.sock.clone());
+        let code = |r: Result<(), ho::Failed>| match r {
+            Err(ho::Failed::Refused(s)) => s.code,
+            _ => "not refused by a check",
+        };
+        assert_eq!(code(d.before(dest, "pp-1")), ho::DEST_EXISTS);
+        let wide = out("wide");
+        std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            code(d.before(wide.to_str().unwrap(), "pp-1")),
+            ho::DEST_UNSAFE
+        );
+        assert_eq!(code(d.before("/tmp/a b", "pp-1")), ho::DEST_UNSAFE);
+        // The export itself checks again: nothing replaced, nothing sent.
+        assert_eq!(
+            d.write(dest, "pp-1").unwrap_err(),
+            ho::Failed::Refused(pezate_cli::Stop {
+                code: ho::DEST_EXISTS
+            })
+        );
+        assert!(again.seen().is_empty());
+        assert_eq!(tree(&tui_dir), b);
     }
 
     /// The screen refuses the key of the first approval only when the

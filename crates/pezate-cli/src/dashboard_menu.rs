@@ -49,7 +49,11 @@
 //! not offered a rollback again unless its answer was seen (then
 //! [`super::signed::ROLLED_HERE_STOP`] over it after an end in
 //! `needs_attention`); every plan has `Show the planner's
-//! record`. The Menu ends with [`SETUP_LINE`]: the screen
+//! record`. A stored hand-off (Depth-B, prepared for a person to run),
+//! chosen from `Plans prepared for you to run` ([`HAND_OFFS`], offered
+//! when the last `status` lists one), has `Write it out as files`
+//! ([`super::write_out`]) and `Show the planner's record`, under what
+//! `status` says of it. The Menu ends with [`SETUP_LINE`]: the screen
 //! never raises its rights. When a new read takes away the chosen
 //! entry, the choice falls on `All plans`, which sends nothing.
 //!
@@ -86,6 +90,10 @@ pub const ROLLBACK: &str = "Roll back this plan";
 pub const KEEP: &str = "Keep it as it is";
 /// `pezate audit --planner <plan_id>`.
 pub const PLANNER: &str = "Show the planner's record";
+/// `pezate hand-off <plan_id> --out <dir>`, from the Menu only.
+pub const WRITE_OUT: &str = "Write it out as files";
+/// The stored hand-offs, each to be chosen.
+pub const HAND_OFFS: &str = "Plans prepared for you to run";
 /// `pezate pause`.
 pub const PAUSE: &str = "Pause new plans";
 /// `pezate resume`.
@@ -158,6 +166,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.menu_rollback", ROLLBACK),
     ("dash.menu_second", SECOND),
     ("dash.menu_keep", KEEP),
+    ("dash.menu_write_out", WRITE_OUT),
+    ("dash.menu_hand_offs", HAND_OFFS),
     ("dash.menu_pause", PAUSE),
     ("dash.menu_resume", RESUME),
     ("dash.menu_check", CHECK),
@@ -259,6 +269,11 @@ pub enum Item {
     Keep,
     /// The planner's record of the chosen plan.
     Planner,
+    /// Write the chosen hand-off out as files
+    /// ([`super::write_out::write_out`]).
+    WriteOut,
+    /// The stored hand-offs, each to be chosen.
+    HandOffs,
     /// `pezate pause`.
     Pause,
     /// `pezate resume`.
@@ -283,6 +298,8 @@ impl Item {
             Item::Rollback => ROLLBACK,
             Item::Keep => KEEP,
             Item::Planner => PLANNER,
+            Item::WriteOut => WRITE_OUT,
+            Item::HandOffs => HAND_OFFS,
             Item::Pause => PAUSE,
             Item::Resume => RESUME,
             Item::Check => CHECK,
@@ -301,6 +318,7 @@ impl Item {
                 | Item::Rollback
                 | Item::Keep
                 | Item::Planner
+                | Item::WriteOut
         )
     }
 }
@@ -325,6 +343,22 @@ pub struct Chosen {
     /// `needs_attention`: [`super::signed::ROLLED_HERE_STOP`] is said over
     /// the entry.
     pub stopped_here: bool,
+    /// For a stored hand-off, what `status` says of it; `None` for any
+    /// other plan. A hand-off has no state among the plans': `state` is
+    /// not used.
+    pub hand_off: Option<HandOffShown>,
+}
+
+/// A stored hand-off as the Menu is about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandOffShown {
+    /// What `status` says of it, in the form of `pezate status
+    /// <plan_id>`.
+    pub lines: Vec<String>,
+    /// Whether it is in the state `stored`: only then can it be fetched
+    /// and written out (an expired or rejected one is no longer handed
+    /// out).
+    pub stored: bool,
 }
 
 /// The Menu: its plan, its entries and the one chosen.
@@ -342,8 +376,26 @@ pub struct Menu {
 /// (`None` before a good read): with `commands`, those that run a
 /// command; without, only `All plans`.
 pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec<Item> {
+    items_with(plan, paused, commands, false)
+}
+
+/// [`items`], with [`Item::HandOffs`] when `hand_offs` (the last read
+/// lists a stored hand-off) and the commands are offered. For a chosen
+/// hand-off, its entries only: `Write it out as files` (while it is
+/// `stored`) and the planner's record.
+pub fn items_with(
+    plan: Option<&Chosen>,
+    paused: Option<bool>,
+    commands: bool,
+    hand_offs: bool,
+) -> Vec<Item> {
     let mut out = Vec::new();
-    if let (Some(p), true) = (plan, commands) {
+    if let (Some(x), true) = (plan.and_then(|p| p.hand_off.as_ref()), commands) {
+        if x.stored {
+            out.push(Item::WriteOut);
+        }
+        out.push(Item::Planner);
+    } else if let (Some(p), true) = (plan, commands) {
         if p.state == State::Pending {
             out.extend([Item::ReadInFull, Item::Reject]);
         }
@@ -367,6 +419,9 @@ pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec
         out.push(Item::Check);
     }
     out.push(Item::AllPlans);
+    if commands && hand_offs {
+        out.push(Item::HandOffs);
+    }
     if commands {
         out.extend([Item::Integrity, Item::Audit]);
     }
@@ -446,13 +501,17 @@ impl Menu {
             }
         };
         if let Some(p) = &self.plan {
+            let state = match &p.hand_off {
+                Some(_) => pezate_ipc::Stage::HandOff.code().to_string(),
+                None => st::state_name(p.state),
+            };
             out.push(Text::own(&pezate_i18n::subst(
                 t(lang, PLAN_HEAD),
-                &[
-                    ("plan_id", &ident(&p.plan_id)),
-                    ("state", &ident(&st::state_name(p.state))),
-                ],
+                &[("plan_id", &ident(&p.plan_id)), ("state", &ident(&state))],
             )));
+            for l in p.hand_off.iter().flat_map(|x| &x.lines) {
+                said(&mut out, l);
+            }
             for (i, item) in self.items.iter().enumerate() {
                 if item.of_plan() {
                     entry(&mut out, i, *item);

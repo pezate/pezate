@@ -795,6 +795,7 @@ fn the_texts_are_in_the_tables() {
         super::super::KEYED,
         super::super::menu::KEYED,
         super::super::signed::KEYED,
+        super::super::write_out::KEYED,
         super::super::HELP_LINES,
         super::super::HELP_APPROVE,
     ]
@@ -804,6 +805,7 @@ fn the_texts_are_in_the_tables() {
         super::super::VERBATIM,
         super::super::menu::VERBATIM,
         super::super::signed::VERBATIM,
+        super::super::write_out::VERBATIM,
     ]
     .concat();
     let errors = pezate_i18n::check_keyed("dash.", &keyed, &verbatim);
