@@ -366,7 +366,23 @@ It reads the setup's proposal from standard input, asks on
 .I /dev/tty
 and writes only what root approved there; see
 .BR "GUIDED SETUP" .
-Accepted only on its own.
+Accepted only on its own, or, from the launcher only, followed by the
+launcher's one other option and a descriptor number
+.I n
+(decimal digits only), in that order:
+.I n
+is the inherited descriptor that holds the launcher's end of the
+socket of the setup's draw role, the unprivileged process that shows
+the full\-screen view of the change (see
+.BR "The approval" ).
+The descriptor is used only when the program runs as root; otherwise
+it is ignored and the screen is in line form.
+When the descriptor or the process on it does not pass the checks,
+the process is stopped and the screen is in line form after the line
+.BR "The full\-screen view did not start. The setup continues here as text." ;
+when the process cannot be stopped, the run is refused with
+.B terminal_unwritable
+and writes nothing.
 .TP
 .B \-\-auto\-policy
 Make the signed automatic-approval policy, the only way to make one
@@ -660,7 +676,7 @@ and the group
 .BR admin_group_missing ;
 see
 .BR "The approval key and the group" ),
-then refuses a change with more than 20 lines asked one at a time:
+then refuses a change with more than 20 lines asked on their own:
 the marked lines, the line of
 .B host.protection_level
 (marked or not), and the
@@ -703,10 +719,15 @@ it opens
 .IR /dev/tty ,
 which must be a character device
 .RB ( no_terminal ),
-and shows the change there (see
+and shows the change there, in line form or on the full\-screen view
+followed by root's own final check (see
 .BR "The approval" );
 an answer of
 .B n
+(in the final check, any answer but
+.B y
+or
+.BR yes )
 or the end of input writes nothing
 .RB ( declined );
 .IP 15. 4
@@ -1385,6 +1406,11 @@ not match, stops the setup before anything is written.
 pezate does not read the private key or its passphrase; only
 .B ssh\-keygen
 does.
+This step is in line form also on a terminal where the setup shows
+full\-screen pages: the setup's draw role starts only after it, so
+that no other process of the setup holds the terminal while
+.B ssh\-keygen
+reads the passphrase on it.
 .PP
 The approval key must have a passphrase.
 Before
@@ -1893,6 +1919,12 @@ A file in
 may hold the AI key.
 Check each file, then remove it by hand.
 .SS The approval
+The screen has two forms.
+In line form, described first, it is printed as lines and each line
+asked on its own is asked in turn.
+On the full\-screen view, described at the end of this section, the
+same lines are shown on one page for reading only, and root then asks
+once, in its own final check.
 The screen begins with its heading, an empty line and its first line:
 .RS
 .PP
@@ -2025,8 +2057,8 @@ plays no part in the setup.
 Otherwise only root sets the diff backup, in
 .IR /etc/pezate/pezate.toml .
 .PP
-When at least one line is asked on its own, the screen first says how
-many, after an empty line:
+In line form, when at least one line is asked on its own, the screen
+first says how many, after an empty line:
 .RS
 .PP
 .BI "pezate now asks about " total " lines, one at a time: " a " from the list above and " b " changes to this server outside pezate.toml."
@@ -2096,6 +2128,126 @@ typed after it can answer it.
 A failure to write to the terminal is
 .BR terminal_unwritable .
 .PP
+The full\-screen view is used when the launcher handed over the
+setup's draw role (see
+.BR OPTIONS ):
+when
+.B TERM
+is set and is not
+.BR dumb ,
+the terminal is at least 80 columns by 24 rows, and the role started
+after the approval key step.
+It is not used when the setup's own proposal of the diff backup is
+asked first (that question and the screen after it are in line form),
+or when the review of the change cannot be built; the role is then
+stopped and the line
+.B "The full\-screen view did not start. The setup continues here as text."
+comes before the line form.
+The role runs as the user
+.BR pezate\-setup ,
+not as root, and is not the part that talked to the AI service.
+Root sends it the lines of the screen above (without its questions),
+every file this run writes with its bytes (the AI key file by its path
+only, not its content), the approval key, AI destination and protection
+level lines, and a check code of all of it.
+The page's title is
+.BR "Review and save" ;
+its own lines (the title, the line under it and its two choices) are
+in English in this version.
+The line under the page says how far it was read;
+.BR Down ,
+.B PgDn
+and
+.B Space
+read on.
+The page ends with
+.RS
+.PP
+The last check is plain text on purpose: pezate's root part draws it itself, so that no other part can change what you see.
+.br
+After this screen closes, pezate's root part prints four lines and every change that needs your approval, and asks you once more. Check that they match what you chose.
+.RE
+.PP
+and the check code.
+Only after the last line was shown are two choices offered,
+.B "Do not write"
+(chosen at the start) and
+.BR "Continue to the final check" ;
+Left, Right or Tab choose and Enter takes one.
+A change of the terminal's size shows the page again from the top and
+goes back to
+.BR "Do not write" .
+.BR "Do not write" ,
+.BR Esc ,
+.BR q ,
+Ctrl\-C, Ctrl\-Z, Ctrl\-\e, the end of input, no answer within 30
+minutes, or an answer from the role that is not the one expected for
+this review, prints
+.B "Nothing was written."
+and refuses with
+.BR declined .
+Nothing is approved on the page: after it, root stops the role, puts
+the terminal back and prints its own final check, made from its own
+values only:
+.RS
+.PP
+.EX
+== Final check (printed by pezate's root part) ==
+
+Approval key:     \fIfp\fP
+AI destination:   \fIhost\fP
+Protection level: \fIlevel\fP
+Files to write:   \fIn\fP   check code \fIcode\fP (as on the review screen)
+.EE
+.RE
+.PP
+where the approval key is
+.B "none (register one by hand afterwards)"
+when there is no key step, or ends with
+.B "(already registered)"
+when it is registered, the AI destination is
+.B none
+when there is none, and the check code is the one shown on the page.
+When lines are asked on their own, an empty line and
+.BI "These " total " changes need your approval:"
+follow, then each of those lines, after an empty line, as the line form
+shows it before its question: with its
+.BI [ i / total ]
+number, its mark and its notes.
+Then comes the one question:
+.RS
+.PP
+Write all of this? Type y to write; Enter alone writes nothing [y/N]:
+.RE
+.PP
+When the final check and the question do not fit the terminal's rows
+(24 when the terminal does not report them), the check is printed one
+part at a time, each part but the last followed by
+.RS
+.PP
+.BI "\-\- " shown " of " all " lines shown. Press Enter for the next lines; the question comes after the last line. \-\-"
+.RE
+.PP
+where a line typed there, whatever it is, only shows the next lines
+and the end of input writes nothing; the question comes after the last
+line.
+Only
+.B y
+or
+.B yes
+writes.
+Enter alone, any other answer
+.RB ( Y
+included), the end of input, or a
+.I /dev/tty
+that is not a terminal, prints
+.B "Nothing was written."
+and refuses with
+.BR declined ;
+the question is asked once.
+Input typed before the question is shown, and in the first 300
+milliseconds after it, is dropped.
+.PP
 When
 .B \-\-from\-setup
 refuses before it begins to write its first file (any refusal,
@@ -2126,7 +2278,7 @@ When the proposed file acts exactly as the current one (or as the
 built-in defaults when there is no file), the change is empty: the
 screen shows
 .B "The configuration is unchanged."
-and asks only
+and, in line form, asks only
 .RS
 .PP
 Finish the setup with this configuration (place the AI key, if any, make the system changes above, apply the polkit rules and restart the executor)? [Y/n]:
@@ -2136,6 +2288,9 @@ Since the marker does not exist at this point (step 4), a yes
 still writes the AI key, if the bundle holds one, restarts the
 executor, and writes the polkit rules and the marker, so that the next
 run does not start the setup again.
+On the full\-screen view, the final check then lists only the lines
+asked on their own (the approval key, the group, snapper and the
+restart), if any, and asks its one question.
 .SS Keys the setup may not change
 The setup may propose only the keys it is meant to set.
 Every key the comparison knows is in one of three closed lists: the keys

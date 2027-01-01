@@ -249,7 +249,7 @@ The setup also gives you what you need to approve: it creates your approval key 
 
 After the install, you run `pezate`, give the AI model's key, endpoint and model, choose the protection level (when none is declared), and approve the changes on the root screen; then you log out and log in again. In the usual case you type no configuration commands yourself; the sections below say when the setup leaves a step to you.
 
-The root screen also shows the system changes that the configuration needs, each on its own line, and makes them only after your `y` to that line and to the whole change:
+The root screen also shows the system changes that the configuration needs, each on its own line, and makes them only after your `y` (in line form to that line and to the whole change, on the full-screen view to the final check):
 
 - **The protection level:** when `/etc/pezate/pezate.toml` declares no level, the setup asks you for one (see [Protection level](#protection-level)), and the root screen asks you to approve it. When the file declares one, the setup keeps it and does not ask. The AI model does not choose the level, and its proposal cannot name it.
 - **Snapshots:** on a host at Protect-0 or Protect-1 with `[snapshot] backend = "snapper"`, where `/` is btrfs and snapper is installed, the setup creates the snapper configuration `root` for `/` when there is none (with timeline snapshots off), and adds the executor's user `pezate-exec` to that configuration's `ALLOW_USERS` (see [The root screen](#the-root-screen)).
@@ -318,7 +318,7 @@ The launcher, `pezate-setup-root`, runs as root, but the parts that look at the 
 
 ### Full-screen pages and going back
 
-When `TERM` is set and is not `dumb`, and the terminal is at least 80 columns by 24 rows, the setup shows its questions from the AI service on as full-screen pages instead of lines; this guide shows the line form. The answers go through the same checks and limits. The last line of a page names its keys, for example:
+When `TERM` is set and is not `dumb`, and the terminal is at least 80 columns by 24 rows, the setup shows its questions from the AI service on as full-screen pages instead of lines; this guide shows the line form. The approval key step stays in line form, and the root screen then shows the change on one full-screen page for reading only, followed by root's own final check as text (see [The root screen](#the-root-screen)). The answers go through the same checks and limits. The last line of a page names its keys, for example:
 
 ```text
 Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop
@@ -668,7 +668,7 @@ Protection level: Protect-1 (chosen by you in this setup; pezate cannot tell how
 
 For a level kept from the file, the first line ends `(declared in /etc/pezate/pezate.toml; the setup keeps it).` The root screen cannot see which number you typed in the setup: it receives the level from the setup's unprivileged parts. Compare the level shown here with the one you chose, and answer `n` if they differ.
 
-When at least one line is asked on its own, a line after an empty line first says how many, for example `pezate now asks about 5 lines, one at a time: 2 from the list above and 3 changes to this server outside pezate.toml.` Each marked line is then shown again on its own and asked:
+In line form, when at least one line is asked on its own, a line after an empty line first says how many, for example `pezate now asks about 5 lines, one at a time: 2 from the list above and 3 changes to this server outside pezate.toml.` Each marked line is then shown again on its own and asked:
 
 ```text
 Approve this marked change? [Y/n]: 
@@ -680,7 +680,7 @@ A level chosen in this setup is shown on its own line in the same way, also when
 Approve this protection level? [Y/n]: 
 ```
 
-After the marked lines of the configuration come, each asked the same way and counted with them (at most 20 lines asked one at a time in all), the approval key and the group:
+After the marked lines of the configuration come, each asked the same way and counted with them (at most 20 lines asked on their own in all), the approval key and the group:
 
 ```text
 + signers.d/<user>.pub <user> SHA256:<fingerprint> [APPROVER]
@@ -715,7 +715,7 @@ with the note `Creates the snapper configuration "root" for / (and its .snapshot
 
 with the note `Lets pezate's executor (the user pezate-exec) take and remove snapshots of / with this configuration. Users already listed stay: <users>.` The users listed now stay in the list. `ALLOW_USERS` lets `pezate-exec` create, delete, undo changes of and roll back snapshots of `/` with that configuration (see snapper(8), PERMISSIONS). When the setup does not do this step, the screen says why in a line that begins `Snapper: not set up by this setup, because `; for an `ALLOW_USERS` line of another form than `ALLOW_USERS="name name ..."` it leaves the line alone and shows the command to run by hand. Then do the snapper step of [3. Configure](#3-configure) by hand.
 
-Last among the lines asked one at a time:
+Last among the lines asked on their own:
 
 ```text
 + restart pezated-exec.service [RESTART]
@@ -729,7 +729,26 @@ Then the whole change:
 Write this configuration, make the system changes above and restart the executor? [Y/n]: 
 ```
 
-Enter alone or `y` approves. `n`, `N` or `no`, to any of these questions, or the end of input prints `Nothing was written.`; nothing is written or changed. Any other answer (`Y` and `yes` included) asks again, up to three times in all, then writes nothing in the same way. Input typed before a question is shown is dropped, so it never answers it. When the proposed file acts as the current one, the screen shows `The configuration is unchanged.` and asks only `Finish the setup with this configuration (place the AI key, if any, make the system changes above, apply the polkit rules and restart the executor)? [Y/n]: `.
+Enter alone or `y` approves. `n`, `N` or `no`, to any of these questions, or the end of input prints `Nothing was written.`; nothing is written or changed. Any other answer (`Y` and `yes` included) asks again, up to three times in all, then writes nothing in the same way. Input typed before a question is shown is dropped, so it never answers it. When the proposed file acts as the current one, the screen shows `The configuration is unchanged.` and, in line form, asks only `Finish the setup with this configuration (place the AI key, if any, make the system changes above, apply the polkit rules and restart the executor)? [Y/n]: `.
+
+On a terminal where the setup shows full-screen pages, the root screen is not asked line by line. After the approval key step, the setup starts its draw role, an unprivileged process that did not talk to the AI service, and the root screen has it show the lines above (without their questions), every file the setup writes with its content (the AI key file by its path only) and a check code, on one page titled `Review and save`, for reading only. Down, PgDn or Space read on. Only after the last line was shown can you choose `Do not write` (chosen at the start) or `Continue to the final check` with Left, Right or Tab and Enter; `Do not write`, Esc, `q`, Ctrl-C or the end of input prints `Nothing was written.` and writes nothing. The page's own lines are in English in this version. Nothing is approved on the page: the root screen then stops the draw role and prints its own final check:
+
+```text
+== Final check (printed by pezate's root part) ==
+
+Approval key:     <fingerprint>
+AI destination:   <host>
+Protection level: <level>
+Files to write:   <n>   check code <code> (as on the review screen)
+```
+
+followed by `These <total> changes need your approval:` and each line that line form asks on its own, with its `[<i>/<total>]`, its mark and its notes, and then one question:
+
+```text
+Write all of this? Type y to write; Enter alone writes nothing [y/N]: 
+```
+
+Check that the lines match what you chose and that the check code is the one on the page. Only `y` or `yes` writes; Enter alone, any other answer (`Y` included) or the end of input prints `Nothing was written.` and writes nothing; the question is asked once. When the final check does not fit the terminal, it is printed in parts, each but the last followed by `-- <shown> of <all> lines shown. Press Enter for the next lines; the question comes after the last line. --`; what you type there only shows the next lines. When the setup itself offers the diff backup, or the full-screen view cannot be used, the root screen is in line form as above, after the line `The full-screen view did not start. The setup continues here as text.` when the draw role had started.
 
 ### What is written
 
