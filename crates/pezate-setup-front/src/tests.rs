@@ -621,8 +621,8 @@ fn an_empty_key_ends_without_the_ai() {
     assert!(ai.sent.is_empty());
     assert!(term.out.contains(&w(t::NO_KEY_LINE)));
     assert!(!term.out.contains(&w(t::ENDPOINT_PROMPT)));
-    // Enter alone gives no key: no star.
-    assert!(!term.out.contains('*'));
+    // Enter alone gives no key: no star (the prompt names the star).
+    assert!(!term.out.replace(&w(t::KEY_PROMPT), "").contains('*'));
 }
 
 /// After an accepted key, the stars typed stay on the prompt's line, one
@@ -2583,17 +2583,17 @@ fn the_menu_and_its_texts_are_exact() {
     );
     assert_eq!(
         t::KEY_PROMPT_OPENAI,
-        "API key for OpenAI (not shown while you type; press Enter alone to stop and \
+        "API key for OpenAI (shown as * while you type; press Enter alone to stop and \
          configure pezate by hand instead): "
     );
     assert_eq!(
         t::KEY_PROMPT_ANTHROPIC,
-        "API key for Anthropic (not shown while you type; press Enter alone to stop and \
+        "API key for Anthropic (shown as * while you type; press Enter alone to stop and \
          configure pezate by hand instead): "
     );
     assert_eq!(
         t::KEY_PROMPT,
-        "AI API key (not shown while you type; press Enter alone to stop and configure \
+        "AI API key (shown as * while you type; press Enter alone to stop and configure \
          pezate by hand instead): "
     );
     assert_eq!(
@@ -2964,6 +2964,11 @@ fn now_and_proposed_values_line_up() {
     }
 }
 
+/// The texts whose tables hold the English text in every language but
+/// Japanese: the key prompts, which now say that the key is shown as
+/// `*`.
+const ENGLISH_BUT_JA: [&str; 3] = [t::KEY_PROMPT_OPENAI, t::KEY_PROMPT_ANTHROPIC, t::KEY_PROMPT];
+
 /// The same dialogue in English and in each language: every keyed fixed
 /// text that the English run shows is shown translated, and no longer
 /// in English; the AI's lines and the values are the same.
@@ -3006,6 +3011,12 @@ fn a_dialogue_in_another_language_shows_every_fixed_text_translated() {
             }
             let shown = t::tr(lang, en);
             assert!(bare(&out).contains(&bare(shown)), "{lang:?} {key}");
+            // The tables but Japanese hold the English text of the key
+            // prompts until they are translated.
+            if lang != pezate_i18n::Lang::Ja && ENGLISH_BUT_JA.contains(en) {
+                assert_eq!(shown, *en, "{lang:?} {key}");
+                continue;
+            }
             // A short English text can be part of a longer one.
             if en.len() > 12 {
                 assert!(
@@ -4328,7 +4339,13 @@ mod pages {
         let s = r.term.borrow();
         assert!(!contains(&s.out, KEY.as_bytes()));
         assert!(!contains(&s.out, b"CANARY"));
-        assert!(!contains(&s.out, b"***"));
+        // Only one star for each character, in the field, and no byte
+        // of the key: not its head, not its last four.
+        let stars = format!("> {} ", "*".repeat(KEY.len()));
+        assert!(contains(&s.out, stars.as_bytes()));
+        assert!(!contains(&s.out, "*".repeat(KEY.len() + 1).as_bytes()));
+        assert!(!contains(&s.out, &KEY.as_bytes()[..8]));
+        assert!(!contains(&s.out, &KEY.as_bytes()[KEY.len() - 4..]));
         // A pasted key is the same.
         let mut script = pick(2);
         script.push(ty(format!("\x1b[200~{KEY}\x1b[201~").as_bytes()));
@@ -4339,6 +4356,37 @@ mod pages {
         let parsed = pezate_config_apply::from_setup::parse_bundle(b.as_ref()).unwrap();
         assert_eq!(parsed.ai_key.as_ref().unwrap().bytes(), KEY.as_bytes());
         assert!(!contains(&r.term.borrow().out, b"CANARY"));
+    }
+
+    /// Stopping with part of the key typed (Ctrl-C, Ctrl-Z, Ctrl-\\,
+    /// or the terminal hanging up) leaves the terminal as it was, and
+    /// no byte of the key was drawn: only its stars.
+    #[test]
+    fn stopping_in_the_key_field_restores_the_terminal() {
+        let half = &KEY[..12];
+        for stop_key in [key::CTRL_C, b"\x1a".as_slice(), b"\x1c".as_slice()] {
+            let mut script = pick(2);
+            script.extend([ty(half.as_bytes()), ty(stop_key)]);
+            script.extend(pick(1));
+            let r = run(script);
+            stopped_with(&r, stop::CANCELLED);
+            let s = r.term.borrow();
+            assert_eq!(s.mode, COOKED, "{stop_key:?}");
+            assert!(!contains(&s.out, half.as_bytes()), "{stop_key:?}");
+            assert!(!contains(&s.out, &half.as_bytes()[..6]), "{stop_key:?}");
+            let stars = format!("> {} ", "*".repeat(half.len()));
+            assert!(contains(&s.out, stars.as_bytes()), "{stop_key:?}");
+            assert!(r.ai.sent.is_empty());
+        }
+        // The terminal ends with the key half typed.
+        let mut script = pick(2);
+        script.push(ty(half.as_bytes()));
+        let r = run(script);
+        assert!(matches!(r.outcome, Outcome::Stop(_)), "{:?}", r.outcome);
+        let s = r.term.borrow();
+        assert_eq!(s.mode, COOKED);
+        assert!(!contains(&s.out, &half.as_bytes()[..6]));
+        assert!(r.ai.sent.is_empty());
     }
 
     /// Why a typed answer was refused is under the field after `! `;

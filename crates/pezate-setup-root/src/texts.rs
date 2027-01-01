@@ -84,8 +84,11 @@ pub const AI_RESOLVE: &str = "The endpoint's host name could not be resolved; ch
 pub const AI_CONNECT: &str = "pezate could not connect to the endpoint in time; check the \
      network and any firewall between this server and the endpoint.";
 /// See [`AI_RESOLVE`].
-pub const AI_UNAUTHORIZED: &str = "The AI service refused the API key (HTTP {status}); check \
-     that the key is right and is for this service.";
+/// For HTTP 401 the sentence is the decided one word for word; 403,
+/// the other status of the code, is named as it came.
+pub const AI_UNAUTHORIZED: &str = "The AI service refused the API key (HTTP {status}). The key \
+     may be incomplete, mistyped or revoked, or it may belong to another service. Nothing was \
+     written. Check the key, then start the setup again.";
 /// See [`AI_RESOLVE`].
 pub const AI_RATE_LIMITED: &str = "The AI service asked pezate to wait (HTTP 429); try again \
      later, or check your account's limits.";
@@ -97,7 +100,8 @@ pub const AI_HTTP_STATUS: &str =
 /// [`approver::key_retry_line`] as a template.
 pub const KEY_RETRY: &str = "pezate setup: the key you just made has no passphrase, and \
      pezate does not accept an approval key without one, so the key was deleted. ssh-keygen \
-     asks again now (try {k} of {n}): type a passphrase that is not empty.";
+     asks again now (try {k} of {n}): type a passphrase that is not empty. Nothing appears \
+     while you type.";
 
 /// The ASCII texts each translation keeps as they are, as often as the
 /// English text has them (checked by the tests with

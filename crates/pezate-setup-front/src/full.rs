@@ -16,7 +16,9 @@
 //!   is the one the cursor is on, and the dialogue says where it
 //!   starts: at the consent page on "Do not send", so Enter alone
 //!   does not send.
-//! - The API key is not shown at all, not even as stars.
+//! - The API key is shown as one `*` for each character typed (and
+//!   the count when the stars do not fit); the page gets only that
+//!   count, never a byte of the key.
 //! - Why an answer typed into a field was refused is shown under the
 //!   field, after `! `, until something is typed.
 //! - While the AI part works, a line shows how long the wait has
@@ -35,7 +37,7 @@
 use std::time::Duration;
 
 use pezate_i18n::Lang;
-use pezate_setup_screen::{Block, Choice, Extra, Form, Page, Picked, Sink, Stopped};
+use pezate_setup_screen::{Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped};
 use pezate_term::Device;
 
 use crate::secret::Secret;
@@ -79,8 +81,8 @@ impl Sink for LineSink {
     fn clear(&mut self) {
         self.0.clear();
     }
-    fn shown(&self) -> Option<&str> {
-        Some(&self.0)
+    fn shown(&self) -> Shown<'_> {
+        Shown::Text(&self.0)
     }
 }
 
@@ -117,8 +119,12 @@ impl Sink for SecretSink {
         crate::secret::wipe(self.buf.as_mut());
         self.len = 0;
     }
-    fn shown(&self) -> Option<&str> {
-        None
+    /// Only how many characters were typed: the first byte of each
+    /// (a byte that does not continue a character). No byte of the key
+    /// leaves this buffer.
+    fn shown(&self) -> Shown<'_> {
+        let typed = self.buf.as_ref().get(..self.len).unwrap_or_default();
+        Shown::Stars(typed.iter().filter(|b| **b & 0xc0 != 0x80).count())
     }
 }
 
@@ -359,7 +365,8 @@ impl<D: Device> Ui for FullUi<D> {
         answer.cloned().ok_or(Cancelled)
     }
 
-    /// A field that shows nothing of what is typed, not even how much.
+    /// A field that shows one `*` for each character typed and nothing
+    /// else of it ([`SecretSink::shown`]).
     /// After it the key reader drops what it held ([`Form::forget`]).
     fn secret(&mut self, prompt: &str, max: usize) -> Result<Secret, Cancelled> {
         if !self.form.is_full() {

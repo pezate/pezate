@@ -1129,7 +1129,54 @@ fn change_line(c: &Change) -> String {
         current: Current::Present,
         changes: vec![c.clone()],
     };
-    one.to_text().lines().next().unwrap_or_default().to_string()
+    level_named_line(one.to_text().lines().next().unwrap_or_default())
+}
+
+/// The diff as the root screen shows it: [`Diff::to_text`], with the
+/// protection level named on its line ([`level_named_line`]).
+fn diff_text(d: &Diff) -> String {
+    d.to_text()
+        .split_inclusive('\n')
+        .map(|l| match l.strip_suffix('\n') {
+            Some(l) => format!("{}\n", level_named_line(l)),
+            None => level_named_line(l),
+        })
+        .collect()
+}
+
+/// `line` of the diff; on the line of `host.protection_level` each
+/// level, a fixed word of the configuration (`PL0` to `PL3`), is named
+/// as the screens name it, with the word of the file after it:
+/// `Protect-0 (PL0 in the file)`. So whoever opens the file later finds
+/// the word they were shown. Any other line is kept as it is.
+pub(crate) fn level_named_line(line: &str) -> String {
+    let mut words = line.split(' ');
+    let (Some(_sign), Some("host.protection_level")) = (words.next(), words.next()) else {
+        return line.to_string();
+    };
+    line.split(' ')
+        .map(|w| match w.strip_prefix("PL") {
+            Some(n @ ("0" | "1" | "2" | "3")) => format!("Protect-{n} ({w} in the file)"),
+            _ => w.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Printed before the first question of the root screen: what the `m`
+/// of `[n/m]` counts. `{a}` are the lines of the diff asked one at a
+/// time, `{b}` the changes of this server outside `pezate.toml` (the
+/// approval key, the group, snapper and the restart), both counted from
+/// what this process holds.
+pub const COUNT_LINE: &str = "pezate now asks about {total} lines, one at a time: {a} from the \
+     list above and {b} changes to this server outside pezate.toml.";
+
+/// [`COUNT_LINE`] with its numbers.
+pub fn count_line(alone: usize, outside: usize) -> String {
+    COUNT_LINE
+        .replace("{total}", &(alone + outside).to_string())
+        .replace("{a}", &alone.to_string())
+        .replace("{b}", &outside.to_string())
 }
 
 /// What a successful `--from-setup` run did.
@@ -1552,7 +1599,7 @@ pub fn approve_with(
         screen.push_str(UNCHANGED_LINE);
         screen.push('\n');
     } else {
-        screen.push_str(&d.to_text());
+        screen.push_str(&diff_text(d));
     }
     let mut under: Vec<&str> = Vec::new();
     match key {
@@ -1573,6 +1620,10 @@ pub fn approve_with(
     term.write_str(&screen).map_err(|()| unwritable())?;
     let alone = asked_count(d);
     let total = alone + extra.marked.len();
+    if total > 0 {
+        let s = format!("\n{}\n", count_line(alone, extra.marked.len()));
+        term.write_str(&s).map_err(|()| unwritable())?;
+    }
     for (i, c) in d.changes.iter().filter(|c| asked_alone(c)).enumerate() {
         let mut s = format!("\n[{}/{total}] {}\n", i + 1, change_line(c));
         if let Some(n) = c.note() {

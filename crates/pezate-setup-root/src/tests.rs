@@ -3865,6 +3865,39 @@ mod languages {
         v
     }
 
+    /// The Japanese texts before ssh-keygen and of a refused API key are
+    /// the decided ones, word for word.
+    #[test]
+    fn the_japanese_key_texts_are_the_decided_ones() {
+        let ja = |l: &str| shown(Lang::Ja, l);
+        assert_eq!(
+            ja(approver::KEY_READY_PROMPT),
+            "\u{307e}\u{3060}\u{30d1}\u{30b9}\u{30d5}\u{30ec}\u{30fc}\u{30ba}\u{3092}\u{5165}\u{529b}\u{3057}\u{306a}\u{3044}\u{3067}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}Enter \u{3092}\u{62bc}\u{3059}\u{3068} ssh-keygen \u{304c}\u{59cb}\u{307e}\u{308a}\u{3001}\u{30d1}\u{30b9}\u{30d5}\u{30ec}\u{30fc}\u{30ba}\u{3092} 3 \u{56de}\u{305f}\u{305a}\u{306d}\u{307e}\u{3059}\u{ff08}\u{9375}\u{3092}\u{4f5c}\u{308b}\u{3068}\u{304d}\u{306b} 2 \u{56de}\u{3001}\u{78ba}\u{304b}\u{3081}\u{308b}\u{3068}\u{304d}\u{306b} 1 \u{56de}\u{ff09}\u{3002}\u{5165}\u{529b}\u{3057}\u{3066}\u{3082} * \u{3082}\u{542b}\u{3081}\u{3066}\u{4f55}\u{3082}\u{8868}\u{793a}\u{3055}\u{308c}\u{307e}\u{305b}\u{3093}\u{304c}\u{3001}ssh-keygen \u{306f}\u{305d}\u{3046}\u{3044}\u{3046}\u{4f5c}\u{308a}\u{3067}\u{3001}\u{5165}\u{529b}\u{306f}\u{5c4a}\u{3044}\u{3066}\u{3044}\u{307e}\u{3059}\u{3002}ssh-keygen \u{3092}\u{59cb}\u{3081}\u{308b}\u{306b}\u{306f} Enter \u{3092}\u{62bc}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}: "
+        );
+        // Each text right before ssh-keygen asks says that nothing
+        // appears, as the English one does.
+        let nothing = "\u{4f55}\u{3082}\u{8868}\u{793a}\u{3055}\u{308c}\u{307e}\u{305b}\u{3093}";
+        for line in [
+            approver::KEY_READY_PROMPT.to_string(),
+            approver::KEY_RECHECK_LINE.to_string(),
+            approver::KEY_CHECK_LINE.to_string(),
+            approver::key_retry_line(2),
+        ] {
+            assert!(ja(&line).contains(nothing), "{line}");
+        }
+        let refused = aistop::reason(Some(AiDetail {
+            code: "ai_unauthorized",
+            status: Some(401),
+        }));
+        assert!(
+            ja(&refused).ends_with(
+                "\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{3093}\u{3067}\u{3044}\u{307e}\u{305b}\u{3093}\u{3002}\u{30ad}\u{30fc}\u{3092}\u{78ba}\u{304b}\u{3081}\u{3066}\u{3001}\u{3082}\u{3046}\u{4e00}\u{5ea6}\u{30bb}\u{30c3}\u{30c8}\u{30a2}\u{30c3}\u{30d7}\u{3092}\u{59cb}\u{3081}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}"
+            ),
+            "{}",
+            ja(&refused)
+        );
+    }
+
     /// Each of the six tables has exactly the `root.` keys; placeholders,
     /// "AI>" and the paths and commands are checked as for the front.
     #[test]
@@ -3874,11 +3907,28 @@ mod languages {
     }
 
     /// The lines whose tables hold the English text in every language
-    /// but Japanese: the two lines of the draw-only role's start.
-    const ENGLISH_BUT_JA: [&str; 2] = [crate::draw::OPENING_LINE, crate::draw::FALLBACK_LINE];
+    /// but Japanese: the two lines of the draw-only role's start, the
+    /// texts before ssh-keygen asks for the passphrase and the reason
+    /// of a refused API key (changed after the translations were made).
+    fn english_but_ja() -> Vec<String> {
+        let mut v: Vec<String> = [
+            crate::draw::OPENING_LINE,
+            crate::draw::FALLBACK_LINE,
+            approver::KEY_PASSPHRASE_LINE,
+            approver::KEY_READY_PROMPT,
+            approver::KEY_READY_TYPED_PROMPT,
+            approver::KEY_RECHECK_LINE,
+            approver::KEY_CHECK_LINE,
+        ]
+        .map(String::from)
+        .into();
+        v.extend((2..=approver::KEY_TRIES).map(approver::key_retry_line));
+        v.extend(["401", "403"].map(|n| texts::AI_UNAUTHORIZED.replace("{status}", n)));
+        v
+    }
 
     /// Every line, in each language, is translated (none is left in
-    /// English, but [`ENGLISH_BUT_JA`] outside Japanese), keeps its
+    /// English, but [`english_but_ja`] outside Japanese), keeps its
     /// codes and statuses, and does not start with "AI>"; English and
     /// `other` are unchanged.
     #[test]
@@ -3891,7 +3941,7 @@ mod languages {
         for lang in TRANSLATED {
             for line in &lines {
                 let t = shown(lang, line);
-                if lang != Lang::Ja && ENGLISH_BUT_JA.contains(&line.as_str()) {
+                if lang != Lang::Ja && english_but_ja().contains(line) {
                     assert_eq!(&t, line, "{lang:?}: {line}");
                     continue;
                 }

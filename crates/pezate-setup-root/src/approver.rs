@@ -210,10 +210,10 @@ pub const KEY_CREATE_LINE: &str = "pezate setup: creating your approval key with
      private key or its passphrase (only ssh-keygen does).";
 
 /// Printed after [`KEY_CREATE_LINE`].
-pub const KEY_PASSPHRASE_LINE: &str = "A passphrase is required: pezate refuses an approval \
-     key without one, and you type it at every approval. pezate never reads it; only \
-     ssh-keygen does. If you forget it, nobody can recover it: you then make a new key and \
-     register it again (see \"2. Allow yourself to approve\" in the getting-started guide).";
+pub const KEY_PASSPHRASE_LINE: &str = "Choose a passphrase for this key. You type it at every \
+     approval, and pezate refuses an empty one. If you forget it, nobody can recover it: you \
+     then make a new key and register it again (see \"2. Allow yourself to approve\" in the \
+     getting-started guide).";
 
 /// How many times ssh-keygen is run to make the key before the setup
 /// gives up on a key with an empty passphrase.
@@ -227,17 +227,21 @@ pub const KEY_TRIES: u32 = 3;
 /// stops the setup as `cancelled`. So a key press made while the
 /// proposal was still on the screen cannot reach ssh-keygen's passphrase
 /// question as an empty passphrase. When stdin is not a terminal, any
-/// line goes on.
-pub const KEY_READY_PROMPT: &str = "Next, ssh-keygen creates your approval key. It asks for \
-     a passphrase twice; the passphrase cannot be empty, and you type it each time you approve. \
-     Press Enter to continue: ";
+/// line goes on. It starts with "do not type yet", and the count it
+/// says is the count of questions: two while ssh-keygen makes the key
+/// and one for the check with `ssh-keygen -y` ([`KEY_RECHECK_LINE`]).
+pub const KEY_READY_PROMPT: &str = "Do not type the passphrase yet. After you press Enter, \
+     ssh-keygen starts and asks for it 3 times: twice to make the key and once to check it. \
+     Nothing appears while you type, not even *; ssh-keygen works that way, and it does \
+     receive what you type. Press Enter to start ssh-keygen: ";
 
 /// Printed (with no line end) in place of [`KEY_READY_PROMPT`] after a
 /// line that was not empty: what was typed (a passphrase meant for
 /// ssh-keygen, for example) was not shown, was not kept and is in no
 /// text of the setup.
-pub const KEY_READY_TYPED_PROMPT: &str = "It looks like something was typed here. It was not \
-     shown and has been discarded. Press Enter without typing anything to continue: ";
+pub const KEY_READY_TYPED_PROMPT: &str = "ssh-keygen has not started yet, so what you typed \
+     was discarded (it was not shown). Press Enter alone first, then type the passphrase when \
+     ssh-keygen asks: ";
 
 /// How many lines that are not empty the pause takes before the setup
 /// stops (`too_many_tries`, as the front's questions after their third
@@ -250,7 +254,8 @@ pub fn key_retry_line(next: u32) -> String {
     format!(
         "pezate setup: the key you just made has no passphrase, and pezate does not accept \
          an approval key without one, so the key was deleted. ssh-keygen asks again now \
-         (try {next} of {KEY_TRIES}): type a passphrase that is not empty."
+         (try {next} of {KEY_TRIES}): type a passphrase that is not empty. Nothing appears \
+         while you type."
     )
 }
 
@@ -290,14 +295,14 @@ pub const KEY_OPEN_LINE: &str = "pezate-setup-root: ~/.config/pezate/approval_ed
 
 /// Printed after ssh-keygen made a new key, before `ssh-keygen -y`
 /// checks it.
-pub const KEY_RECHECK_LINE: &str = "pezate setup: checking the new key with ssh-keygen -y as \
-     you; type the passphrase you just chose when ssh-keygen asks for it.";
+pub const KEY_RECHECK_LINE: &str = "pezate setup: the key was made. To check it, ssh-keygen -y \
+     asks you for the same passphrase once more. Nothing appears while you type.";
 
 /// Printed before ssh-keygen checks an existing pair.
 pub const KEY_CHECK_LINE: &str = "pezate setup: checking your approval key \
      ~/.config/pezate/approval_ed25519 with ssh-keygen -y as you (not as root); type its \
      passphrase if ssh-keygen asks for it. pezate does not read the private key \
-     (ssh-keygen reads it).";
+     (ssh-keygen reads it). Nothing appears while you type.";
 
 /// How long `ssh-keygen -y -P ''` (and the deletion of a new key) may
 /// take. ssh-keygen does not ask anything when `-P` is given; the wait

@@ -8,7 +8,7 @@ use pezate_term::Size;
 
 use crate::fake::{fake, key, paste, typed, Fake, Shared, Step, COOKED};
 use crate::texts as t;
-use crate::{Block, Choice, Extra, Form, Page, Picked, Sink, Stopped, Until};
+use crate::{Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped, Until};
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,8 +51,8 @@ impl Sink for Line {
     fn clear(&mut self) {
         self.0.clear();
     }
-    fn shown(&self) -> Option<&str> {
-        Some(&self.0)
+    fn shown(&self) -> Shown<'_> {
+        Shown::Text(&self.0)
     }
 }
 
@@ -67,8 +67,8 @@ impl Sink for Hidden {
     fn clear(&mut self) {
         self.0.clear();
     }
-    fn shown(&self) -> Option<&str> {
-        None
+    fn shown(&self) -> Shown<'_> {
+        Shown::Stars(self.0.chars().count())
     }
 }
 
@@ -739,7 +739,7 @@ fn text_of_the_ai_is_rows_with_the_prefix_at_the_left_edge() {
 }
 
 #[test]
-fn a_field_shows_what_is_typed_and_a_secret_shows_nothing() {
+fn a_field_shows_what_is_typed_and_a_secret_shows_only_stars() {
     let (mut f, s) = form(typed(&[b"gpt", b"x", key::BACKSPACE, key::ENTER]));
     let mut line = Line(String::new());
     assert_eq!(f.field(&page(&["Model:"]), &mut line, None), Ok(()));
@@ -758,15 +758,71 @@ fn a_field_shows_what_is_typed_and_a_secret_shows_nothing() {
     assert_eq!(hidden.0, secret);
     let s = s.borrow();
     let out = String::from_utf8_lossy(&s.out);
-    assert!(!out.contains(&secret[..6]) && !out.contains(&secret[10..16]));
-    // Not even its length: the field is the same before and after.
-    assert!(!out.contains('*'));
-    let field = format!("| >{}|", " ".repeat(76));
-    assert!(s.plain().lines().any(|r| r == field));
+    // No byte of the key on the screen, not its head, not its end.
+    for part in [&secret[..6], &secret[10..16], &secret[secret.len() - 4..]] {
+        assert!(!out.contains(part), "{part}");
+    }
+    // One star for each character, in the field.
+    let field = format!(
+        "| > {}{} |",
+        "*".repeat(secret.len()),
+        " ".repeat(76 - 2 - secret.len())
+    );
+    assert!(s.plain().lines().any(|r| r == field), "{}", s.plain());
+    // Every row of the field: only its mark, stars and the frame.
     assert!(s
         .plain()
         .lines()
-        .all(|r| !r.starts_with("| >") || r == field));
+        .filter(|r| r.starts_with("| >"))
+        .all(|r| r.chars().all(|c| matches!(c, '|' | '>' | '*' | ' '))));
+}
+
+/// Each character typed adds a star and Backspace takes one away.
+#[test]
+fn a_secret_field_counts_up_and_down_with_the_keys() {
+    let (mut f, s) = form(vec![
+        Step::Type(b"abc".to_vec()),
+        Step::Type(key::BACKSPACE.to_vec()),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    let mut hidden = Hidden(String::new());
+    assert_eq!(f.field(&page(&["API key:"]), &mut hidden, None), Ok(()));
+    assert_eq!(hidden.0, "ab");
+    let s = s.borrow();
+    let last = s.screen_text();
+    assert!(last.contains("| > ** "), "{last}");
+    assert!(!last.contains("***"), "{last}");
+    let out = String::from_utf8_lossy(&s.out);
+    assert!(
+        out.contains("***"),
+        "the third star was drawn before Backspace"
+    );
+}
+
+/// More characters than fit: stars up to the end of the field, then
+/// the count; the row stays in the field.
+#[test]
+fn a_long_secret_shows_stars_and_the_count() {
+    assert_eq!(crate::form::stars(Lang::En, 3, 74), "***");
+    assert_eq!(crate::form::stars(Lang::En, 74, 74), "*".repeat(74));
+    let long = crate::form::stars(Lang::En, 200, 74);
+    assert_eq!(long.len(), 74);
+    assert!(long.ends_with("** (200 characters)"), "{long}");
+    let ja = crate::form::stars(Lang::Ja, 200, 74);
+    assert!(ja.ends_with("* (200 \u{6587}\u{5b57})"), "{ja}");
+    assert_eq!(pezate_i18n::width(&ja), 74);
+
+    let key = "k".repeat(120);
+    let (mut f, s) = form(vec![
+        Step::Type(paste(&key)),
+        Step::Type(key::ENTER.to_vec()),
+    ]);
+    let mut hidden = Hidden(String::new());
+    assert_eq!(f.field(&page(&["API key:"]), &mut hidden, None), Ok(()));
+    let s = s.borrow();
+    let row = format!("| > {} |", crate::form::stars(Lang::En, 120, 74));
+    assert!(s.plain().lines().any(|r| r == row), "{}", s.plain());
+    assert!(!String::from_utf8_lossy(&s.out).contains("kkkk"));
 }
 
 /// Why the answer before was refused is under the field after `! `,

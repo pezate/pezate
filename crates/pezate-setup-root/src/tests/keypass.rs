@@ -23,20 +23,20 @@ use crate::{exit_code, real, CHILD_PATH};
 /// constant shows up as a failed test.
 const RETRY_2: &str = "pezate setup: the key you just made has no passphrase, and pezate does \
      not accept an approval key without one, so the key was deleted. ssh-keygen asks again now \
-     (try 2 of 3): type a passphrase that is not empty.";
+     (try 2 of 3): type a passphrase that is not empty. Nothing appears while you type.";
 const RETRY_3: &str = "pezate setup: the key you just made has no passphrase, and pezate does \
      not accept an approval key without one, so the key was deleted. ssh-keygen asks again now \
-     (try 3 of 3): type a passphrase that is not empty.";
+     (try 3 of 3): type a passphrase that is not empty. Nothing appears while you type.";
 const STOP: &str = "pezate setup: the key you just made still has no passphrase after 3 tries, \
      so nothing was written. Run pezate again when you are ready to choose a passphrase.";
 const EXISTING: &str = "pezate setup: your approval key ~/.config/pezate/approval_ed25519 has \
      no passphrase, and pezate does not use an approval key without one. Add a passphrase \
      with: ssh-keygen -p -f ~/.config/pezate/approval_ed25519 (ssh-keygen asks for it on your \
      terminal; pezate never reads it). Then run pezate again.";
-const REQUIRED: &str = "A passphrase is required: pezate refuses an approval key without one, \
-     and you type it at every approval. pezate never reads it; only ssh-keygen does. If you \
-     forget it, nobody can recover it: you then make a new key and register it again (see \"2. \
-     Allow yourself to approve\" in the getting-started guide).";
+const REQUIRED: &str = "Choose a passphrase for this key. You type it at every approval, and \
+     pezate refuses an empty one. If you forget it, nobody can recover it: you then make a new \
+     key and register it again (see \"2. Allow yourself to approve\" in the getting-started \
+     guide).";
 
 /// A synthetic security-key public key line (never a real one).
 const SK_PUBKEY: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t";
@@ -117,9 +117,57 @@ fn the_two_codes_have_statuses_of_their_own() {
 // ------------------------- the flow: the pause before ssh-keygen
 
 /// The decided text, written out (no line end; the trailing space stays).
-const READY: &str = "Next, ssh-keygen creates your approval key. It asks for a passphrase \
-     twice; the passphrase cannot be empty, and you type it each time you approve. Press Enter \
-     to continue: ";
+const READY: &str = "Do not type the passphrase yet. After you press Enter, ssh-keygen starts \
+     and asks for it 3 times: twice to make the key and once to check it. Nothing appears while \
+     you type, not even *; ssh-keygen works that way, and it does receive what you type. Press \
+     Enter to start ssh-keygen: ";
+/// The decided texts of the two ssh-keygen -y checks, written out.
+const RECHECK: &str = "pezate setup: the key was made. To check it, ssh-keygen -y asks you for \
+     the same passphrase once more. Nothing appears while you type.";
+const CHECK: &str = "pezate setup: checking your approval key ~/.config/pezate/approval_ed25519 \
+     with ssh-keygen -y as you (not as root); type its passphrase if ssh-keygen asks for it. \
+     pezate does not read the private key (ssh-keygen reads it). Nothing appears while you \
+     type.";
+
+/// The count the pause says is the count of the passphrase questions
+/// of a new key: ssh-keygen asks twice when it makes the key and once
+/// when -y checks it. Every text right before ssh-keygen asks says
+/// that nothing appears while the passphrase is typed.
+#[test]
+fn the_pause_says_how_often_ssh_keygen_asks_and_that_nothing_appears() {
+    assert_eq!(approver::KEY_RECHECK_LINE, RECHECK);
+    assert_eq!(approver::KEY_CHECK_LINE, CHECK);
+    assert!(READY.starts_with("Do not type the passphrase yet."));
+    assert!(READY.contains("3 times: twice to make the key and once to check it"));
+    let mut h = Fake::new();
+    assert_eq!(run(&mut h, &os(&["en"])), End::Refused("handoff_failed"));
+    // ssh-keygen without -y asks twice (the passphrase and its repeat),
+    // ssh-keygen -y once.
+    let asks: usize = keys(&h)
+        .iter()
+        .map(|k| match *k {
+            "key_child 1000 Create" => 2,
+            "key_child 1000 Check" => 1,
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(asks, 3);
+    for text in [
+        READY,
+        approver::KEY_READY_TYPED_PROMPT,
+        RECHECK,
+        CHECK,
+        RETRY_2,
+        RETRY_3,
+    ] {
+        assert!(
+            text.contains("Nothing appears while you type")
+                || text.contains("when ssh-keygen asks"),
+            "{text}"
+        );
+        assert!(text.bytes().all(|b| (0x20..0x7f).contains(&b)), "{text}");
+    }
+}
 
 #[test]
 fn the_pause_comes_after_the_lines_and_before_ssh_keygen() {

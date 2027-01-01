@@ -81,9 +81,20 @@ pub trait Sink {
     fn pop(&mut self);
     /// Take all of them away.
     fn clear(&mut self);
-    /// What was typed, to be shown in the field; `None` for a secret,
-    /// of which nothing is shown, not even how long it is.
-    fn shown(&self) -> Option<&str>;
+    /// What the field shows of what was typed.
+    fn shown(&self) -> Shown<'_>;
+}
+
+/// What a field shows of what was typed ([`Sink::shown`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown<'a> {
+    /// The text as it was typed.
+    Text(&'a str),
+    /// A secret: only how many characters were typed. The field shows
+    /// one `*` for each; when they do not fit, as many `*` as fit and
+    /// the count after them. No character of the secret reaches the
+    /// page.
+    Stars(usize),
 }
 
 /// A key of a page of choices that answers it without a choice (the
@@ -262,6 +273,22 @@ fn border(width: usize, mark: Option<char>) -> Text {
     Text::own(&line)
 }
 
+/// The row of a secret field of `cols` columns for `n` characters:
+/// one `*` for each, or, when they do not fit, `*` up to the end of
+/// the field with the count after them. It is made from the count
+/// only.
+pub(crate) fn stars(lang: Lang, n: usize, cols: usize) -> String {
+    if n <= cols {
+        return "*".repeat(n);
+    }
+    let count = format!(
+        " {}",
+        pezate_i18n::subst(tr(lang, t::FIELD_COUNT), &[("n", &n.to_string())])
+    );
+    let room = cols.saturating_sub(pezate_i18n::width(&count));
+    format!("{}{count}", "*".repeat(room))
+}
+
 /// `| text    |`.
 fn boxed(width: usize, text: &Text) -> Text {
     let pad = width.saturating_sub(4).saturating_sub(text.cols());
@@ -339,12 +366,21 @@ impl<D: Device> Form<D> {
                 if !rows.is_empty() {
                     rows.push(Text::own(""));
                 }
-                // What the person typed is text from outside: escaped,
-                // and never a row without the field's mark or indent.
-                let typed = Text::free(sink.shown().unwrap_or(""));
-                for (i, l) in typed.wrap(width - 2).iter().enumerate() {
-                    let head = if i == 0 { "> " } else { "  " };
-                    rows.push(Text::own(&format!("{head}{}", l.as_str())));
+                match sink.shown() {
+                    Shown::Text(typed) => {
+                        // What the person typed is text from outside:
+                        // escaped, and never a row without the field's
+                        // mark or indent.
+                        let typed = Text::free(typed);
+                        for (i, l) in typed.wrap(width - 2).iter().enumerate() {
+                            let head = if i == 0 { "> " } else { "  " };
+                            rows.push(Text::own(&format!("{head}{}", l.as_str())));
+                        }
+                    }
+                    Shown::Stars(n) => {
+                        let stars = stars(self.lang, n, width - 2);
+                        rows.push(Text::own(&format!("> {stars}")));
+                    }
                 }
                 spans.push((rows.len() - 1, rows.len() - 1));
                 if let Some(note) = note {
@@ -439,11 +475,10 @@ impl<D: Device> Form<D> {
             Kind::Radio { .. } | Kind::Checks { .. } => {
                 g.laid.spans.get(view.cursor).map(|(first, _)| (*first, 2))
             }
-            Kind::Field { sink, .. } => {
+            Kind::Field { .. } => {
                 let row = g.laid.spans.last().map_or(0, |(_, last)| *last);
                 let last = g.laid.rows.get(row).map_or(0, Text::cols);
-                let col = if sink.shown().is_some() { last } else { 2 };
-                Some((row, 2 + col.min(inner.saturating_sub(1))))
+                Some((row, 2 + last.min(inner.saturating_sub(1))))
             }
             Kind::Read => None,
         };

@@ -56,8 +56,12 @@ pub const HELP_STOP: &str = "Esc or Ctrl-C stops the setup after one question; n
 pub const HELP_BACK: &str = "To change an earlier answer, stop the setup and run pezate again.";
 
 /// The help: what is typed and pasted.
-pub const HELP_SECRET: &str = "The API key is never shown, not even as stars. Pasted text is \
-     taken as text, never as keys.";
+pub const HELP_SECRET: &str = "The API key itself is never shown: each character appears as *. \
+     Pasted text is taken as text, never as keys.";
+
+/// After the `*` of a secret field (and a space) when they do not fit
+/// in it: how many characters were typed.
+pub const FIELD_COUNT: &str = "({n} characters)";
 
 /// The help: the line form.
 pub const HELP_PLAIN: &str = "To use the setup in plain lines (for example with a screen \
@@ -92,6 +96,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("screen.help_back", HELP_BACK),
     ("screen.help_secret", HELP_SECRET),
     ("screen.help_plain", HELP_PLAIN),
+    ("screen.field_count", FIELD_COUNT),
 ];
 
 /// The ASCII texts each translation keeps as they are, as often as the

@@ -231,8 +231,9 @@ pub fn reason(d: Option<AiDetail>) -> String {
                           and any firewall between this server and the endpoint."
             .to_string(),
         Kind::Unauthorized => format!(
-            "The AI service refused the API key (HTTP {n}); check that the key is right and is \
-             for this service."
+            "The AI service refused the API key (HTTP {n}). The key may be incomplete, mistyped \
+             or revoked, or it may belong to another service. Nothing was written. Check the \
+             key, then start the setup again."
         ),
         Kind::RateLimited => "The AI service asked pezate to wait (HTTP 429); try again later, \
                               or check your account's limits."

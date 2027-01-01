@@ -36,6 +36,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("apply.mark_prompt", fs::MARK_PROMPT),
     ("apply.level_prompt", fs::LEVEL_PROMPT),
     ("apply.whole_prompt", fs::WHOLE_PROMPT),
+    ("apply.count_line", fs::COUNT_LINE),
     ("apply.declined", fs::DECLINED_LINE),
     ("apply.nothing_saved", fs::NOTHING_SAVED_LINE),
     ("apply.hand", fs::HAND_LINE),

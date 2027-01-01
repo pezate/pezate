@@ -93,9 +93,9 @@ use pezate_review::{CheckValue, QuestionKind, Refused, Review, Row};
 use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags};
 
 use super::{
-    asked_alone, asked_count, change_line, review_heading, Extras, KeyPlan, Secret, Terminal,
-    Writes, DECLINED_LINE, DIFF_BACKUP_OFFER_RISK, KEY_LINE, KEY_REPLACE_LINE, QUIET_BEFORE_READ,
-    SCREEN_HEADER, SETUP_PERSON_CHOSEN, UNCHANGED_LINE,
+    asked_alone, asked_count, change_line, count_line, diff_text, review_heading, Extras, KeyPlan,
+    Secret, Terminal, Writes, DECLINED_LINE, DIFF_BACKUP_OFFER_RISK, KEY_LINE, KEY_REPLACE_LINE,
+    QUIET_BEFORE_READ, SCREEN_HEADER, SETUP_PERSON_CHOSEN, UNCHANGED_LINE,
 };
 use crate::approver::{ApproverPlan, SignerPlan};
 use crate::{Error, Paths};
@@ -876,7 +876,7 @@ pub fn screen_text(d: &Diff, key: KeyPlan, restore: Option<&str>, extra: &Extras
         screen.push_str(UNCHANGED_LINE);
         screen.push('\n');
     } else {
-        screen.push_str(&d.to_text());
+        screen.push_str(&diff_text(d));
     }
     let mut under: Vec<&str> = Vec::new();
     match key {
@@ -896,6 +896,9 @@ pub fn screen_text(d: &Diff, key: KeyPlan, restore: Option<&str>, extra: &Extras
     }
     let alone = asked_count(d);
     let total = alone + extra.marked.len();
+    if total > 0 {
+        screen.push_str(&format!("\n{}\n", count_line(alone, extra.marked.len())));
+    }
     for (i, c) in d.changes.iter().filter(|c| asked_alone(c)).enumerate() {
         screen.push_str(&format!("\n[{}/{total}] {}\n", i + 1, change_line(c)));
         if let Some(n) = c.note() {

@@ -72,11 +72,11 @@ pub const SERVICE_PROMPT: &str = "Number: ";
 pub const SERVICE_BAD: &str = "That number is not accepted: type 1, 2 or 3.";
 
 /// Asked for the API key when OpenAI was chosen.
-pub const KEY_PROMPT_OPENAI: &str = "API key for OpenAI (not shown while you type; press Enter \
+pub const KEY_PROMPT_OPENAI: &str = "API key for OpenAI (shown as * while you type; press Enter \
      alone to stop and configure pezate by hand instead): ";
 
 /// Asked for the API key when Anthropic was chosen.
-pub const KEY_PROMPT_ANTHROPIC: &str = "API key for Anthropic (not shown while you type; press \
+pub const KEY_PROMPT_ANTHROPIC: &str = "API key for Anthropic (shown as * while you type; press \
      Enter alone to stop and configure pezate by hand instead): ";
 
 /// After the endpoint set for OpenAI (a crate constant, never a typed
@@ -87,8 +87,8 @@ pub const ENDPOINT_SET_OPENAI: &str = " (set for OpenAI)";
 pub const ENDPOINT_SET_ANTHROPIC: &str = " (set for Anthropic)";
 
 /// Asked for the API key when another service was chosen. The key is
-/// not shown while it is typed.
-pub const KEY_PROMPT: &str = "AI API key (not shown while you type; press Enter alone to stop \
+/// shown as one `*` for each character while it is typed.
+pub const KEY_PROMPT: &str = "AI API key (shown as * while you type; press Enter alone to stop \
      and configure pezate by hand instead): ";
 
 /// After a key that breaks its rule. Neither the key nor its length is

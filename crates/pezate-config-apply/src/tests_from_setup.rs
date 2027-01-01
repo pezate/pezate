@@ -17,6 +17,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::from_setup::*;
 use crate::*;
 
+/// How the diff on the root screen names `level`: the screens' name with
+/// the word of the file after it.
+fn level_named(level: pezate_config::ProtectionLevel) -> String {
+    let word = level.as_str();
+    format!("Protect-{} ({word} in the file)", &word[2..])
+}
+
 const TEMPLATE: &str = include_str!("../../../packaging/polkit-1/pezate-config.rules.in");
 
 /// A synthetic key; it must never appear in any output.
@@ -3828,7 +3835,7 @@ fn no_declaration_on_btrfs_with_snapper_takes_pl0_and_pl1() {
             let shown = sys.shown();
             // The line is marked LOWER (from the effective Protect-2) and
             // asked alone, with the level's sentence as its note.
-            let line = format!("+ host.protection_level {} [LOWER]", level.as_str());
+            let line = format!("+ host.protection_level {} [LOWER]", level_named(level));
             assert!(
                 shown.contains(&format!("\n[1/2] {line}\n    {}\n", level_note(level))),
                 "{shown}"
@@ -4029,7 +4036,7 @@ fn an_unmarked_pl2_still_asks_y() {
         let (env, sys, o) = level_run(Some(CURRENT), &proposed, (true, true), YES);
         let r = o.result.unwrap();
         let shown = sys.shown();
-        let line = format!("+ host.protection_level {}", level.as_str());
+        let line = format!("+ host.protection_level {}", level_named(level));
         let note = level_note(level);
         assert!(note.ends_with(LEVEL_DOES_NOT_APPLY), "{note}");
         assert!(
@@ -4206,9 +4213,92 @@ fn the_level_lines() {
     o.result.unwrap();
     let shown = sys.shown();
     let level_at = shown.find("\nProtection level: Protect-1").unwrap();
-    assert!(shown.find("\n+ host.protection_level PL1").unwrap() < level_at);
+    assert!(
+        shown
+            .find("\n+ host.protection_level Protect-1 (PL1 in the file)")
+            .unwrap()
+            < level_at
+    );
     assert!(level_at < shown.find(approver::BY_HAND_LINE).unwrap());
     assert!(level_at < shown.find(LEVEL_PROMPT).unwrap());
+}
+
+/// The diff names the protection level as the screens do, with the word
+/// of the file after it, on the level's line only.
+#[test]
+fn the_diff_names_the_protection_level_with_the_word_of_the_file() {
+    assert_eq!(
+        level_named_line("~ host.protection_level PL1 -> PL0 [LOWER]"),
+        "~ host.protection_level Protect-1 (PL1 in the file) -> Protect-0 (PL0 in the file) \
+         [LOWER]"
+    );
+    assert_eq!(
+        level_named_line("+ host.protection_level PL3"),
+        "+ host.protection_level Protect-3 (PL3 in the file)"
+    );
+    assert_eq!(
+        level_named_line("- host.protection_level (not set)"),
+        "- host.protection_level (not set)"
+    );
+    // Another key's line is kept as it is, even with the same word.
+    for line in [
+        "+ allow.packages \"PL0\"",
+        "+ allow.packages PL0",
+        "PL0",
+        "",
+    ] {
+        assert_eq!(level_named_line(line), line);
+    }
+}
+
+/// Before the first question one line says what the m of [n/m] counts:
+/// the lines of the list asked one at a time and the changes outside
+/// pezate.toml, which add up to m.
+#[test]
+fn the_count_line_comes_before_the_first_question_and_adds_up() {
+    assert_eq!(
+        count_line(6, 3),
+        "pezate now asks about 9 lines, one at a time: 6 from the list above and 3 changes \
+         to this server outside pezate.toml."
+    );
+    let (_, sys, o) = level_run(
+        Some(CURRENT),
+        &with_level(CURRENT, "\"PL1\""),
+        (true, true),
+        YES,
+    );
+    o.result.unwrap();
+    let shown = sys.shown();
+    let at = shown.find("\npezate now asks about ").unwrap();
+    let first = shown.find("\n[1/").unwrap();
+    assert!(at < first, "{shown}");
+    let line = shown[at + 1..].lines().next().unwrap();
+    let numbers: Vec<usize> = line
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    assert_eq!(numbers.len(), 3, "{line}");
+    assert_eq!(numbers[0], numbers[1] + numbers[2], "{line}");
+    assert!(shown.contains(&format!("\n[1/{}] ", numbers[0])), "{shown}");
+    assert!(
+        shown.contains(&format!("\n[{0}/{0}] ", numbers[0])),
+        "{shown}"
+    );
+    assert_eq!(shown.matches("pezate now asks about ").count(), 1);
+}
+
+/// The Japanese texts of the setup say "apply" (tekiyou) for applying
+/// changes, never the older word (ateru).
+#[test]
+fn the_japanese_texts_say_apply() {
+    let ja = include_str!("../../pezate-i18n/ja.txt");
+    assert!(!ja.contains("\u{5f53}\u{3066}"), "ateru is left in ja.txt");
+    let applies = pezate_i18n::tr(
+        pezate_i18n::Lang::Ja,
+        "apply.level_pl0",
+        crate::setup_texts::LEVEL_NOTES[0],
+    );
+    assert!(applies.contains("\u{9069}\u{7528}"), "{applies}");
 }
 
 /// The level's line counts toward the 20 lines asked one at a time.

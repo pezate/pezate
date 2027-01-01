@@ -42,8 +42,11 @@
 //!   the left edge, as in line form ([`Block::Ai`]). It cannot be the
 //!   band, the label of a choice, a key hint or the help: those take
 //!   only texts of the program.
-//! - **A secret is not shown,** not even its length, and the page
-//!   keeps no copy of it ([`Sink`], [`Form::forget`]).
+//! - **A secret is shown only as `*`,** one for each character typed
+//!   (and the count after them when they do not fit in the field). The
+//!   page gets only that count from the [`Sink`], never a character of
+//!   the secret, and keeps no copy of it ([`Shown::Stars`],
+//!   [`Form::forget`]).
 //! - **Stopping is one question.** Ctrl-C, Esc, Ctrl-D, Ctrl-Z and
 //!   Ctrl-\ are keys here (the terminal is raw, none sends a signal):
 //!   each opens a page that asks whether to stop, the cursor on going
@@ -78,7 +81,9 @@ mod until;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 
-pub use form::{Block, Choice, Extra, Form, Page, Picked, Sink, Stopped, DROP_LOOK, MAX_COLS};
+pub use form::{
+    Block, Choice, Extra, Form, Page, Picked, Shown, Sink, Stopped, DROP_LOOK, MAX_COLS,
+};
 pub use until::Until;
 
 #[cfg(test)]

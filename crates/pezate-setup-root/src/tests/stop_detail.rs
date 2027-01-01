@@ -178,14 +178,16 @@ fn each_reason_group_has_its_sentence() {
         (
             detail("ai_unauthorized", Some(401)),
             "ai_unauthorized",
-            "The AI service refused the API key (HTTP 401); check that the key is right and \
-             is for this service.",
+            "The AI service refused the API key (HTTP 401). The key may be incomplete, \
+             mistyped or revoked, or it may belong to another service. Nothing was written. \
+             Check the key, then start the setup again.",
         ),
         (
             detail("ai_unauthorized", Some(403)),
             "ai_unauthorized",
-            "The AI service refused the API key (HTTP 403); check that the key is right and \
-             is for this service.",
+            "The AI service refused the API key (HTTP 403). The key may be incomplete, \
+             mistyped or revoked, or it may belong to another service. Nothing was written. \
+             Check the key, then start the setup again.",
         ),
         (
             detail("ai_rate_limited", Some(429)),
@@ -382,10 +384,11 @@ fn every_stop_before_the_hand_off_ends_with_the_nothing_saved_line() {
     );
     // Usage: the refused line, the usage, then these two.
     assert_eq!(lines0(&End::Refused("usage"))[2..], [NOTHING_SAVED, HAND]);
-    // The AI line ends with its reason: that nothing was changed and the
-    // way to configure by hand are said once, by the next two lines.
+    // The AI line ends with its reason (for a refused key, the decided
+    // sentence with its own next step); the way to configure by hand is
+    // said once, by the next lines.
     let ai_lines = lines0(&End::AiRefused(ai));
-    assert!(ai_lines[0].ends_with("is for this service."));
+    assert!(ai_lines[0].ends_with("Check the key, then start the setup again."));
     assert!(!ai_lines[0].contains("configure"));
     assert!(!ai_lines[0].contains("Nothing was changed"));
 }

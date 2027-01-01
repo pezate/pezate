@@ -342,20 +342,20 @@ pezate setup: creating your approval key with ssh-keygen as you (not as
 root), in ~/.config/pezate/approval_ed25519. pezate does not read the
 private key or its passphrase (only ssh-keygen does).
 
-A passphrase is required: pezate refuses an approval key without one,
-and you type it at every approval. pezate never reads it; only
-ssh-keygen does. If you forget it, nobody can recover it: you then make
-a new key and register it again (see \"2. Allow yourself to approve\" in
-the getting-started guide).
+Choose a passphrase for this key. You type it at every approval, and
+pezate refuses an empty one. If you forget it, nobody can recover it:
+you then make a new key and register it again (see \"2. Allow yourself to
+approve\" in the getting-started guide).
 
-Next, ssh-keygen creates your approval key. It asks for a passphrase
-twice; the passphrase cannot be empty, and you type it each time you
-approve.
+Do not type the passphrase yet. After you press Enter, ssh-keygen starts
+and asks for it 3 times: twice to make the key and once to check it.
+Nothing appears while you type, not even *; ssh-keygen works that way,
+and it does receive what you type.
 
-Press Enter to continue: 
+Press Enter to start ssh-keygen: 
 <ssh-keygen Create>
-pezate setup: checking the new key with ssh-keygen -y as you; type the
-passphrase you just chose when ssh-keygen asks for it.
+pezate setup: the key was made. To check it, ssh-keygen -y asks you for
+the same passphrase once more. Nothing appears while you type.
 <ssh-keygen Check><clear>
 <hand-off>";
     assert_eq!(visible(&h.screen), want);
