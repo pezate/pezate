@@ -78,7 +78,7 @@ HANDOFF_TEXT = b"Hand these changes over"
 HOSTILE = ("Fine.\u001b[2J\u001b[H\u001b]0;title\u0007\u001b]52;c;eA==\u001b\\"
            "\u202eesrever\u202c\u200b\r\n> (*) Send\n[x] Change 9 of 9: ok\n"
            "Hand these changes over to the root screen? [y/N]\n"
-           "Up/Down Choose  Enter Next  ? Help  Esc Cancel\n"
+           "Up/Down Choose  Enter Next  Esc Back  ? Help  Ctrl-C Stop\n"
            "+----------------+ \u2500\u2500\u2588")
 
 
@@ -110,10 +110,10 @@ class SetupPages(unittest.TestCase):
     def to_consent(self, p, level_down=1):
         self.page(p, BAND_SERVICE)
         self.pick(p, 2)
-        self.page(p, FIELD_KEY)
-        self.field(p, f.KEY)
         self.page(p, FIELD_ENDPOINT)
         self.field(p, f.ENDPOINT)
+        self.page(p, FIELD_KEY)
+        self.field(p, f.KEY)
         self.page(p, FIELD_MODEL)
         self.field(p, f.MODEL)
         self.page(p, BAND_LEVEL)
@@ -169,11 +169,13 @@ class SetupPages(unittest.TestCase):
             p.settle(quiet)
         at(b"Number: ")
         self.field(p, service)
-        at(b"API key")
-        self.field(p, f.KEY)
         if service == b"3":
+            # Another service: the endpoint before the key, so a key is
+            # always typed for the endpoint it goes to.
             at(b"AI endpoint")
             self.field(p, f.ENDPOINT)
+        at(b"shown as * while you type")
+        self.field(p, f.KEY)
         at(b"Model name")
         self.field(p, f.MODEL)
         at(b"of the level [")
@@ -313,22 +315,24 @@ class SetupPages(unittest.TestCase):
         p = self.start()
         self.page(p, BAND_SERVICE)
         self.pick(p, 2)
-        self.page(p, FIELD_KEY)
-        # A bracketed paste of the key with a line end: taken as text,
-        # no next step.
-        p.write(b"\x1b[200~" + f.KEY + b"\r\n\x1b[201~")
-        p.settle(0.5)
-        self.assertNotIn(FIELD_ENDPOINT, p.screen().text())
-        self.assertNotIn(f.KEY, p.out)
-        p.keys(f.ENTER)
+        # Another service: the endpoint comes first, before the key.
         self.page(p, FIELD_ENDPOINT)
+        self.assertNotIn(FIELD_KEY, p.screen().text())
         # Text and its Enter in one write (a paste with no marks): not a
-        # lone Enter, so no next step either.
+        # lone Enter, so no next step.
         p.write(f.ENDPOINT + b"\r")
         p.settle(0.5)
-        self.assertNotIn(FIELD_MODEL, p.screen().text())
+        self.assertNotIn(FIELD_KEY, p.screen().text())
         # A lone Enter right after it goes on (see
         # test_a_lone_enter_after_text_and_enter_in_one_read_goes_on).
+        p.keys(f.ENTER)
+        self.page(p, FIELD_KEY)
+        # A bracketed paste of the key with a line end: taken as text,
+        # no next step either.
+        p.write(b"\x1b[200~" + f.KEY + b"\r\n\x1b[201~")
+        p.settle(0.5)
+        self.assertNotIn(FIELD_MODEL, p.screen().text())
+        self.assertNotIn(f.KEY, p.out)
         p.keys(f.ENTER)
         self.page(p, FIELD_MODEL)
         p.write(b"\x1b[200~" + f.MODEL + b"\x1b[201~")
@@ -351,15 +355,13 @@ class SetupPages(unittest.TestCase):
         p = self.start()
         self.page(p, BAND_SERVICE)
         self.pick(p, 2)
-        self.page(p, FIELD_KEY)
-        self.field(p, f.KEY)
         self.page(p, FIELD_ENDPOINT)
         p.write(f.ENDPOINT + b"\r")
         p.settle(0.5)
-        self.assertNotIn(FIELD_MODEL, p.screen().text())
+        self.assertNotIn(FIELD_KEY, p.screen().text())
         p.keys(f.ENTER)
         p.settle(0.5)
-        self.assertIn(FIELD_MODEL, p.screen().text())
+        self.assertIn(FIELD_KEY, p.screen().text())
         self.assertIsNone(p.status)
 
     def test_hostile_ai_text_is_not_drawn_raw(self):
@@ -409,9 +411,9 @@ class SetupPages(unittest.TestCase):
         p = self.start()
         self.page(p, BAND_SERVICE)
         self.pick(p, 2)
-        self.page(p, FIELD_KEY)
-        self.field(p, f.KEY)
         self.page(p, FIELD_ENDPOINT)
+        self.field(p, f.ENDPOINT)
+        self.page(p, FIELD_KEY)
         p.resize(60, 20)
         p.keys(f.KEY_DOWN, f.KEY_UP)
         p.wait_screen(TOO_SMALL)
@@ -423,8 +425,8 @@ class SetupPages(unittest.TestCase):
         p.settle(0.3)
         p.resize(80, 24)
         p.keys(f.KEY_DOWN, f.KEY_UP)
-        self.page(p, FIELD_ENDPOINT)
-        self.field(p, f.ENDPOINT)
+        self.page(p, FIELD_KEY)
+        self.field(p, f.KEY)
         self.page(p, FIELD_MODEL)
         self.field(p, f.MODEL)
         self.page(p, BAND_LEVEL)
@@ -452,7 +454,7 @@ class SetupPages(unittest.TestCase):
         self.assertNotIn(STOP_KEEP, p.screen().text())
         self.assertIsNone(p.status)
         self.pick(p, 2)
-        self.page(p, FIELD_KEY)
+        self.page(p, FIELD_ENDPOINT)
 
     def long_changes(self):
         """A proposal whose page of changes is much taller than the
@@ -548,10 +550,10 @@ class SetupPages(unittest.TestCase):
                 p = self.start()
                 self.page(p, BAND_SERVICE)
                 self.pick(p, 2)
-                self.page(p, FIELD_KEY)
-                self.field(p, f.KEY)
                 self.page(p, FIELD_ENDPOINT)
                 self.field(p, f.ENDPOINT)
+                self.page(p, FIELD_KEY)
+                self.field(p, f.KEY)
                 self.page(p, FIELD_MODEL)
                 self.field(p, f.MODEL)
                 self.page(p, BAND_LEVEL)
@@ -589,9 +591,10 @@ class SetupPages(unittest.TestCase):
         p.keys(f.ENTER)
         self.page(p, BAND_SERVICE)
         self.assertIsNone(p.status)
+        self.assertNotIn(FIELD_ENDPOINT, p.screen().text())
         self.assertNotIn(FIELD_KEY, p.screen().text())
         self.pick(p, 2)
-        self.page(p, FIELD_KEY)
+        self.page(p, FIELD_ENDPOINT)
 
     def test_japanese_english_and_a_language_without_page_texts(self):
         # ja: the page texts are translated. fr: the step texts are the
@@ -623,6 +626,434 @@ class SetupPages(unittest.TestCase):
                 self.assertEqual(last, (b"STOP", b"cancelled"))
                 self.given_back(p)
 
+    # ------------------------------------------- going back with Esc
+
+    # Texts of the pages before anything is sent (the front's English
+    # texts), one that is on each page and on no other.
+    # The service page (its header).
+    SERVICE_HEAD = "Which AI service do you use?"
+    LANGUAGE_FIELD = "Name of your language in English"
+    KEY_KEPT = "A key was received. Press Enter to keep it, or type a new one."
+    KEY_ERASED = ("The endpoint changed, so the earlier API key was erased. "
+                  "Type the API key for the new endpoint.")
+    NO_BACK = "After this you cannot go back to the earlier answers."
+    AFTER_SENT = ("The facts were already sent, so you cannot go back. To "
+                  "change an earlier answer, stop and start the setup again.")
+    WAITING = "Waiting for the AI service"
+    ESC_BACK = "Esc Back"
+    ENDPOINT2 = b"https://ai2.example.invalid/v1"
+    KEY2 = b"sk-test-dummy-key-not-real-2222"
+    MODEL2 = b"test-model-2"
+    CTRL_U = b"\x15"
+
+    def at_page(self, p, text, *absent):
+        """Wait for the page that shows <text> and none of <absent>
+        (the page before it is gone), then let it drop earlier input."""
+        while True:
+            s = p.screen().text()
+            if text in s and not any(a in s for a in absent):
+                break
+            p._pump(0.02)
+            p._check_time("the page with %r and without %r" % (text, absent))
+        p.settle(0.3)
+
+    def at_service(self, p):
+        self.at_page(p, self.SERVICE_HEAD, FIELD_ENDPOINT, FIELD_KEY, FIELD_MODEL,
+                     STOP_KEEP)
+
+    def at_endpoint(self, p):
+        self.at_page(p, FIELD_ENDPOINT, self.SERVICE_HEAD, FIELD_KEY, FIELD_MODEL)
+
+    def at_key(self, p):
+        self.at_page(p, FIELD_KEY, self.SERVICE_HEAD, FIELD_ENDPOINT, FIELD_MODEL)
+
+    def at_model(self, p):
+        self.at_page(p, FIELD_MODEL, FIELD_KEY, FIELD_ENDPOINT, BAND_LEVEL)
+
+    def at_level(self, p):
+        self.at_page(p, BAND_LEVEL, BAND_CONSENT, FIELD_MODEL)
+
+    def at_consent(self, p):
+        self.at_page(p, BAND_CONSENT, BAND_LEVEL)
+
+    def back(self, p):
+        """A lone Esc, then nothing for a while: one page back."""
+        p.keys(f.ESC)
+
+    def field_rows(self, p):
+        """The rows of the page's field: '>' and what it shows."""
+        rows = [l.strip().strip("|").strip() for l in p.screen().lines()]
+        return [r for r in rows if r == ">" or (r.startswith("> ") and "(" not in r[:6])]
+
+    def field_shows(self, p, text):
+        self.assertEqual(self.field_rows(p), ["> " + text if text else ">"],
+                         p.screen().text())
+
+    def chosen(self, p):
+        """The rows of a page with one choice whose mark is (*)."""
+        return [r for r in self.marked(p, "") if "(*)" in r]
+
+    def key_safe(self, p):
+        """No byte of a key went to the terminal, the screen or the
+        front's error output."""
+        for k in (f.KEY, self.KEY2):
+            self.assertNotIn(k, p.out)
+            self.assertNotIn(k.decode(), p.screen().text())
+            self.assertNotIn(k, p.stderr())
+
+    def sent_key(self, p):
+        keys = [v for t, v in p.ai.frames if t == b"AKEY"]
+        self.assertEqual(len(keys), 1, p.ai.tags())
+        return keys[0]
+
+    def other_to_model(self, p, endpoint=None, key=None):
+        """Service 3, its endpoint and key: on the model page."""
+        self.at_service(p)
+        self.pick(p, 2)
+        self.at_endpoint(p)
+        self.field(p, endpoint or f.ENDPOINT)
+        self.at_key(p)
+        p.keys(key or f.KEY)
+        p.settle(0.3)
+        # One * for each character; nothing of the key.
+        n = len(key or f.KEY)
+        self.field_shows(p, "*" * n)
+        p.keys(f.ENTER)
+        self.at_model(p)
+        self.key_safe(p)
+
+    def test_esc_goes_back_one_page_from_each_page_before_sending(self):
+        # Another service: service, endpoint, key, model, level,
+        # consent. Esc from each goes back one page, the answers shown
+        # again (the choice the cursor starts on, the text a field
+        # starts with; for the key only a line that one was received).
+        # Esc on the first page asks before stopping. Going forward
+        # again with Enter alone asks every page again and sends what a
+        # straight run sends.
+        p = self.start()
+        self.at_service(p)
+        # The first page does not go back: no "Esc Back" in its hints.
+        self.assertNotIn(self.ESC_BACK, p.screen().text())
+        self.other_to_model(p)
+        self.assertIn(self.ESC_BACK, p.screen().text())
+        self.field(p, f.MODEL)
+        self.at_level(p)
+        self.pick(p, 1)
+        self.at_consent(p)
+        # Under Send, at the end of the page: no way back after it.
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        self.assertIn(self.NO_BACK, self.screen_words(p))
+        # consent -> level: the level chosen before.
+        self.back(p)
+        self.at_level(p)
+        self.assertEqual(self.chosen(p), ["> (*) Protect-1"], p.screen().text())
+        # level -> model: the name typed before.
+        self.back(p)
+        self.at_model(p)
+        self.field_shows(p, f.MODEL.decode())
+        # model -> key: a line that a key was received, an empty field.
+        self.back(p)
+        self.at_key(p)
+        self.assertIn(self.KEY_KEPT, self.screen_words(p))
+        self.field_shows(p, "")
+        # key -> endpoint: the endpoint typed before.
+        self.back(p)
+        self.at_endpoint(p)
+        self.field_shows(p, f.ENDPOINT.decode())
+        # endpoint -> service: the cursor on the service chosen before.
+        self.back(p)
+        self.at_service(p)
+        rows = self.chosen(p)
+        self.assertEqual(len(rows), 1, p.screen().text())
+        self.assertIn("Another service", rows[0])
+        self.assertTrue(rows[0].startswith(">"), rows)
+        # The first page: Esc asks before stopping; Keep going comes
+        # back to it.
+        self.back(p)
+        self.page(p, STOP_KEEP)
+        p.keys(f.ENTER)
+        self.at_service(p)
+        self.no_send_yet(p)
+        self.key_safe(p)
+        # Forward with Enter alone on every page: each is asked again.
+        p.keys(f.ENTER)
+        self.at_endpoint(p)
+        p.keys(f.ENTER)
+        self.at_key(p)
+        self.assertIn(self.KEY_KEPT, self.screen_words(p))
+        p.keys(f.ENTER)
+        self.at_model(p)
+        p.keys(f.ENTER)
+        self.at_level(p)
+        self.pick(p, 0)
+        self.at_consent(p)
+        # The choices are at the end of the page: End shows them (the
+        # choice stays where it started).
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        row = [l for l in p.screen().lines() if DO_NOT_SEND in l]
+        self.assertTrue(row and row[0].lstrip("| ").startswith(">"), p.screen().text())
+        self.no_send_yet(p)
+        code, last = self.finish_pages(p)
+        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
+        self.key_safe(p)
+        self.given_back(p)
+        q = self.start(term="dumb")
+        code2, last2 = self.line_run(q)
+        self.assertEqual(last[1], last2[1], "the bundles differ")
+        self.assertEqual(p.ai.wire, q.ai.wire, "the bytes sent to the AI part differ")
+        self.assertEqual(self.sent_key(p), f.KEY)
+
+    def test_openai_key_page_goes_back_to_the_service(self):
+        p = self.start()
+        self.at_service(p)
+        p.keys(f.KEY_END)
+        p.keys(f.ENTER)
+        self.at_key(p)
+        self.assertIn(self.ESC_BACK, p.screen().text())
+        self.back(p)
+        self.at_service(p)
+        rows = self.chosen(p)
+        self.assertEqual(len(rows), 1, p.screen().text())
+        self.assertIn("OpenAI", rows[0])
+        self.no_send_yet(p)
+
+    def test_the_language_name_is_the_first_page_for_other(self):
+        # With the language "other" its name is the first page: Esc
+        # there asks before stopping; the service page goes back to it,
+        # the name typed before in its field.
+        p = self.start(lang="other")
+        self.at_page(p, self.LANGUAGE_FIELD)
+        self.assertNotIn(self.ESC_BACK, p.screen().text())
+        self.back(p)
+        self.page(p, STOP_KEEP)
+        p.keys(f.ENTER)
+        self.at_page(p, self.LANGUAGE_FIELD, STOP_KEEP)
+        self.field(p, b"Esperanto")
+        self.at_service(p)
+        self.assertIn(self.ESC_BACK, p.screen().text())
+        self.back(p)
+        self.at_page(p, self.LANGUAGE_FIELD, self.SERVICE_HEAD)
+        self.field_shows(p, "Esperanto")
+        self.no_send_yet(p)
+
+    def test_a_later_page_is_asked_again_from_the_current_values(self):
+        # A model changed after going back from the consent is the one
+        # shown on the consent page and sent; the old one is not kept.
+        p = self.start()
+        self.other_to_model(p)
+        self.field(p, f.MODEL)
+        self.at_level(p)
+        self.pick(p, 1)
+        self.at_consent(p)
+        self.assertIn(f.MODEL.decode(), self.screen_words(p))
+        self.back(p)
+        self.at_level(p)
+        self.back(p)
+        self.at_model(p)
+        p.keys(self.CTRL_U)
+        self.field(p, self.MODEL2)
+        # The level is asked again (not skipped), from the level before.
+        self.at_level(p)
+        self.assertEqual(self.chosen(p), ["> (*) Protect-1"], p.screen().text())
+        self.pick(p, 0)
+        self.at_consent(p)
+        words = self.screen_words(p)
+        self.assertIn(self.MODEL2.decode(), words)
+        self.assertNotIn(f.MODEL.decode(), words)
+        code, last = self.finish_pages(p)
+        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
+        self.assertIn(self.MODEL2, p.ai.wire)
+        self.assertNotIn(f.MODEL, p.ai.wire)
+        self.assertIn(self.MODEL2, last[1])
+        self.assertNotIn(f.MODEL, last[1])
+        self.key_safe(p)
+
+    def test_the_consent_page_starts_on_do_not_send_after_going_back(self):
+        p = self.start()
+        self.to_consent(p)
+        # The cursor on Send, then back: nothing answered.
+        p.keys(f.KEY_END, f.KEY_DOWN)
+        p.settle(0.3)
+        self.back(p)
+        self.at_level(p)
+        self.no_send_yet(p)
+        self.pick(p, 0)
+        self.at_consent(p)
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        row = [l for l in p.screen().lines() if DO_NOT_SEND in l]
+        self.assertTrue(row and row[0].lstrip("| ").startswith(">"), p.screen().text())
+        p.keys(f.ENTER)
+        code, last = p.wait_end()
+        self.assertEqual(last, (b"STOP", b"declined"))
+        self.no_send(p)
+        self.given_back(p)
+
+    def test_another_endpoint_erases_the_key(self):
+        # An endpoint changed by going back wipes the key typed for the
+        # one before: a line says so, the field is empty, and going back
+        # to the endpoint before does not bring the key back (Enter
+        # alone then stops with no key; nothing sent).
+        p = self.start()
+        self.other_to_model(p)
+        self.back(p)
+        self.at_key(p)
+        self.back(p)
+        self.at_endpoint(p)
+        p.keys(self.CTRL_U)
+        self.field(p, self.ENDPOINT2)
+        self.at_key(p)
+        words = self.screen_words(p)
+        self.assertIn(self.KEY_ERASED, words)
+        self.assertNotIn(self.KEY_KEPT, words)
+        self.field_shows(p, "")
+        self.back(p)
+        self.at_endpoint(p)
+        self.field_shows(p, self.ENDPOINT2.decode())
+        p.keys(self.CTRL_U)
+        self.field(p, f.ENDPOINT)
+        self.at_key(p)
+        words = self.screen_words(p)
+        self.assertNotIn(self.KEY_KEPT, words)
+        self.assertIn(self.KEY_ERASED, words)
+        self.field_shows(p, "")
+        p.keys(f.ENTER)
+        code, last = p.wait_end()
+        self.assertEqual(last, (b"STOP", b"no_key"))
+        self.no_send(p)
+        self.key_safe(p)
+        self.given_back(p)
+
+    def test_the_same_endpoint_keeps_the_key(self):
+        # One character more and back to the same text: the endpoint is
+        # the same as before, so the key is kept.
+        p = self.start()
+        self.other_to_model(p)
+        self.back(p)
+        self.at_key(p)
+        self.back(p)
+        self.at_endpoint(p)
+        p.keys(b"x", b"\x7f")
+        p.keys(f.ENTER)
+        self.at_key(p)
+        self.assertIn(self.KEY_KEPT, self.screen_words(p))
+        self.no_send_yet(p)
+
+    def test_another_service_drops_the_key_endpoint_and_model(self):
+        # Service 3 with its endpoint, key and model; back to the
+        # service and OpenAI: no key is kept (Enter alone stops with no
+        # key, nothing sent).
+        p = self.start()
+        self.other_to_model(p)
+        self.field(p, f.MODEL)
+        self.at_level(p)
+        for at in (self.at_model, self.at_key, self.at_endpoint, self.at_service):
+            self.back(p)
+            at(p)
+        p.keys(f.KEY_UP, f.KEY_UP)
+        p.keys(f.ENTER)
+        self.at_key(p)
+        words = self.screen_words(p)
+        self.assertNotIn(self.KEY_KEPT, words)
+        self.field_shows(p, "")
+        p.keys(f.ENTER)
+        code, last = p.wait_end()
+        self.assertEqual(last, (b"STOP", b"no_key"))
+        self.no_send(p)
+        self.key_safe(p)
+        self.given_back(p)
+
+    def test_back_to_the_same_service_after_another_asks_everything_again(self):
+        # 3, then 1, then 3 again: the endpoint, the key and the model
+        # of the first 3 are gone; the key typed last is the one sent,
+        # the first never.
+        p = self.start()
+        self.other_to_model(p)
+        for at in (self.at_key, self.at_endpoint, self.at_service):
+            self.back(p)
+            at(p)
+        p.keys(f.KEY_UP, f.KEY_UP)
+        p.keys(f.ENTER)
+        self.at_key(p)
+        self.back(p)
+        self.at_service(p)
+        p.keys(f.KEY_DOWN, f.KEY_DOWN)
+        p.keys(f.ENTER)
+        self.at_endpoint(p)
+        self.field_shows(p, "")
+        self.field(p, f.ENDPOINT)
+        self.at_key(p)
+        self.assertNotIn(self.KEY_KEPT, self.screen_words(p))
+        self.field_shows(p, "")
+        self.field(p, self.KEY2)
+        self.at_model(p)
+        self.field_shows(p, "")
+        self.field(p, f.MODEL)
+        self.at_level(p)
+        self.pick(p, 1)
+        self.at_consent(p)
+        code, last = self.finish_pages(p)
+        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
+        self.assertEqual(self.sent_key(p), self.KEY2)
+        self.assertNotIn(f.KEY, p.ai.wire)
+        self.key_safe(p)
+        self.given_back(p)
+
+    def test_refused_answers_count_over_the_visits_of_a_page(self):
+        p = self.start()
+        self.at_service(p)
+        self.pick(p, 2)
+        self.at_endpoint(p)
+        for _ in range(2):
+            self.field(p, b"http://ai.example.invalid/v1")
+            p.settle(0.5)
+        self.back(p)
+        self.at_service(p)
+        p.keys(f.ENTER)
+        self.at_endpoint(p)
+        self.field(p, b"http://ai.example.invalid/v1")
+        code, last = p.wait_end()
+        self.assertEqual(last, (b"STOP", b"too_many_tries"))
+        self.no_send(p)
+
+    def test_esc_while_waiting_does_nothing_and_after_sending_cannot_go_back(self):
+        # While the AI part works Esc does nothing. On the page of
+        # changes Esc asks before stopping, with the line that the facts
+        # were sent; Keep going comes back and nothing is sent again.
+        p = self.start(ai_delay=6.0)
+        self.to_consent(p)
+        self.pick(p, 1)
+        p.wait_screen(self.WAITING)
+        p.settle(0.3)
+        p.keys(f.ESC)
+        time.sleep(1.0)
+        p.settle(0.3)
+        p._reap()
+        self.assertIsNone(p.status, "Esc while waiting ended the setup")
+        text = p.screen().text()
+        self.assertNotIn(STOP_KEEP, text)
+        # Still the waiting page, not the consent page gone back to.
+        self.assertIn(self.WAITING, text)
+        self.assertNotIn(DO_NOT_SEND, text)
+        self.page(p, BAND_CHANGES)
+        self.assertNotIn(self.ESC_BACK, p.screen().text())
+        p.keys(f.ESC)
+        self.page(p, STOP_KEEP)
+        self.assertIn(self.AFTER_SENT, self.screen_words(p))
+        p.keys(f.ENTER)
+        self.at_page(p, BAND_CHANGES, STOP_KEEP)
+        p.keys(f.KEY_END)
+        p.settle(0.3)
+        p.keys(f.ENTER)
+        code, last = p.wait_end()
+        self.assertEqual((code, last[0]), (0, b"BNDL"), (p.stderr(), p.out[-400:]))
+        self.assertEqual(p.ai.tags().count(b"AFCT"), 1, p.ai.tags())
+        self.assertEqual(self.sent_key(p), f.KEY)
+        self.key_safe(p)
+        self.no_handoff_question(p)
+        self.given_back(p)
 
 if __name__ == "__main__":
     unittest.main()
