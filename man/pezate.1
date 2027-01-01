@@ -5226,7 +5226,7 @@ fetcher's and the scanner's units, the planner's warnings and the
 configuration's hash, as
 .B status
 reads them.
-It never sends
+Reading and opening a procedure never send
 .BR show :
 opening a procedure shows what
 .B status
@@ -5234,6 +5234,12 @@ opening a procedure shows what
 shows, so no
 .B approval_issued
 is written to the audit log.
+Only reading a plan in full to approve it (\fBRead in full\fP in the
+Menu, below) asks for
+.BR show ,
+once, as
+.B approve
+does.
 It shows no value that
 .BR status ,
 .B list
@@ -5241,10 +5247,16 @@ and
 .B status
 .I plan_id
 do not give.
-It writes no file, does not need root, never runs
-.B sudo
-and does not approve or reject anything: for a procedure waiting for
-approval it shows the line to type after leaving the screen
+It writes no file, does not need root and never runs
+.BR sudo .
+The first approval and the rejection of a plan, and
+.BR pause ,
+.B resume
+and
+.BR check ,
+can be done from its Menu, below, each with the request of its
+command; for a procedure waiting for approval it also shows the line to
+type after leaving the screen
 .RB ( "pezate approve \fIplan_id\fP" ,
 or
 .B "pezate approve \-\-dangerous \fIplan_id\fP"
@@ -5346,11 +5358,13 @@ Opening a procedure shows
 with its summary first.
 Every value is escaped as the other commands escape it.
 .IP
-Keys:
+Keys: the line of keys is
+.BR "q Quit  Enter Open  Tab Pane  m Menu  ? Help" .
 .B q
 or Ctrl+C (also Ctrl+Z and Ctrl+\e) quits;
 .B r
-reads again now (at most once a second); Tab and Shift+Tab move between
+reads again now (at most once a second; it is not on the line of keys,
+the help lists it); Tab and Shift+Tab move between
 the panes; Up, Down, PgUp, PgDn, Home and End (also
 .BR k ,
 .BR j ,
@@ -5358,10 +5372,21 @@ the panes; Up, Down, PgUp, PgDn, Home and End (also
 and
 .BR G )
 move in the pane; Enter opens the procedure chosen in Waiting for
-approval;
+approval or in Apply and rollback;
+.B m
+opens the Menu;
 .B ?
 shows the help.
-No key changes the state of anything.
+No key on the panes changes the state of anything.
+The entries of the Menu that do, except
+.B "Look for updates now"
+(which only brings forward what the timers do), end in a question in
+line form, after the terminal was given back, that only
+.BR y ,
+.B Y
+or
+.B yes
+answers (Enter alone is no).
 The terminal is given back when it ends, also after an error; if it was
 stopped from outside (a signal) and the terminal stays in a strange
 mode, type
@@ -5373,6 +5398,142 @@ has its own parser: anything else than
 and
 .BI \-\-socket " path" ,
 each once, is refused with its usage text and exit status 2.
+.IP
+The Menu has the title
+.B Menu
+and the keys
+.BR "Up/Down Choose  Enter Open  q Back  ? Help" ;
+Up and Down (also
+.BR k ,
+.BR j ,
+Home, End,
+.B g
+and
+.BR G )
+choose an entry, Enter runs it, and
+.BR q ,
+Esc or Backspace goes back to the panes.
+Opening it, moving in it and closing it send nothing.
+When a procedure is chosen in Waiting for approval or in Apply and
+rollback and that pane is in use, the Menu starts with
+.BI "Plan " "plan_id   state"
+and that plan's entries:
+.B "Read in full"
+and
+.B Reject
+when it waits for its first approval (as
+.B a
+and
+.B x
+in the open procedure: the plan is read in full on the screen to
+approve it; the rejection asks for a reason, then
+.BR "Reject this plan? [y/N]" ),
+then
+.BR "Show the planner's record" ,
+which shows what
+.B "pezate audit \-\-planner"
+.I plan_id
+prints, after its label
+.RB ( OK ,
+.B WARN incomplete
+or
+.BR "STOP broken" ).
+Only root can read that record; for any other user nothing is read and
+the page says
+.B "Only root can read the planner's record: its files belong to the planner's user, mode 0600. This screen does not run sudo. To read it, leave this screen and type:"
+and, under it,
+.BR "sudo pezate audit \-\-planner \fIplan_id\fP" .
+For a plan being rolled back the line
+.B "This plan is being rolled back. Do not start it again."
+is shown under its entries.
+.IP
+Then, under
+.BR "This server" :
+.RS
+.IP
+.B "Pause new plans"
+(when the executor was read and is not paused).
+The terminal is given back and
+.B "No approved plan starts until you resume. A plan that is already running is not stopped; if its health check fails, it is still rolled back."
+is printed, then
+.BR "Pause new plans? [y/N]" .
+On a yes it sends what
+.B "pezate pause"
+sends, once, and prints the line it prints, or its error; otherwise it
+prints
+.BR "not paused" .
+.IP
+.B Resume
+(when the executor was read and is paused).
+The terminal is given back and, first,
+.BI "Paused by " who " since " time .
+or, when the executor paused itself,
+.BI "pezate paused itself (" code "). Find out why before you resume."
+then
+.BR "Resume? [y/N]" .
+On a yes it sends what
+.B "pezate resume"
+sends (no signature) and prints the line it prints, or its refusal;
+otherwise it prints
+.BR "not resumed" .
+When the executor refuses because plans hold this server, it prints
+.B "Not resumed. These plans need a person first:"
+and the plans, one to a line, and the screen then lists them on a page
+where Enter opens the one chosen.
+.IP
+.B "Look for updates now"
+sends what
+.B "pezate check"
+sends, at once, and shows the result on a page:
+.B "Started. The download and the scan run in the background; a new plan, if any, appears here by itself."
+and the text of
+.BR "pezate check" ,
+or, when the executor refuses it with
+.BR check_rate_limited ,
+.B "Not started: this runs at most once in 10 minutes. Try again later."
+and the refusal line.
+.IP
+.B "All plans"
+shows, under the title
+.BI "All plans (" n ) ,
+the text of
+.B "pezate list"
+for the last read, with no new request, after the line
+.BR "State: all but superseded and expired (f chooses a state)" .
+Its keys are
+.BR "Up/Down Choose  Enter Open  f State  q Back  ? Help" :
+.B f
+chooses the next state, in turn, as
+.B "pezate list \-\-state"
+takes them, then all again, and the first line becomes
+.BI "State: " state " (f chooses another)" ;
+Enter opens the plan of the line chosen.
+.IP
+.B "Programs found by the scan"
+shows what
+.B "pezate integrity"
+prints.
+.IP
+.B "Check the audit log"
+shows
+.B Checking...
+while it runs, then what
+.B "pezate audit"
+prints, after its label
+.RB ( OK ,
+.B WARN incomplete
+or
+.BR "STOP broken" ).
+.RE
+.IP
+The Menu ends with the line
+.BR "To change the settings, leave this screen and type: pezate setup" .
+On a page the Menu opened,
+.BR q ,
+Esc or Backspace goes back to the Menu.
+After an entry that asked in line form, the line
+.B "Press Enter to go back."
+is printed and Enter brings back the full screen.
 .TP
 .B setup
 Start the first-time setup.
