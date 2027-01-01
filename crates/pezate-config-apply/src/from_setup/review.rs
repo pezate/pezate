@@ -47,15 +47,16 @@
 //! # The draw-only role
 //!
 //! When the launcher left a draw-only role running
-//! ([`super::SetupSystem::draw_role`]; the real system of this version
-//! never does, the launcher stops its role before the hand-off), the
-//! root part does not draw the screen itself. It builds one
+//! ([`super::SetupSystem::draw_role`], [`super::draw_role`]: its socket
+//! was kept across the hand-off), the root part does not draw the
+//! screen itself. It builds one
 //! `pezate_review::Review` ([`build`]) from the same lines its own
 //! screen has ([`screen_text`]; a test holds the two equal), the files
 //! to write with their bytes (the AI key file by its path only) and
-//! [`H`] as the check value, and sends it as a `REVW` frame. The key is
-//! in no row and in no frame.
-//!
+//! [`H`] as the check value, and sends it as a `REVW` frame, within
+//! [`SEND_TIMEOUT`]. The key is in no row and in no frame. The role
+//! only shows it: no question of the line form is asked there.
+
 //! Then exactly one frame is read, within [`REVIEW_TIMEOUT`]
 //! ([`exchange`]): `CNFM` whose payload is, byte for byte, the one
 //! payload that answers this review (`pezate_review::frame::
@@ -67,12 +68,19 @@
 //!
 //! A confirmation by the role is not the person's yes. The role is an
 //! unprivileged program that held the terminal; it could have drawn
-//! anything and sent the right bytes. So root then prints its own few
-//! lines ([`final_lines`]: the approval key's fingerprint, the AI
-//! service's host, the protection level, the number of files and the
-//! short form of [`H`]) on the cleared terminal and asks once
-//! ([`final_check`]): only `y` writes. Enter alone, anything else, and
-//! what was typed before the question is on the screen do not.
+//! anything, hidden any line and sent the right bytes. So root then
+//! prints its own last check on the cleared terminal ([`final_text`]):
+//! its four lines ([`final_lines`]: the approval key's fingerprint, the
+//! AI service's host, the protection level, the number of files and the
+//! short form of [`H`]), then every line the line form asks on its own
+//! ([`asked_items`]: each marked line of the diff, the protection
+//! level's line, the marked lines outside `pezate.toml`), each with its
+//! `[n/m]`, its mark and why it is asked, all from root's own values.
+//! Right under them it asks once ([`final_check`]): only `y` or `yes`
+//! writes. Enter alone, anything else, and what was typed before the
+//! question is on the screen do not. A check that does not fit the
+//! terminal is shown a page at a time, and the question comes only
+//! after its last line.
 //!
 //! When the review cannot be built (a line that a row refuses, or too
 //! much to send), or the setup's own proposal is to be asked first, the
@@ -93,8 +101,8 @@ use pezate_review::{CheckValue, QuestionKind, Refused, Review, Row};
 use rustix::fs::{self as rfs, AtFlags, FileType, Mode, OFlags};
 
 use super::{
-    asked_alone, asked_count, change_line, count_line, diff_text, review_heading, Extras, KeyPlan,
-    Secret, Terminal, Writes, DECLINED_LINE, DIFF_BACKUP_OFFER_RISK, KEY_LINE, KEY_REPLACE_LINE,
+    asked_alone, asked_count, change_line, diff_text, review_heading, Extras, KeyPlan, Secret,
+    Terminal, Writes, DECLINED_LINE, DIFF_BACKUP_OFFER_RISK, KEY_LINE, KEY_REPLACE_LINE,
     QUIET_BEFORE_READ, SCREEN_HEADER, SETUP_PERSON_CHOSEN, UNCHANGED_LINE,
 };
 use crate::approver::{ApproverPlan, SignerPlan};
@@ -106,6 +114,10 @@ pub const H_MAGIC: &[u8] = b"pezate-setup-h/1\n";
 pub const KEY_MAGIC: &[u8] = b"pezate-setup-key/1\n";
 /// The first bytes of what [`seen`] hashes.
 pub const SEEN_MAGIC: &[u8] = b"pezate-setup-seen/1\n";
+
+/// How long the draw-only role has to take the whole `REVW` frame. A
+/// role that reads nothing cannot hold root up longer than this.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the draw-only role has from the `REVW` frame to its answer.
 /// The person reads the whole change in that time.
@@ -600,8 +612,10 @@ pub enum ReadEnd {
 /// The draw-only role the launcher left running, as the root part uses
 /// it: one socket, and the way to stop it.
 pub trait DrawRole {
-    /// Write all of `bytes` to the role. `Err` when it could not.
-    fn send(&mut self, bytes: &[u8]) -> Result<(), ()>;
+    /// Write all of `bytes` to the role, waiting until `deadline` at
+    /// most. `Err` when it could not, or the role did not take them in
+    /// time.
+    fn send(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), ()>;
     /// Fill `buf` from the role, waiting until `deadline` at most.
     fn read_exact(&mut self, buf: &mut [u8], deadline: Instant) -> Result<(), ReadEnd>;
     /// Stop the role and every process of its uid, wait for them, check
@@ -642,7 +656,8 @@ pub fn exchange(role: &mut dyn DrawRole, review: &Review) -> Result<(), Error> {
     let payload = frame::encode_review(review);
     let mut out = Vec::with_capacity(8 + payload.len());
     frame::write_frame(&mut out, frame::REVIEW, &payload).map_err(|_| io())?;
-    role.send(&out).map_err(|()| declined(ROLE_CLOSED))?;
+    role.send(&out, Instant::now() + SEND_TIMEOUT)
+        .map_err(|()| declined(ROLE_CLOSED))?;
     let deadline = Instant::now() + REVIEW_TIMEOUT;
     let end = |e: ReadEnd| match e {
         ReadEnd::Closed => declined(ROLE_CLOSED),
@@ -808,11 +823,26 @@ impl Facts {
 
 /// The heading of root's last lines.
 pub const FINAL_HEADING: &str = "== Final check (printed by pezate's root part) ==";
-/// The one question root asks after the draw-only role. Only `y`
-/// writes.
-pub const FINAL_PROMPT: &str = "Write these now? [y/N] ";
+/// Above the lines that need the person's approval, in root's last
+/// check and on the review screen. `{total}` is counted from root's own
+/// lists ([`asked_items`]).
+pub const LIST_HEADING: &str = "These {total} changes need your approval:";
+/// The one question root asks after the draw-only role, under the
+/// lines of [`LIST_HEADING`]. Only `y` or `yes` writes.
+pub const FINAL_PROMPT: &str =
+    "Write all of this? Type y to write; Enter alone writes nothing [y/N]: ";
+/// Written when root's last check does not fit the terminal, under each
+/// page but the last. What is typed there only shows the next lines.
+pub const MORE_LINE: &str = "-- {shown} of {all} lines shown. Press Enter for the next lines; \
+     the question comes after the last line. --";
+/// The rows a terminal of unknown height is taken to have.
+pub const ROWS_UNKNOWN: usize = 24;
+/// The fewest rows a page of root's last check counts with, whatever
+/// the terminal says.
+pub const ROWS_MIN: usize = 6;
 
-/// The four lines under [`FINAL_HEADING`].
+/// The four lines under [`FINAL_HEADING`], above the lines of
+/// [`LIST_HEADING`].
 pub fn final_lines(f: &Facts) -> [String; 4] {
     [
         format!("Approval key:     {}", f.key),
@@ -825,14 +855,107 @@ pub fn final_lines(f: &Facts) -> [String; 4] {
     ]
 }
 
-/// Root's own last lines and its one question, on the terminal the
-/// stopped role gave back: typed-ahead input is dropped, the lines and
-/// the question are written and have reached the terminal, what is
-/// typed in the first [`QUIET_BEFORE_READ`] after that is dropped as
-/// well, and then one line is read. `y` alone writes; Enter alone, any
-/// other answer, the end of input and a terminal that is not one write
-/// nothing (`declined`). It is asked once.
-pub fn final_check(term: &mut dyn Terminal, f: &Facts) -> Result<(), Error> {
+/// [`LIST_HEADING`] with its number.
+pub fn list_heading(total: usize) -> String {
+    LIST_HEADING.replace("{total}", &total.to_string())
+}
+
+/// Every line the person approves on its own, each with its `[n/m]`,
+/// its mark and why it is asked, one text each (its lines end with a
+/// newline): the lines of the diff asked alone ([`asked_alone`]: each
+/// marked line, and the protection level's line whatever its mark),
+/// then the marked lines outside `pezate.toml` (`extra.marked`: the
+/// approval key, the group, snapper, the restart). Made from root's own
+/// values only, the same texts as the line form shows before each of
+/// its questions; `m` is the number of these texts.
+pub fn asked_items(d: &Diff, extra: &Extras) -> Vec<String> {
+    let alone = asked_count(d);
+    let total = alone + extra.marked.len();
+    let mut out = Vec::with_capacity(total);
+    for (i, c) in d.changes.iter().filter(|c| asked_alone(c)).enumerate() {
+        let mut s = format!("[{}/{total}] {}\n", i + 1, change_line(c));
+        if let Some(n) = c.note() {
+            s.push_str(&format!("    {n}\n"));
+        }
+        if c.key == "snapshot.backend" {
+            s.push_str(&format!("    {DIFF_BACKUP_OFFER_RISK}\n"));
+        }
+        let chosen = SETUP_PERSON_CHOSEN.contains(&c.key);
+        if let (true, Some(n)) = (chosen, extra.level_note.as_deref()) {
+            s.push_str(&format!("    {n}\n"));
+        }
+        out.push(s);
+    }
+    for (i, (line, notes)) in extra.marked.iter().enumerate() {
+        let mut s = format!("[{}/{total}] {line}\n", alone + i + 1);
+        for note in notes {
+            s.push_str(&format!("    {note}\n"));
+        }
+        out.push(s);
+    }
+    out
+}
+
+/// The text of root's last check above its question: [`FINAL_HEADING`],
+/// [`final_lines`], then [`list_heading`] and each of `items`
+/// ([`asked_items`]) with an empty line between them. `Err` when a line
+/// is not one a review row could carry (a character that is not safe
+/// on a terminal, or the AI line prefix): root prints none of it then.
+pub fn final_text(f: &Facts, items: &[String]) -> Result<String, Error> {
+    let mut screen = format!("{FINAL_HEADING}\n\n");
+    for line in final_lines(f) {
+        screen.push_str(&line);
+        screen.push('\n');
+    }
+    if !items.is_empty() {
+        screen.push('\n');
+        screen.push_str(&list_heading(items.len()));
+        screen.push('\n');
+        for item in items {
+            screen.push('\n');
+            screen.push_str(item);
+        }
+    }
+    screen.push('\n');
+    // Root's own values only, escaped where they were made; this is the
+    // second check behind that, the same one a review row passes.
+    for line in screen.split('\n') {
+        if Row::data(line).is_err() {
+            return Err(Error::new("terminal_unwritable"));
+        }
+    }
+    Ok(screen)
+}
+
+/// The number of screen rows `line` takes on a terminal `cols` wide
+/// (at least 1; a line wider than the terminal is broken by it).
+fn screen_rows(line: &str, cols: Option<usize>) -> usize {
+    let w = pezate_i18n::width(line);
+    match cols {
+        Some(c) if c > 0 => w.div_ceil(c).max(1),
+        _ => 1,
+    }
+}
+
+/// Root's own last check and its one question, on the terminal the
+/// stopped role gave back ([`final_text`] above [`FINAL_PROMPT`]).
+///
+/// When the text and the question do not fit the terminal's rows
+/// ([`Terminal::rows`]; [`ROWS_UNKNOWN`] when it cannot tell), it is
+/// written one page at a time, each but the last followed by
+/// [`MORE_LINE`]: typed-ahead input is dropped, and one line is read
+/// and thrown away, whatever it is (a `y` there only shows the next
+/// lines). So the question comes only after the last line was written,
+/// and every line the person approves was on the screen right above or
+/// before it. The end of input on a page writes nothing.
+///
+/// Then: typed-ahead input is dropped, the question is written and has
+/// reached the terminal, what is typed in the first
+/// [`QUIET_BEFORE_READ`] after that is dropped as well, and one line is
+/// read. Only `y` or `yes` writes; Enter alone, any other answer, the
+/// end of input and a terminal that is not one write nothing
+/// (`declined`). It is asked once.
+pub fn final_check(term: &mut dyn Terminal, f: &Facts, items: &[String]) -> Result<(), Error> {
     let unwritable = || Error::new("terminal_unwritable");
     let no = |term: &mut dyn Terminal| {
         let _ = term.write_str(&format!("{DECLINED_LINE}\n"));
@@ -841,20 +964,60 @@ pub fn final_check(term: &mut dyn Terminal, f: &Facts) -> Result<(), Error> {
     if !term.is_terminal() {
         return Err(no(term));
     }
-    let mut screen = format!("{FINAL_HEADING}\n\n");
-    for line in final_lines(f) {
-        screen.push_str(&line);
-        screen.push('\n');
-    }
-    screen.push('\n');
-    screen.push_str(FINAL_PROMPT);
+    let text = final_text(f, items)?;
+    let rows = term.rows().unwrap_or(ROWS_UNKNOWN).max(ROWS_MIN);
+    let cols = term.columns();
+    let shown = term.rendered(&text);
+    let lines: Vec<&str> = shown
+        .strip_suffix('\n')
+        .unwrap_or(&shown)
+        .split('\n')
+        .collect();
+    let height: usize = lines.iter().map(|l| screen_rows(l, cols)).sum();
     term.flush_input().map_err(|()| unwritable())?;
-    term.write_str(&screen).map_err(|()| unwritable())?;
+    // The question takes a row of its own; a page leaves one for the
+    // line under it.
+    if height < rows {
+        term.write_str(&text).map_err(|()| unwritable())?;
+    } else {
+        let page = rows - 1;
+        let all = lines.len();
+        let mut at = 0;
+        while at < all {
+            let mut used = 0;
+            let mut chunk = String::new();
+            while at < all {
+                let r = screen_rows(lines[at], cols);
+                if used > 0 && used + r > page {
+                    break;
+                }
+                used += r;
+                chunk.push_str(lines[at]);
+                chunk.push('\n');
+                at += 1;
+            }
+            // Already in the language and wrapped: written as it is.
+            term.write_str(&chunk).map_err(|()| unwritable())?;
+            if at < all {
+                let more = MORE_LINE
+                    .replace("{shown}", &at.to_string())
+                    .replace("{all}", &all.to_string());
+                term.flush_input().map_err(|()| unwritable())?;
+                term.write_str(&more).map_err(|()| unwritable())?;
+                term.flush_output().map_err(|()| unwritable())?;
+                if term.read_line().map_err(|()| unwritable())?.is_none() {
+                    return Err(no(term));
+                }
+            }
+        }
+    }
+    term.flush_input().map_err(|()| unwritable())?;
+    term.write_str(FINAL_PROMPT).map_err(|()| unwritable())?;
     term.flush_output().map_err(|()| unwritable())?;
     term.wait(QUIET_BEFORE_READ);
     term.flush_input().map_err(|()| unwritable())?;
     match term.read_line().map_err(|()| unwritable())? {
-        Some(a) if a == "y" => Ok(()),
+        Some(a) if a == "y" || a == "yes" => Ok(()),
         _ => Err(no(term)),
     }
 }
@@ -894,30 +1057,15 @@ pub fn screen_text(d: &Diff, key: KeyPlan, restore: Option<&str>, extra: &Extras
         screen.push_str(line);
         screen.push('\n');
     }
-    let alone = asked_count(d);
-    let total = alone + extra.marked.len();
-    if total > 0 {
-        screen.push_str(&format!("\n{}\n", count_line(alone, extra.marked.len())));
+    // Read only: the lines root asks about after this screen, under
+    // the heading root's last check has above them.
+    let items = asked_items(d, extra);
+    if !items.is_empty() {
+        screen.push_str(&format!("\n{}\n", list_heading(items.len())));
     }
-    for (i, c) in d.changes.iter().filter(|c| asked_alone(c)).enumerate() {
-        screen.push_str(&format!("\n[{}/{total}] {}\n", i + 1, change_line(c)));
-        if let Some(n) = c.note() {
-            screen.push_str(&format!("    {n}\n"));
-        }
-        if c.key == "snapshot.backend" {
-            screen.push_str(&format!("    {DIFF_BACKUP_OFFER_RISK}\n"));
-        }
-        let chosen = SETUP_PERSON_CHOSEN.contains(&c.key);
-        if let (true, Some(n)) = (chosen, extra.level_note.as_deref()) {
-            screen.push_str(&format!("    {n}\n"));
-        }
+    for item in items {
         screen.push('\n');
-    }
-    for (i, (line, notes)) in extra.marked.iter().enumerate() {
-        screen.push_str(&format!("\n[{}/{total}] {line}\n", alone + i + 1));
-        for note in notes {
-            screen.push_str(&format!("    {note}\n"));
-        }
+        screen.push_str(&item);
         screen.push('\n');
     }
     screen.push('\n');
@@ -937,7 +1085,11 @@ pub const FILE_COPY: &str =
 pub const FACTS_HEADING: &str = "What pezate's root part prints again after this screen:";
 /// The last lines of the review but one.
 pub const AFTER_SCREEN: &str = "After this screen closes, pezate's root part prints four lines \
-     and asks you once more. Check that they match what you chose.";
+     and every change that needs your approval, and asks you once more. Check that they match \
+     what you chose.";
+/// Above [`AFTER_SCREEN`]: why the last check is not on this screen.
+pub const PLAIN_ON_PURPOSE: &str = "The last check is plain text on purpose: pezate's root part \
+     draws it itself, so that no other part can change what you see.";
 /// The last line of the review.
 pub const CHECK_CODE: &str = "Check code: {code} (the same code is printed there)";
 
@@ -1023,6 +1175,7 @@ pub fn build(
     }
     rows.push(Row::data(&format!("Files to write:   {}", facts.files))?);
     rows.push(Row::data("")?);
+    rows.push(Row::fixed(PLAIN_ON_PURPOSE)?);
     rows.push(Row::fixed(AFTER_SCREEN)?);
     rows.push(Row::value(CHECK_CODE, &[("code", &facts.code)])?);
     Review::new(QuestionKind::SetupWrite, CheckValue::setup(*h), rows)

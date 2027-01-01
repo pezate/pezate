@@ -863,6 +863,8 @@ struct Fake {
     handed: Option<Vec<u8>>,
     /// The `sudo_uid` the hand-off was given.
     handed_uid: Option<Option<u32>>,
+    /// Whether the draw-only role was kept across the hand-off.
+    handed_draw: Option<bool>,
     want_term: Option<&'static str>,
     harden_ok: bool,
     config_public: bool,
@@ -976,6 +978,7 @@ impl Fake {
             said: Vec::new(),
             handed: None,
             handed_uid: None,
+            handed_draw: None,
             want_term: Some("xterm-256color"),
             harden_ok: true,
             config_public: true,
@@ -1341,9 +1344,11 @@ impl Host for Fake {
         term: Option<&str>,
         sudo_uid: Option<u32>,
         launcher: &[u8],
+        draw: bool,
     ) -> &'static str {
         assert_eq!(term, self.want_term);
         self.log.push("hand_off".into());
+        self.handed_draw = Some(draw);
         self.screen.extend_from_slice(b"<hand-off>");
         self.handed_uid = Some(sudo_uid);
         self.launcher = Some(launcher.to_vec());
@@ -1711,16 +1716,11 @@ fn a_process_left_before_the_root_screen_means_nothing_is_written() {
 
 // ------------------------------------------------- the draw-only role
 
-/// The steps from the front's bundle to the key step when the draw-only
-/// role starts and is stopped again.
+/// The steps of the draw-only role's start, right before the hand-off
+/// (after the key step): counted once more, started, checked, given the
+/// terminal, counted again once ready. It is not stopped: its socket
+/// goes across the hand-off.
 const DRAW_STEPS: &[&str] = &[
-    "recv 3600s",
-    // Every part that talked to the AI is stopped and counted.
-    "kill",
-    "sweep",
-    "reap",
-    "count",
-    "restore",
     // Counted once more right before the start.
     "count",
     "draw",
@@ -1733,15 +1733,11 @@ const DRAW_STEPS: &[&str] = &[
     // dumpable.
     "draw alone",
     "check draw",
-    // No screen is given to it yet: stopped and counted again, and the
-    // terminal it held put back, before root asks anything.
-    "kill",
-    "sweep",
-    "reap",
-    "count",
-    "restore",
-    "key_state alice",
+    "hand_off",
 ];
+
+/// The stop sequence, with the terminal put back.
+const STOP_STEPS: &[&str] = &["kill", "sweep", "reap", "count", "restore"];
 
 fn steps_from_the_bundle(h: &Fake) -> Vec<&str> {
     let from = h.log.iter().position(|l| l == "recv 3600s").unwrap();
@@ -1755,20 +1751,34 @@ fn the_draw_role_starts_only_after_everything_else_was_stopped() {
     let end = run(&mut h, &os(&["ja"]));
     assert_eq!(end, End::Refused("handoff_failed"));
     let steps = steps_from_the_bundle(&h);
-    assert_eq!(&steps[..DRAW_STEPS.len()], DRAW_STEPS);
-    // The rest is the run without the role: the key step, the hand-off.
     let mut plain = Fake::new();
     run(&mut plain, &os(&["ja"]));
     let plain_steps = steps_from_the_bundle(&plain);
-    let key = plain_steps
-        .iter()
-        .position(|l| *l == "key_state alice")
-        .unwrap();
-    assert_eq!(steps[DRAW_STEPS.len()..], plain_steps[key + 1..]);
+    // The run without the role up to the hand-off: every part that
+    // talked to the AI stopped and counted, the terminal put back, the
+    // key step (ssh-keygen with no role alive), the terminal put back.
+    let hand = plain_steps.iter().position(|l| *l == "hand_off").unwrap();
+    assert_eq!(steps[..hand], plain_steps[..hand]);
+    assert!(steps[..hand].contains(&"key_state alice"));
+    assert_eq!(&steps[hand..hand + DRAW_STEPS.len()], DRAW_STEPS);
+    // The fake hand-off returns: the role is stopped, the terminal put
+    // back.
+    assert_eq!(&steps[hand + DRAW_STEPS.len()..], STOP_STEPS);
+    assert_eq!(h.handed_draw, Some(true));
+    assert_eq!(plain.handed_draw, Some(false));
     assert_eq!(h.handed, plain.handed);
     assert_eq!(h.launcher, plain.launcher);
     // Nothing of the role is said to the person.
     assert_eq!(h.said, plain.said);
+}
+
+#[test]
+fn the_hand_off_arguments_name_the_role_s_socket() {
+    assert_eq!(real::hand_off_args(None), ["--from-setup"]);
+    assert_eq!(
+        real::hand_off_args(Some(11)),
+        ["--from-setup", "--draw-fd", "11"]
+    );
 }
 
 #[test]
@@ -1813,7 +1823,6 @@ fn a_setup_process_left_before_the_draw_role_means_nothing_is_written() {
         assert!(!h.started("draw"), "the role was started");
         assert!(!h.started("hand_off"));
         assert!(h.handed.is_none());
-        assert!(h.keys.is_empty(), "the key step ran");
         assert_eq!(h.log.last().unwrap(), "restore");
     }
 }
@@ -1864,31 +1873,24 @@ fn a_draw_role_that_cannot_be_started_falls_back_to_line_form() {
         assert_eq!(end, End::Refused("handoff_failed"), "{name}");
         assert_eq!(h.handed, plain.handed, "{name}");
         assert_eq!(h.launcher, plain.launcher, "{name}");
-        // One fixed line says so, before the key step's first line.
-        let mut said = vec![draw::FALLBACK_LINE.to_string(), String::new()];
-        said.extend(plain.said.iter().cloned());
+        // One fixed line says so, after the key step, before the root
+        // screen.
+        let mut said = plain.said.clone();
+        said.extend([draw::FALLBACK_LINE.to_string(), String::new()]);
         assert_eq!(h.said, said, "{name}");
         assert_eq!(h.keys, plain.keys, "{name}");
+        assert_eq!(h.handed_draw, Some(false), "{name}");
         // Whatever was started was stopped and counted, and the terminal
-        // put back, before the key step: the last step of the role, then
-        // the stop sequence, then the key step.
+        // put back, before the hand-off: the last step of the role, then
+        // the stop sequence, then the hand-off.
         let steps = steps_from_the_bundle(&h);
         let last = steps
             .iter()
             .rposition(|l| l.starts_with("draw") || *l == "check draw")
             .unwrap();
-        assert_eq!(
-            steps[last + 1..last + 7],
-            [
-                "kill",
-                "sweep",
-                "reap",
-                "count",
-                "restore",
-                "key_state alice"
-            ],
-            "{name}"
-        );
+        let mut want = STOP_STEPS.to_vec();
+        want.push("hand_off");
+        assert_eq!(steps[last + 1..], want, "{name}");
         // The terminal is sent only after /proc agreed.
         let hello = steps.iter().position(|l| l.starts_with("draw hello"));
         let check = steps.iter().position(|l| *l == "check draw");
@@ -1934,9 +1936,9 @@ fn a_slow_draw_role_gets_one_line_while_the_terminal_is_root_s() {
         crate::DUMPABLE_TIMEOUT.as_secs()
     )));
 
-    // Silent to the end: the first line while it waits, then, with the
-    // terminal put back, the second before the first line of the key
-    // step. The screen has them in that order, each on its own line.
+    // Silent to the end: after the key step, the first line while it
+    // waits, then, with the terminal put back, the second. The screen
+    // has them in that order, each on its own line.
     let mut h = Fake::new();
     h.draw_wanted = true;
     h.draw_slow = true;
@@ -1948,7 +1950,7 @@ fn a_slow_draw_role_gets_one_line_while_the_terminal_is_root_s() {
         .said
         .iter()
         .position(|l| *l == approver::key_step_heading());
-    assert!(opening < fallback && fallback < heading, "{:?}", h.said);
+    assert!(heading < opening && opening < fallback, "{:?}", h.said);
     assert!(opening.is_some() && heading.is_some());
     assert_eq!(h.said[fallback.unwrap() + 1], "");
     // Nothing was said between the hand-over of the terminal and its
@@ -1977,11 +1979,13 @@ fn nothing_is_said_while_the_draw_role_holds_the_terminal() {
     h.draw_wanted = true;
     h.draw_frames.pop_back();
     h.draw_frames.push_back(Err(ReadError::Timeout));
-    let before = h.said.len();
+    let mut plain = Fake::new();
+    run(&mut plain, &os(&["en"]));
     run(&mut h, &os(&["en"]));
-    assert_eq!(before, 0);
     assert!(!h.said.iter().any(|l| l == draw::OPENING_LINE));
-    assert_eq!(h.said[0], draw::FALLBACK_LINE);
+    // The key step's lines, then the fallback line.
+    assert_eq!(h.said[..plain.said.len()], plain.said[..]);
+    assert_eq!(h.said[plain.said.len()], draw::FALLBACK_LINE);
     let hello = h.log.iter().position(|l| l.starts_with("draw hello"));
     let restore = h.log.iter().rposition(|l| l == "restore");
     assert!(hello.is_some() && hello < restore);
@@ -2057,7 +2061,7 @@ fn the_draw_role_is_counted_again_once_it_is_ready() {
     h.left = [0, 0, 0, 0, 1, 1, 1].into();
     let end = run(&mut h, &os(&["en"]));
     assert_eq!(end, End::Refused("setup_child_survived"));
-    assert!(h.handed.is_none() && h.keys.is_empty());
+    assert!(h.handed.is_none());
 }
 
 #[test]
@@ -2088,9 +2092,11 @@ fn a_draw_role_that_cannot_be_stopped_means_nothing_is_written() {
     h.draw_wanted = true;
     h.left = [0, 0, 0, 0, 1, 1, 1].into();
     let end = run(&mut h, &os(&["en"]));
+    // Kept for the hand-off, which returned (the fake's exec fails):
+    // stopped then, and it stays.
     assert_eq!(end, End::Refused("setup_child_survived"));
-    assert!(h.started("draw") && !h.started("hand_off"));
-    assert!(h.handed.is_none() && h.keys.is_empty());
+    assert!(h.started("draw") && h.started("hand_off"));
+    assert_eq!(h.handed_draw, Some(true));
     // The terminal was still put back for the last lines.
     assert_eq!(h.log.last().unwrap(), "restore");
 
@@ -2101,15 +2107,16 @@ fn a_draw_role_that_cannot_be_stopped_means_nothing_is_written() {
     h.left = [0, 0, 0, 0, 1, 1, 1].into();
     let end = run(&mut h, &os(&["en"]));
     assert_eq!(end, End::Refused("setup_child_survived"));
-    assert!(h.handed.is_none() && h.keys.is_empty());
+    assert!(h.handed.is_none());
 
-    // /proc cannot be read after the stop.
+    // /proc cannot be read after the stop (after the returned hand-off).
     let mut h = Fake::new();
     h.draw_wanted = true;
     h.left = [0, 0, 0, 0, usize::MAX, usize::MAX, usize::MAX].into();
     let end = run(&mut h, &os(&["en"]));
     assert_eq!(end, End::Refused("setup_child_survived"));
-    assert!(h.handed.is_none() && h.keys.is_empty());
+    assert_eq!(h.handed_draw, Some(true));
+    assert_eq!(h.log.last().unwrap(), "restore");
 }
 
 #[test]

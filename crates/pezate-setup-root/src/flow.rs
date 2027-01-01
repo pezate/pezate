@@ -203,14 +203,21 @@ pub trait Host: Stopper {
     /// `FD_CLOEXEC` on the lock and on fd 3 and execute
     /// `pezate-config-apply --from-setup` with the bundle's pipe on fd 0
     /// and [`crate::LOCK_FD_ENV`], and `SUDO_UID` when `sudo_uid` is
-    /// given (the uid [`check_sudo`] accepted). Returns only on failure
-    /// (`bundle_too_large`, `handoff_failed`).
+    /// given (the uid [`check_sudo`] accepted). With `draw` (the
+    /// draw-only role is ready, [`crate::draw::Started::Ready`]), the
+    /// launcher's end of the role's socket is kept open across the
+    /// execve(2) as well: moved to 10 or above, `FD_CLOEXEC` cleared on
+    /// exactly that descriptor, and its number passed as
+    /// `--draw-fd <n>` after `--from-setup`. Returns only on failure
+    /// (`bundle_too_large`, `handoff_failed`); the caller then stops the
+    /// role.
     fn hand_off(
         &mut self,
         bundle: Secret,
         term: Option<&str>,
         sudo_uid: Option<u32>,
         launcher: &[u8],
+        draw: bool,
     ) -> &'static str;
     /// A line on stdout.
     fn say(&mut self, line: &str);
@@ -783,34 +790,10 @@ fn with_children<H: Host + ?Sized>(h: &mut H, c: Checked) -> End {
         drop(bundle);
         return End::Refused("terminal_unwritable");
     }
-    // The draw-only role: a new pezate-setup process that never talked
-    // to the AI, started only now that none of the others is left. No
-    // screen is given to it yet (the key step and the root screen are
-    // still drawn by root, in line form), so it is stopped again before
-    // either: as before, no unprivileged process is alive while root
-    // asks. When it cannot be started the setup goes on without it.
-    match crate::draw::start(h, user, lang, term.as_deref()) {
-        Ok(crate::draw::Started::LineForm) => {}
-        // The terminal was put back and cleared: one line, a paragraph
-        // of its own, before the key step's heading or the root screen.
-        Ok(crate::draw::Started::Fallback) => {
-            h.say(crate::draw::FALLBACK_LINE);
-            h.say("");
-        }
-        Ok(crate::draw::Started::Ready) => {
-            if let Err(code) = crate::draw::stop(h, user) {
-                drop(bundle);
-                return End::Refused(code);
-            }
-        }
-        Err(code) => {
-            drop(bundle);
-            let _ = h.restore_terminal(Screen::Clear);
-            return End::Refused(code);
-        }
-    }
     // The key child starts only now: no process that touched the AI is
-    // alive, and none starts again.
+    // alive, and none starts again. No draw-only role is alive either:
+    // ssh-keygen reads the passphrase on this terminal, and no other
+    // process holds it meanwhile.
     let frame = match &approver {
         None => approver::launcher_frame(None),
         Some(a) => match key_step(h, a) {
@@ -840,5 +823,35 @@ fn with_children<H: Host + ?Sized>(h: &mut H, c: Checked) -> End {
         drop(bundle);
         return End::Refused("terminal_unwritable");
     }
-    End::Refused(h.hand_off(bundle, term.as_deref(), sudo_uid, frame.as_bytes()))
+    // The draw-only role: a new pezate-setup process that never talked
+    // to the AI, started only now that none of the others is left and
+    // the key step is over. When it is ready it is kept for the root
+    // screen: pezate-config-apply takes its socket across the hand-off
+    // and has it draw the review, read only; root still prints the last
+    // check and asks itself. When it cannot be started the setup goes
+    // on without it, in line form.
+    let draw = match crate::draw::start(h, user, lang, term.as_deref()) {
+        Ok(crate::draw::Started::LineForm) => false,
+        // The terminal was put back and cleared: one line, a paragraph
+        // of its own, before the root screen.
+        Ok(crate::draw::Started::Fallback) => {
+            h.say(crate::draw::FALLBACK_LINE);
+            h.say("");
+            false
+        }
+        Ok(crate::draw::Started::Ready) => true,
+        Err(code) => {
+            drop(bundle);
+            let _ = h.restore_terminal(Screen::Clear);
+            return End::Refused(code);
+        }
+    };
+    let code = h.hand_off(bundle, term.as_deref(), sudo_uid, frame.as_bytes(), draw);
+    // Only on failure: the role is stopped before the last lines.
+    if draw {
+        if let Err(stop) = crate::draw::stop(h, user) {
+            return End::Refused(stop);
+        }
+    }
+    End::Refused(code)
 }

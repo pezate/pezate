@@ -1706,6 +1706,7 @@ impl crate::flow::Host for RealHost {
         term: Option<&str>,
         sudo_uid: Option<u32>,
         launcher: &[u8],
+        draw: bool,
     ) -> &'static str {
         // fd 3 is the launcher's frame: the lock moves out of the way
         // first (to 10 or above), so that 3 is free.
@@ -1743,14 +1744,34 @@ impl crate::flow::Host for RealHost {
             return "handoff_failed";
         }
         let lock_fd = lock.as_raw_fd().to_string();
+        // The role's socket, when it is kept: at 10 or above (away from
+        // 0 to 3 and from the lock, which holds a lower free number
+        // already), the only other descriptor without FD_CLOEXEC.
+        let kept = match (draw, self.draw_ctl.as_ref()) {
+            (false, _) => None,
+            (true, None) => {
+                let _ = rustix::io::fcntl_setfd(lock, FdFlags::CLOEXEC);
+                return "handoff_failed";
+            }
+            (true, Some(sock)) => match rustix::io::fcntl_dupfd_cloexec(sock, 10)
+                .and_then(|fd| rustix::io::fcntl_setfd(&fd, FdFlags::empty()).map(|()| fd))
+            {
+                Ok(fd) => Some(fd),
+                Err(_) => {
+                    let _ = rustix::io::fcntl_setfd(lock, FdFlags::CLOEXEC);
+                    return "handoff_failed";
+                }
+            },
+        };
         let mut cmd = Command::new(&self.paths.config_apply);
-        cmd.arg("--from-setup")
+        cmd.args(hand_off_args(kept.as_ref().map(|fd| fd.as_raw_fd())))
             .env_clear()
             .envs(hand_off_env(&lock_fd, term, sudo_uid))
             .current_dir("/")
             .stdin(Stdio::from(r));
         let _err = cmd.exec();
         let _ = rustix::io::fcntl_setfd(lock, FdFlags::CLOEXEC);
+        drop(kept);
         drop(fd3);
         "handoff_failed"
     }
@@ -1782,6 +1803,17 @@ fn columns() -> Option<usize> {
         .ok()
         .map(|w| usize::from(w.ws_col))
         .filter(|c| *c > 0)
+}
+
+/// The arguments of `pezate-config-apply`: `--from-setup`, and
+/// `--draw-fd <n>` when the draw-only role's socket is kept on `n`.
+pub fn hand_off_args(draw_fd: Option<i32>) -> Vec<String> {
+    let mut args = vec!["--from-setup".to_string()];
+    if let Some(n) = draw_fd {
+        args.push("--draw-fd".to_string());
+        args.push(n.to_string());
+    }
+    args
 }
 
 /// The whole environment of `pezate-config-apply --from-setup` (it is

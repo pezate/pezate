@@ -37,6 +37,10 @@ pub const KEYED: &[(&str, &str)] = &[
     ("apply.level_prompt", fs::LEVEL_PROMPT),
     ("apply.whole_prompt", fs::WHOLE_PROMPT),
     ("apply.count_line", fs::COUNT_LINE),
+    ("apply.final_list", fs::review::LIST_HEADING),
+    ("apply.final_prompt", fs::review::FINAL_PROMPT),
+    ("apply.final_more", fs::review::MORE_LINE),
+    ("apply.draw_fallback", fs::DRAW_FALLBACK_LINE),
     ("apply.declined", fs::DECLINED_LINE),
     ("apply.nothing_saved", fs::NOTHING_SAVED_LINE),
     ("apply.hand", fs::HAND_LINE),
@@ -387,6 +391,15 @@ impl Terminal for Translated {
 
     fn wrap_width(&mut self) -> usize {
         self.inner.wrap_width()
+    }
+
+    fn rows(&mut self) -> Option<usize> {
+        self.inner.rows()
+    }
+
+    fn rendered(&mut self, s: &str) -> String {
+        let width = self.inner.wrap_width();
+        shown_wrapped(self.lang, s, width)
     }
 
     fn read_line(&mut self) -> Result<Option<String>, ()> {

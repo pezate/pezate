@@ -777,7 +777,11 @@ dependencies = [
 name = "pezate-setup-draw"
 version = "0.5.2"
 dependencies = [
+ "pezate-render",
+ "pezate-review",
+ "pezate-review-read",
  "pezate-setup-root",
+ "pezate-setup-screen",
  "pezate-term",
  "rustix",
  "toml",

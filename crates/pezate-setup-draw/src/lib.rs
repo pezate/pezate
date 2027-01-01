@@ -36,13 +36,20 @@
 //! 5. answers [`READY`] when that descriptor is a terminal that can show
 //!    full-screen pages ([`can_draw`]), or [`STOP`] with one of
 //!    [`stop::ALL`] when it is not;
-//! 6. waits until the launcher closes the socket ([`wait_closed`]).
+//! 6. waits for root's writer (`pezate-config-apply --from-setup`, which
+//!    took the launcher's end of the socket across the hand-off): the
+//!    socket closed (nothing to show), or one `REVW` frame
+//!    ([`wait_review`]). A review is shown read only on the one page of
+//!    [`review`], and answered once with `CNFM` or [`STOP`]
+//!    ([`stop::CANCELLED`], [`stop::REVIEW_INVALID`],
+//!    [`stop::TERMINAL_FAILED`]); then it waits until it is stopped or
+//!    the socket is closed ([`wait_closed`]).
 //!
-//! No page is defined in this version of the protocol: the program
-//! writes nothing to the terminal and reads nothing from it. The exit
-//! status is 0 (it was ready and the launcher closed the socket), 1 (it
-//! said why it cannot draw) or 2 (anything else; nothing more was
-//! sent). It prints nothing.
+//! Until a review comes, the program writes nothing to the terminal and
+//! reads nothing from it. It decides nothing: root's writer prints its
+//! own last check and asks its own question after it. The exit status
+//! is 0 (the socket was closed), 1 (it said why it cannot draw) or 2
+//! (anything else). It prints nothing.
 //!
 //! The frames are the launcher's (`pezate_setup_root::draw`): a 4-byte
 //! ASCII tag, the payload length as a 4-byte big-endian unsigned number,
@@ -69,6 +76,8 @@ use pezate_term::Device;
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::io::Errno;
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+
+pub mod review;
 
 #[cfg(test)]
 mod tests;
@@ -105,8 +114,21 @@ pub mod stop {
     pub const NOT_A_TERMINAL: &str = "not_a_terminal";
     /// `TERM` or the terminal's size does not allow full-screen pages.
     pub const NO_FULL_SCREEN: &str = "no_full_screen";
+    /// The person left the review page without continuing
+    /// ([`crate::review`]).
+    pub const CANCELLED: &str = "cancelled";
+    /// The review sent is not one of the setup, or cannot be read.
+    pub const REVIEW_INVALID: &str = "review_invalid";
+    /// The terminal could not be taken or given back.
+    pub const TERMINAL_FAILED: &str = "terminal_failed";
     /// The closed list.
-    pub const ALL: &[&str] = &[NOT_A_TERMINAL, NO_FULL_SCREEN];
+    pub const ALL: &[&str] = &[
+        NOT_A_TERMINAL,
+        NO_FULL_SCREEN,
+        CANCELLED,
+        REVIEW_INVALID,
+        TERMINAL_FAILED,
+    ];
 }
 
 /// The largest payload of `tag`.
@@ -398,11 +420,44 @@ pub fn can_draw(tty: &OwnedFd, term: Option<&str>) -> Result<(), &'static str> {
 }
 
 /// Wait until the launcher closes the socket. `true` when it did before
-/// `deadline`; `false` when anything came instead (no frame is defined
-/// after [`READY`]), on an error and when the time ran out.
+/// `deadline`; `false` when anything came instead, on an error and when
+/// the time ran out.
 pub fn wait_closed(sock: BorrowedFd<'_>, deadline: Instant) -> bool {
     let mut one = [0u8; 1];
     matches!(Timed { fd: sock, deadline }.read(&mut one), Ok(0))
+}
+
+/// What came after [`READY`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum After {
+    /// The socket was closed before a byte came: no review.
+    Closed,
+    /// One whole `REVW`-tagged frame's payload
+    /// (`pezate_review::frame::read_frame`: the tag and the limit are
+    /// checked before the payload is read).
+    Review(Vec<u8>),
+    /// Anything else: another tag, a length over the limit, a frame cut
+    /// short, an error, or the time ran out.
+    Refused,
+}
+
+/// Wait for a review on `sock` until `deadline` (see [`After`]).
+pub fn wait_review(sock: BorrowedFd<'_>, deadline: Instant) -> After {
+    use pezate_review::frame::{read_frame, REVIEW};
+    if wait_readable(sock, deadline).is_err() {
+        return After::Refused;
+    }
+    // The end of the stream before any byte: closed, no review.
+    let mut one = [0u8; 1];
+    match rustix::net::recv(sock, &mut one, rustix::net::RecvFlags::PEEK) {
+        Ok(0) => return After::Closed,
+        Ok(_) => {}
+        Err(_) => return After::Refused,
+    }
+    match read_frame(&mut Timed { fd: sock, deadline }, REVIEW) {
+        Ok(p) => After::Review(p),
+        Err(_) => After::Refused,
+    }
 }
 
 /// The program after [`harden`]: `args` is the number of arguments
@@ -437,8 +492,34 @@ pub fn run(
     if write_frame(&mut out, READY, &[]).is_err() {
         return 2;
     }
-    // The terminal stays held, untouched, until the launcher is done.
-    let closed = wait_closed(sock_in, started + DRAW_DEADLINE);
+    // The terminal stays held, untouched, until root's writer sends the
+    // review or closes the socket.
+    let deadline = started + DRAW_DEADLINE;
+    let payload = match wait_review(sock_in, deadline) {
+        After::Closed => return 0,
+        After::Refused => return 2,
+        After::Review(p) => p,
+    };
+    let (tag, body) = match review::take_review(&payload) {
+        Ok(rv) => {
+            let (Ok(input), Ok(output)) = (hello.tty.try_clone(), hello.tty.try_clone()) else {
+                return 2;
+            };
+            review::run_page(pezate_term::Tty::from_fds(input, output), &rv)
+        }
+        Err(reason) => (STOP, reason.as_bytes().to_vec()),
+    };
+    drop(payload);
+    let sent = if tag == STOP {
+        write_frame(&mut out, STOP, &body).is_ok()
+    } else {
+        pezate_review::frame::write_frame(&mut out, tag, &body).is_ok()
+    };
+    if !sent {
+        return 2;
+    }
+    // Root stops this program next; until then, nothing more.
+    let closed = wait_closed(sock_in, deadline);
     drop(hello);
     if closed {
         0

@@ -121,6 +121,24 @@ impl SetupSystem for Real {
         std::env::var_os("SUDO_UID")
     }
 
+    fn draw_role(&self) -> Result<Option<Box<dyn from_setup::review::DrawRole>>, ()> {
+        use from_setup::draw_role::Taken;
+        let taken = DRAW.lock().map_err(|_| ())?.take();
+        match taken {
+            None => Ok(None),
+            Some(Taken::Role(r)) => Ok(Some(Box::new(r))),
+            Some(Taken::Fallback) => {
+                DRAW_FELL_BACK.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(None)
+            }
+            Some(Taken::Failed) => Err(()),
+        }
+    }
+
+    fn draw_fell_back(&self) -> bool {
+        DRAW_FELL_BACK.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn terminal(&self) -> Result<Box<dyn Terminal>, ()> {
         Ok(Box::new(from_setup::real::Tty::open()?))
     }
@@ -209,13 +227,30 @@ fn proc_locks() -> String {
 /// fd 3 as [`from_setup_main`] found it at its start.
 static LAUNCHER_FD3: std::sync::OnceLock<Result<Option<Vec<u8>>, ()>> = std::sync::OnceLock::new();
 
-fn from_setup_main() -> ExitCode {
+/// The draw-only role the launcher handed over, as [`from_setup_main`]
+/// took it ([`from_setup::draw_role::take`]); given out once.
+static DRAW: std::sync::Mutex<Option<from_setup::draw_role::Taken>> = std::sync::Mutex::new(None);
+/// Whether a role was handed over and stopped ([`from_setup::draw_role::Taken::Fallback`]).
+static DRAW_FELL_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn from_setup_main(draw_fd: Option<u32>) -> ExitCode {
     // The first step: fd 3 is looked at (and read) before anything is
     // opened or duplicated, so a descriptor this process makes later
     // can never land on the number 3 and be taken for the launcher's
     // frame (a person running this by hand with `3<&-`). The frame holds
     // no secret; it is parsed only where run_from_setup asks for it.
     let _ = LAUNCHER_FD3.set(from_setup::real::read_fd3());
+    // Then the draw-only role's socket, when the launcher handed one
+    // over: taken and checked (or the role stopped) before anything
+    // else runs. Only root can stop it; run_from_setup refuses others.
+    if let Some(n) = draw_fd {
+        if rustix::process::geteuid().is_root() {
+            let taken = from_setup::draw_role::take(n);
+            if let Ok(mut d) = DRAW.lock() {
+                *d = Some(taken);
+            }
+        }
+    }
     let mut stdout = std::io::stdout().lock();
     // fd 0 is read through a descriptor of its own, never through std's
     // buffered stdin, so no copy of the bundle (and of the key) is left in
@@ -314,7 +349,11 @@ fn main() -> ExitCode {
         Ok(Command::Apply(opts)) => run(opts, &Paths::production(), &Real, &mut stdout),
         Ok(Command::FromSetup) => {
             drop(stdout);
-            return from_setup_main();
+            return from_setup_main(None);
+        }
+        Ok(Command::FromSetupDraw(n)) => {
+            drop(stdout);
+            return from_setup_main(Some(n));
         }
         Ok(Command::AutoPolicy) => {
             // Nothing is opened before auto_policy_main's first step.

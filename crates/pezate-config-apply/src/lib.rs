@@ -461,6 +461,10 @@ pub enum Command {
     Apply(Options),
     /// `--from-setup`, alone ([`from_setup`]).
     FromSetup,
+    /// `--from-setup --draw-fd <n>`: as [`Command::FromSetup`], with the
+    /// setup's draw-only role on the inherited descriptor `n`
+    /// ([`from_setup::draw_role`]).
+    FromSetupDraw(u32),
     /// `--auto-policy`, alone ([`auto_policy`]).
     AutoPolicy,
 }
@@ -470,6 +474,18 @@ pub enum Command {
 /// `--needrestart-list-only`; nothing else.
 pub fn parse_args(args: &[OsString]) -> Result<Command, Error> {
     let usage = Error::new("usage");
+    // The launcher's one form with the draw-only role, in this order.
+    if let [a, b, n] = args {
+        if a.to_str() == Some(from_setup::SETUP_OPTION)
+            && b.to_str() == Some(from_setup::draw_role::DRAW_FD_OPTION)
+        {
+            return n
+                .to_str()
+                .and_then(from_setup::draw_role::fd_number)
+                .map(Command::FromSetupDraw)
+                .ok_or(usage);
+        }
+    }
     // --from-setup and --auto-policy take no other option (no --yes of
     // any kind: their questions are answered on the terminal only).
     for (opt, cmd) in [

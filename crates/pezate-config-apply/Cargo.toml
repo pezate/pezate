@@ -22,8 +22,10 @@ path = "src/main.rs"
 [dependencies]
 pezate-healthcheck = { path = "../pezate-healthcheck" }
 # termios: --from-setup drops typed-ahead input and turns ISIG off on
-# /dev/tty while it writes.
-rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "thread"] }
+# /dev/tty while it writes. net and event: the socket of the setup's
+# draw-only role (SO_PEERCRED, send and recv without waiting, poll(2)
+# for the deadlines); no other socket is made or opened.
+rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "thread", "net", "event"] }
 pezate-config = { path = "../pezate-config", features = ["secret-files"] }
 pezate-plan-model = { path = "../pezate-plan-model" }
 # openat2, with the component walk when a sandbox answers ENOSYS. Links

@@ -112,12 +112,16 @@
 //!     value, and so is everything under `/etc/pezate` with the polkit
 //!     rules in place ([`review`]); both are made again in item 11.
 //!     When the launcher left a draw-only role running
-//!     ([`SetupSystem::draw_role`]; never in this version) and there is
-//!     no proposal of the setup's own to ask, the screen is not shown
+//!     ([`SetupSystem::draw_role`], [`draw_role`]: `--draw-fd`) and there
+//!     is no proposal of the setup's own to ask, the screen is not shown
 //!     by this program: it goes to the role as one review with that
-//!     value as its check value, exactly one answer is read, the role
-//!     is stopped, and root prints its own few lines and asks once,
-//!     where only `y` writes ([`review`], which names every refusal);
+//!     value as its check value, read only, exactly one answer is read,
+//!     the role is stopped, and root prints its own last check (four
+//!     lines, then every line the line form asks on its own, each with
+//!     its mark and why it is asked) and asks once, where only `y` or
+//!     `yes` writes ([`review`], which names every refusal). A role that
+//!     was handed over and is not used is stopped first, and one line
+//!     says the screen goes on as text ([`DRAW_FALLBACK_LINE`]);
 //! 11. turns off `ISIG` on the terminal, checks the base hash and the
 //!     marker again, reads the polkit rules again, and refuses unless
 //!     the files to write and everything under `/etc/pezate` with those
@@ -238,6 +242,8 @@ use crate::{
 
 pub mod review;
 
+pub mod draw_role;
+
 /// The snapper program whose presence offers Protect-1
 /// ([`SetupSystem::snapper_installed`]); the executor's path.
 pub const SNAPPER_PROGRAM: &str = "/usr/bin/snapper";
@@ -321,6 +327,14 @@ pub const QUIET_BEFORE_READ: std::time::Duration = std::time::Duration::from_mil
 
 /// Printed when an answer is not yes.
 pub const DECLINED_LINE: &str = "Nothing was written.";
+/// Printed before the first question of the root screen in line form
+/// when the launcher handed over a draw-only role that is not used (it
+/// did not pass the checks, the review could not be built, or the
+/// setup's own proposal is asked first). The launcher's own line for the
+/// same case (`pezate_setup_root::draw::FALLBACK_LINE`; a test holds
+/// them equal).
+pub const DRAW_FALLBACK_LINE: &str =
+    "The full-screen view did not start. The setup continues here as text.";
 
 /// Printed on stderr last, after the refused line, when the run stopped
 /// before it began to write its first file ([`nothing_saved_lines`]): the
@@ -574,6 +588,18 @@ pub trait Terminal {
     fn wrap_width(&mut self) -> usize {
         pezate_i18n::wrap_width(self.columns())
     }
+    /// The terminal's height in rows (`TIOCGWINSZ`); `None` when it
+    /// cannot tell. Only the paging of root's last check depends on it
+    /// ([`review::final_check`]).
+    fn rows(&mut self) -> Option<usize> {
+        None
+    }
+    /// `s` as [`Terminal::write_str`] would put it on the screen (in
+    /// the language and wrapped, for [`crate::setup_texts::Translated`]),
+    /// so that its lines can be counted before they are written.
+    fn rendered(&mut self, s: &str) -> String {
+        s.to_string()
+    }
 }
 
 /// What `--from-setup` needs from the system besides [`System`].
@@ -600,11 +626,20 @@ pub trait SetupSystem: System {
     fn review_nonce(&self) -> Result<[u8; 32], ()> {
         Err(())
     }
-    /// The draw-only role the launcher left running, once; `None` when
-    /// there is none, the default. Then the root screen is shown by
-    /// this program itself, in line form.
-    fn draw_role(&self) -> Option<Box<dyn review::DrawRole>> {
-        None
+    /// The draw-only role the launcher left running, once; `Ok(None)`
+    /// when there is none, the default. Then the root screen is shown by
+    /// this program itself, in line form. `Ok(None)` also when the
+    /// launcher handed one over that did not pass the checks and was
+    /// stopped (the terminal was put back and [`DRAW_FALLBACK_LINE`] is
+    /// printed). `Err` when one was handed over and could not be taken
+    /// or stopped: nothing is asked and nothing is written.
+    fn draw_role(&self) -> Result<Option<Box<dyn review::DrawRole>>, ()> {
+        Ok(None)
+    }
+    /// Whether [`SetupSystem::draw_role`] stopped a role that was handed
+    /// over and did not pass the checks.
+    fn draw_fell_back(&self) -> bool {
+        false
     }
     /// Send one record line to the system log.
     fn audit(&self, line: &str) -> Result<(), ()>;
@@ -3317,7 +3352,12 @@ pub fn run_from_setup(
 ) -> Result<SetupReport, Error> {
     let held = std::cell::Cell::new(false);
     let mut role = match sys.euid() {
-        0 => sys.draw_role(),
+        0 => sys.draw_role().map_err(|()| Error {
+            code: "terminal_unwritable",
+            detail: Some(review::ROLE_NOT_STOPPED),
+            field: None,
+            profile: None,
+        })?,
         _ => None,
     };
     if role.is_none() {
@@ -3548,6 +3588,7 @@ fn run_with_role(
     // The setup's own proposal is a question root asks itself on the
     // terminal, before the whole change: with it, the draw-only role is
     // stopped first and the screen is shown in line form.
+    let had_role = role.is_some();
     if offer.is_some() {
         if let Some(r) = role.take() {
             review::stop_role(r, held)?;
@@ -3557,6 +3598,15 @@ fn run_with_role(
         sys.terminal().map_err(|()| Error::new("no_terminal"))?,
         lang,
     ));
+    // A role was handed over and is not used for the screen below: one
+    // line, a paragraph of its own, before the first question.
+    let fallback = |term: &mut dyn Terminal| {
+        term.write_str(&format!("{DRAW_FALLBACK_LINE}\n\n"))
+            .map_err(|()| Error::new("terminal_unwritable"))
+    };
+    if sys.draw_fell_back() || (had_role && role.is_none()) {
+        fallback(term.as_mut())?;
+    }
     // Asked on its own, before the whole change: `y` adds it to the
     // diff (where it is asked again as a marked line); another answer
     // keeps the method and goes on with the proposed values as they are.
@@ -3650,10 +3700,17 @@ fn run_with_role(
                     let _ = term.write_str(&format!("{DECLINED_LINE}\n"));
                     return Err(e);
                 }
-                review::final_check(term.as_mut(), &facts)?;
+                // One list and one question: every line asked on its
+                // own in line form is printed by root, with its mark and
+                // why it is asked, right above the question.
+                let items = review::asked_items(&d, &extra);
+                review::final_check(term.as_mut(), &facts, &items)?;
                 asked = true;
             }
-            Err(_) => review::stop_role(r, held)?,
+            Err(_) => {
+                review::stop_role(r, held)?;
+                fallback(term.as_mut())?;
+            }
         }
     }
     if !asked {
@@ -3877,6 +3934,13 @@ pub mod real {
                 .ok()
                 .map(|w| usize::from(w.ws_col))
                 .filter(|c| *c > 0)
+        }
+
+        fn rows(&mut self) -> Option<usize> {
+            rustix::termios::tcgetwinsize(&self.0)
+                .ok()
+                .map(|w| usize::from(w.ws_row))
+                .filter(|r| *r > 0)
         }
 
         fn set_signals(&mut self, on: bool) -> Result<(), ()> {

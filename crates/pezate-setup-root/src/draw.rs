@@ -54,9 +54,20 @@
 //!    cleared its dumpable attribute; nothing is handed to the role
 //!    while one is there.
 //!
-//! No frame after that is defined yet: no screen is given to the role in
-//! this version of the protocol. It waits until the launcher closes the
-//! socket, and it writes nothing to the terminal.
+//! The role is started after the approval key step, when no process of
+//! the setup but the role is left, so that no other process holds the
+//! terminal while ssh-keygen reads the passphrase on it. When it is
+//! ready, the launcher keeps its own end of the socket across the
+//! hand-off ([`crate::flow::Host::hand_off`]: moved to 10 or above,
+//! `FD_CLOEXEC` cleared on exactly that descriptor, its number passed as
+//! `--draw-fd <n>`), and `pezate-config-apply --from-setup` takes it
+//! (`pezate_config_apply::from_setup::draw_role`). No frame of this
+//! launcher follows [`READY`]: the next one on the socket is the
+//! writer's `REVW` (`pezate_review::frame`), answered by `CNFM` or
+//! [`STOP`]. The role draws that review read only; the writer stops it,
+//! puts the terminal back, prints its own last check and asks its own
+//! question. When the hand-off fails, the launcher stops the role
+//! ([`stop`]) before its last lines.
 //!
 //! When the role cannot be started, or anything in the order above goes
 //! another way, the launcher stops it ([`stop`]) and the setup goes on
@@ -179,8 +190,9 @@ pub enum Started {
     /// holds the terminal and said [`READY`]. It is the only
     /// `pezate-setup` process: `/proc` was read again after [`READY`]
     /// and showed no other process of that uid ([`Host::draw_alone`]).
-    /// The caller must [`stop`] it before root reads the terminal again
-    /// and before anything is written.
+    /// The caller hands it to the writer with the hand-off, or
+    /// [`stop`]s it before root reads the terminal again and before
+    /// anything is written.
     Ready,
     /// No role runs and none was started ([`wanted`]). The screens stay
     /// in line form, and nothing is said about it.

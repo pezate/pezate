@@ -601,7 +601,16 @@ fn dependencies_stay_small() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(deps, ["pezate-term", "rustix"]);
+    assert_eq!(
+        deps,
+        [
+            "pezate-render",
+            "pezate-review",
+            "pezate-review-read",
+            "pezate-term",
+            "rustix"
+        ]
+    );
 }
 
 #[test]

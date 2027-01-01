@@ -43,14 +43,7 @@
 //!    written) with [`terminal_clear`], which scrolls the screen up into
 //!    the scrollback and clears it: the approval key step then starts on
 //!    a clean screen under its heading ([`approver::key_step_heading`]), or the hand-off
-//!    follows at once. Before either, on a terminal that can show
-//!    full-screen pages, the draw-only role is started ([`draw`]): a new
-//!    `pezate-setup` process that never talked to the AI, started only
-//!    when no other `pezate-setup` process is left, and counted again
-//!    once it says it is ready (it must be the only one). No screen is given
-//!    to it yet, so it is stopped again at once, with the same checks as
-//!    in item 7 and the terminal put back again; when it cannot be
-//!    started the setup goes on without it;
+//!    follows at once;
 //! 9. for the person sudo named, when [`account::approver_refusal`]
 //!    accepts them, runs the approval key child as that person (a new
 //!    key is made and then checked with `ssh-keygen -y`, an existing one
@@ -73,11 +66,24 @@
 //!    terminal is put back with [`TERMINAL_RESTORE`] (the screen is
 //!    kept); after the step, with [`terminal_clear`], before the hand-off,
 //!    and also when the step stops, before the launcher's last lines;
-//! 10. executes `/usr/sbin/pezate-config-apply --from-setup` with the
+//! 10. on a terminal that can show full-screen pages, after the key
+//!     step (no other process holds the terminal while ssh-keygen reads
+//!     the passphrase), starts the draw-only role ([`draw`]): a new
+//!     `pezate-setup` process that never talked to the AI, started only
+//!     when no other `pezate-setup` process is left, and counted again
+//!     once it says it is ready (it must be the only one). When it
+//!     cannot be started it is stopped, with the same checks as in item
+//!     7 and the terminal put back, and the setup goes on without it;
+//! 11. executes `/usr/sbin/pezate-config-apply --from-setup` with the
 //!     bundle on fd 0 (a pipe), the frame `pezate-setup-launcher/1` on
 //!     fd 3 (a pipe; [`approver::launcher_frame`]), the setup lock kept
 //!     open across the exec ([`LOCK_FD_ENV`]), and the `SUDO_UID` checked
-//!     in item 3 (when sudo named a human).
+//!     in item 3 (when sudo named a human). With a ready draw-only role,
+//!     the launcher's end of its socket is kept open across the exec as
+//!     well (at 10 or above, `FD_CLOEXEC` cleared on exactly that
+//!     descriptor), its number passed as `--draw-fd <n>`: the writer has
+//!     the role show the review, read only, stops it and asks itself
+//!     ([`draw`]). When the exec fails, the role is stopped.
 //!
 //! # The lock across the hand-off
 //!

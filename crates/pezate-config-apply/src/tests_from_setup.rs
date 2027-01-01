@@ -189,6 +189,9 @@ struct TermState {
     calls: Vec<&'static str>,
     /// The terminal's width (`None`: unknown, wrapped at 72 columns).
     columns: Option<usize>,
+    /// The terminal's height (`None`: unknown). Tall by default, so that
+    /// root's last check is one page unless a test says otherwise.
+    rows: Option<usize>,
     /// Whether the screen's sentences are left as they are, not wrapped:
     /// the tests of what is shown read whole sentences; the tests of the
     /// layout (`tests_setup_texts.rs`) turn the wrapping on.
@@ -261,6 +264,9 @@ impl Terminal for FakeTerm {
     }
     fn columns(&mut self) -> Option<usize> {
         self.0.borrow().columns
+    }
+    fn rows(&mut self) -> Option<usize> {
+        self.0.borrow().rows
     }
     fn wrap_width(&mut self) -> usize {
         let st = self.0.borrow();
@@ -349,6 +355,10 @@ struct Sys {
     renames_at_restart: RefCell<Option<Vec<String>>>,
     /// The draw-only role the launcher left running, given out once.
     pub(crate) draw: RefCell<Option<Box<dyn review::DrawRole>>>,
+    /// What [`SetupSystem::draw_role`] says when no role is given:
+    /// `Some(true)` a role was handed over and stopped (the fallback),
+    /// `Some(false)` one was handed over and could not be stopped.
+    pub(crate) draw_handed: std::cell::Cell<Option<bool>>,
     /// The first byte of the next nonce (each run gets another one);
     /// `None`: the system has no random bytes.
     pub(crate) nonce: std::cell::Cell<Option<u8>>,
@@ -385,6 +395,7 @@ impl Sys {
                 in_quiet: Vec::new(),
                 calls: Vec::new(),
                 columns: None,
+                rows: Some(10_000),
                 unwrapped: true,
                 reads: Vec::new(),
             })),
@@ -421,6 +432,7 @@ impl Sys {
             pauses: RefCell::new(0),
             renames_at_restart: RefCell::new(None),
             draw: RefCell::new(None),
+            draw_handed: std::cell::Cell::new(None),
             nonce: std::cell::Cell::new(Some(1)),
         }
     }
@@ -512,8 +524,14 @@ impl SetupSystem for Sys {
         self.nonce.set(Some(n.wrapping_add(1)));
         Ok([n; 32])
     }
-    fn draw_role(&self) -> Option<Box<dyn review::DrawRole>> {
-        self.draw.borrow_mut().take()
+    fn draw_fell_back(&self) -> bool {
+        self.draw_handed.get() == Some(true)
+    }
+    fn draw_role(&self) -> Result<Option<Box<dyn review::DrawRole>>, ()> {
+        if self.draw_handed.get() == Some(false) {
+            return Err(());
+        }
+        Ok(self.draw.borrow_mut().take())
     }
     fn audit(&self, line: &str) -> Result<(), ()> {
         self.audit.borrow_mut().push(line.to_string());
@@ -2086,12 +2104,24 @@ fn from_setup_is_alone() {
         parse_args(&a(&["--from-setup"])).unwrap(),
         Command::FromSetup
     );
+    // The launcher's one form with the draw-only role.
+    assert_eq!(
+        parse_args(&a(&["--from-setup", "--draw-fd", "10"])).unwrap(),
+        Command::FromSetupDraw(10)
+    );
     for bad in [
         &["--from-setup", "--dry-run"][..],
         &["--dry-run", "--from-setup"],
         &["--from-setup", "--from-setup"],
         &["--from-setup", "--help"],
         &["--from-setup=1"],
+        &["--from-setup", "--draw-fd"],
+        &["--from-setup", "--draw-fd", "2"],
+        &["--from-setup", "--draw-fd", "x"],
+        &["--from-setup", "--draw-fd", "10", "--dry-run"],
+        &["--draw-fd", "10", "--from-setup"],
+        &["--draw-fd", "10"],
+        &["--from-setup", "--draw-fd=10"],
     ] {
         assert_eq!(parse_args(&a(bad)).unwrap_err().code, "usage", "{bad:?}");
     }

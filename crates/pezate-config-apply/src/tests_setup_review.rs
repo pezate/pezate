@@ -62,8 +62,11 @@ fn sent_review(sent: &[u8]) -> pezate_review::Review {
 }
 
 impl DrawRole for FakeRole {
-    fn send(&mut self, bytes: &[u8]) -> Result<(), ()> {
+    fn send(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), ()> {
         let mut st = self.0.borrow_mut();
+        // A deadline, and no longer than the one for sending.
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(left <= SEND_TIMEOUT && !left.is_zero());
         assert_eq!(st.stops, 0, "sent to a stopped role");
         let shown = st.term.borrow().shown.len();
         st.shown_at_send = Some(shown);
@@ -197,20 +200,33 @@ fn a_confirmed_review_and_root_s_y_write_what_the_line_form_writes() {
     // The AI key, the approver's key, the copy, pezate.toml, the rules
     // and the marker.
     let files = 6;
-    // Root's own lines, first on the terminal, and its one question.
+    // Root's own lines, first on the terminal, then every line asked
+    // on its own in line form, and its one question.
     let expected = format!(
         "{FINAL_HEADING}\n\n\
          Approval key:     {fingerprint}\n\
          AI destination:   ai.example.invalid\n\
          Protection level: not declared (treated as Protect-2)\n\
-         Files to write:   {files}   check code {code} (as on the review screen)\n\n\
-         {FINAL_PROMPT}"
+         Files to write:   {files}   check code {code} (as on the review screen)\n\n"
     );
     assert!(shown.starts_with(&expected), "{shown}\n--\n{expected}");
+    let list = &shown[expected.len()..];
+    let items = line_form_items();
+    assert!(!items.is_empty());
+    let mut want = format!("{}\n", list_heading(items.len()));
+    for item in &items {
+        want.push('\n');
+        want.push_str(item);
+    }
+    want.push('\n');
+    want.push_str(FINAL_PROMPT);
+    assert!(list.starts_with(&want), "{list}\n--\n{want}");
+    assert_eq!(shown.matches(FINAL_PROMPT).count(), 1);
     // None of the line form's questions was asked.
     assert!(!shown.contains(SCREEN_HEADER), "{shown}");
     assert!(!shown.contains(WHOLE_PROMPT), "{shown}");
-    assert!(!shown.contains("[1/"), "{shown}");
+    assert!(!shown.contains(MARK_PROMPT), "{shown}");
+    assert!(!shown.contains(LEVEL_PROMPT), "{shown}");
     // The same files as a run in line form, byte for byte.
     let env2 = approver_env(Some(CURRENT));
     let sys2 = approver_sys(&env2, &["y"; 32], frame(PUB1, "alice"));
@@ -223,8 +239,30 @@ fn a_confirmed_review_and_root_s_y_write_what_the_line_form_writes() {
     assert_eq!(tail(&o, &env), tail(&o2, &env2));
 }
 
+/// The texts the line form writes above each question of one line
+/// ("[n/m] ..." with its notes), taken from what it showed: the same
+/// run without a role.
+fn line_form_items() -> Vec<String> {
+    let env = approver_env(Some(CURRENT));
+    let sys = approver_sys(&env, &["y"; 32], frame(PUB1, "alice"));
+    run_with(&env, &sys, &the_bundle()).result.unwrap();
+    let shown = sys.shown().replace(LEVEL_PROMPT, MARK_PROMPT);
+    let mut out = Vec::new();
+    let mut parts: Vec<&str> = shown.split(&format!("\n{MARK_PROMPT}")).collect();
+    // What follows the last question is not a line of its own.
+    parts.pop();
+    for part in parts {
+        if let Some(at) = part.rfind("\n[") {
+            out.push(part[at + 1..].to_string());
+        }
+    }
+    out
+}
+
 /// The rows of the review up to the list of files are the text of the
-/// screen in line form, line for line; then the files with their bytes.
+/// screen in line form, line for line (the line that says the lines are
+/// asked one at a time is the heading of the list root asks once); then
+/// the files with their bytes.
 #[test]
 fn the_review_shows_what_the_line_form_shows_and_the_files() {
     let (env, sys, role) = with_role(Reply::Confirm, &["y"; 8]);
@@ -248,6 +286,14 @@ fn the_review_shows_what_the_line_form_shows_and_the_files() {
     for prompt in [MARK_PROMPT, LEVEL_PROMPT, WHOLE_PROMPT, UNCHANGED_PROMPT] {
         lines = lines.replace(prompt, "");
     }
+    let items = line_form_items();
+    let count = lines
+        .lines()
+        .find(|l| l.starts_with("pezate now asks about "))
+        .unwrap()
+        .to_string();
+    assert!(count.starts_with(&format!("pezate now asks about {} lines", items.len())));
+    lines = lines.replace(&count, &list_heading(items.len()));
     assert!(lines.starts_with(&screen), "{lines}\n--\n{screen}");
     assert!(screen.contains(&pub1_fingerprint()), "{screen}");
     assert!(screen.contains(KEY_LINE));
@@ -321,6 +367,7 @@ fn the_review_shows_what_the_line_form_shows_and_the_files() {
         &format!("Check code: {code} (the same code is printed there)")
     );
     assert_eq!(rendered[rendered.len() - 2], AFTER_SCREEN);
+    assert_eq!(rendered[rendered.len() - 3], PLAIN_ON_PURPOSE);
 }
 
 /// Neither the AI key nor the nonce is in anything sent to the role, on
@@ -423,7 +470,8 @@ fn without_a_nonce_nothing_is_written() {
 fn only_y_to_root_s_own_question_writes() {
     for answer in [
         Some(""),
-        Some("yes"),
+        Some("Yes"),
+        Some("YES"),
         Some("Y"),
         Some("n"),
         Some(" y"),
@@ -460,6 +508,8 @@ fn only_y_to_root_s_own_question_writes() {
     assert_eq!(
         &calls[..=read],
         &[
+            "flush_input",
+            "write",
             "flush_input",
             "write",
             "flush_output",
@@ -610,6 +660,176 @@ fn a_refusal_before_the_review_stops_the_role() {
     assert_eq!(sys.shown(), "");
 }
 
+/// A role that was handed over and did not pass the checks was stopped:
+/// the line form, with one line first. One that could not be stopped:
+/// nothing is asked and nothing is written.
+#[test]
+fn a_role_that_fails_the_checks_gives_the_line_form_or_nothing() {
+    let env = approver_env(Some(CURRENT));
+    let sys = approver_sys(&env, &["y"; 32], frame(PUB1, "alice"));
+    sys.draw_handed.set(Some(true));
+    run_with(&env, &sys, &the_bundle()).result.unwrap();
+    let env2 = approver_env(Some(CURRENT));
+    let sys2 = approver_sys(&env2, &["y"; 32], frame(PUB1, "alice"));
+    run_with(&env2, &sys2, &the_bundle()).result.unwrap();
+    assert_eq!(
+        sys.shown(),
+        format!("{DRAW_FALLBACK_LINE}\n\n{}", sys2.shown())
+    );
+    assert_eq!(relative(&env), relative(&env2));
+
+    let env = approver_env(Some(CURRENT));
+    let sys = approver_sys(&env, &["y"; 32], frame(PUB1, "alice"));
+    sys.draw_handed.set(Some(false));
+    let before = env.snapshot();
+    let o = run_with(&env, &sys, &the_bundle());
+    assert_eq!(code(&o), "terminal_unwritable");
+    assert_eq!(detail(&o), Some(ROLE_NOT_STOPPED));
+    assert_eq!(env.snapshot(), before);
+    assert_eq!(sys.asked(), 0);
+    assert_eq!(sys.shown(), "");
+}
+
+/// The texts of root's last check, in English and in Japanese.
+#[test]
+fn the_last_check_s_texts_are_exact() {
+    assert_eq!(list_heading(12), "These 12 changes need your approval:");
+    assert_eq!(
+        FINAL_PROMPT,
+        "Write all of this? Type y to write; Enter alone writes nothing [y/N]: "
+    );
+    use pezate_i18n::Lang;
+    let ja = |en: &str| crate::setup_texts::shown(Lang::Ja, en);
+    assert_eq!(
+        ja(&list_heading(12)),
+        "\u{6b21}\u{306e} 12 \u{4ef6}\u{306e}\u{5909}\u{66f4}\u{306b}\u{306f}\u{3001}\u{3042}\u{306a}\u{305f}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}:"
+    );
+    assert_eq!(
+        ja(FINAL_PROMPT),
+        "\u{3053}\u{308c}\u{3092}\u{5168}\u{90e8}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{3059}\u{304b}? \u{66f8}\u{304d}\u{8fbc}\u{3080}\u{306b}\u{306f} y \u{3092}\u{5165}\u{529b}\u{3057}\u{3066}\u{304f}\u{3060}\u{3055}\u{3044}\u{3002}Enter \u{3060}\u{3051}\u{3067}\u{306f}\u{4f55}\u{3082}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{305b}\u{3093} [y/N]: "
+    );
+    assert_eq!(
+        ja(&MORE_LINE.replace("{shown}", "20").replace("{all}", "31")),
+        "-- 31 \u{884c}\u{306e}\u{3046}\u{3061} 20 \u{884c}\u{3092}\u{8868}\u{793a}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}Enter \u{3067}\u{6b21}\u{306e}\u{884c}\u{3092}\u{8868}\u{793a}\u{3057}\u{307e}\u{3059}\u{3002}\u{554f}\u{3044}\u{306f}\u{6700}\u{5f8c}\u{306e}\u{884c}\u{306e}\u{3042}\u{3068}\u{306b}\u{51fa}\u{307e}\u{3059}\u{3002} --"
+    );
+    assert_eq!(
+        ja(DRAW_FALLBACK_LINE),
+        "\u{5168}\u{753b}\u{9762}\u{306e}\u{8868}\u{793a}\u{3092}\u{958b}\u{3051}\u{307e}\u{305b}\u{3093}\u{3067}\u{3057}\u{305f}\u{3002}\u{3053}\u{3053}\u{304b}\u{3089}\u{6587}\u{5b57}\u{3060}\u{3051}\u{306e}\u{5f62}\u{3067}\u{7d9a}\u{3051}\u{307e}\u{3059}\u{3002}"
+    );
+    // A run in Japanese shows them on the terminal.
+    let env = approver_env(Some(CURRENT));
+    let sys = approver_sys(&env, &["y"], frame(PUB1, "alice"));
+    give_role(&sys, Reply::Confirm);
+    let proposed = PROPOSED.replace("language = \"en\"", "language = \"ja\"");
+    assert!(proposed.contains("language = \"ja\""));
+    let bundle = bundle_json(&base_of(CURRENT), &proposed, Some(KEY), "ja");
+    run_with(&env, &sys, &bundle).result.unwrap();
+    let shown = sys.shown();
+    let m = line_form_items().len();
+    assert!(
+        shown.contains(&format!("\u{6b21}\u{306e} {m} \u{4ef6}\u{306e}\u{5909}\u{66f4}\u{306b}\u{306f}\u{3001}\u{3042}\u{306a}\u{305f}\u{306e}\u{627f}\u{8a8d}\u{304c}\u{8981}\u{308a}\u{307e}\u{3059}:")),
+        "{shown}"
+    );
+    assert!(shown.contains("\u{3053}\u{308c}\u{3092}\u{5168}\u{90e8}\u{66f8}\u{304d}\u{8fbc}\u{307f}\u{307e}\u{3059}\u{304b}?"), "{shown}");
+}
+
+/// `yes` writes as `y` does.
+#[test]
+fn yes_in_full_writes_too() {
+    let (env, sys, _role) = with_role(Reply::Confirm, &["yes"]);
+    run_with(&env, &sys, &the_bundle()).result.unwrap();
+    assert_eq!(sys.asked(), 1);
+    assert_eq!(std::fs::read_to_string(env.key_path()).unwrap(), KEY);
+}
+
+/// What the role shows or hides does not change what root prints: every
+/// line the line form asks on its own is printed by root, with its
+/// `[n/m]` counted from root's lists, right above the one question.
+#[test]
+fn root_prints_every_asked_line_whatever_the_role_showed() {
+    let items = line_form_items();
+    for reply in [Reply::Confirm] {
+        let (env, sys, role) = with_role(reply, &["y"]);
+        run_with(&env, &sys, &the_bundle()).result.unwrap();
+        // The role answered without a row of the list: it is sent,
+        // but root does not take it from there.
+        assert!(!role.borrow().sent.is_empty());
+        let shown = sys.shown();
+        let at = shown.find(FINAL_HEADING).unwrap();
+        let end = shown.find(FINAL_PROMPT).unwrap();
+        let root = &shown[at..end];
+        let m = items.len();
+        for (i, item) in items.iter().enumerate() {
+            assert!(item.starts_with(&format!("[{}/{m}] ", i + 1)), "{item}");
+            assert!(root.contains(item.as_str()), "{item}\n--\n{root}");
+        }
+        // Each mark with why it is asked: the notes under the line.
+        assert!(root.contains("[APPROVER]"), "{root}");
+        assert!(root.contains(crate::approver::APPROVER_NOTE), "{root}");
+        assert!(root.contains(crate::setup_restart::RESTART_NOTE), "{root}");
+        // The last item is right above the question.
+        assert!(root.ends_with(&format!("{}\n", items[m - 1])), "{root}");
+        assert_eq!(sys.asked(), 1);
+    }
+}
+
+/// A terminal too short for root's last check: a page at a time, and
+/// what is typed under a page only shows the next lines; the question
+/// comes after the last line, and only its own answer counts.
+#[test]
+fn a_last_check_that_does_not_fit_is_shown_to_its_end_before_y_counts() {
+    let items = line_form_items();
+    // Every page answered with y: each only shows the next lines.
+    let (env, sys, _role) = with_role(Reply::Confirm, &[]);
+    sys.term.borrow_mut().rows = Some(8);
+    sys.term.borrow_mut().answers = vec![Some("y".to_string()); 60];
+    let o = run_with(&env, &sys, &the_bundle());
+    // All answers were y, so the last read, the question's, was y too.
+    o.result.as_ref().unwrap();
+    let shown = sys.shown();
+    let pages = shown
+        .matches(" lines shown. Press Enter for the next lines")
+        .count();
+    assert!(pages >= 2, "{shown}");
+    assert_eq!(sys.asked(), pages + 1);
+    // The question only after the last line of the list.
+    let q = shown.find(FINAL_PROMPT).unwrap();
+    let last = shown
+        .rfind(items[items.len() - 1].lines().next().unwrap())
+        .unwrap();
+    assert!(last < q);
+    assert!(!shown[q..].contains(" lines shown. "));
+
+    // The same, the question answered with Enter: nothing is written.
+    let (env, sys, _role) = with_role(Reply::Confirm, &[]);
+    sys.term.borrow_mut().rows = Some(8);
+    let before = env.snapshot();
+    let mut answers = vec![Some("y".to_string()); 60];
+    let o = {
+        // Find how many pages first.
+        let (e2, s2, _r) = with_role(Reply::Confirm, &[]);
+        s2.term.borrow_mut().rows = Some(8);
+        s2.term.borrow_mut().answers = answers.clone();
+        run_with(&e2, &s2, &the_bundle()).result.unwrap();
+        let pages = s2.asked() - 1;
+        answers[pages] = Some(String::new());
+        sys.term.borrow_mut().answers = answers;
+        run_with(&env, &sys, &the_bundle())
+    };
+    assert_eq!(code(&o), "declined");
+    assert_eq!(env.snapshot(), before);
+
+    // The end of input under a page writes nothing.
+    let (env, sys, _role) = with_role(Reply::Confirm, &[]);
+    sys.term.borrow_mut().rows = Some(8);
+    sys.term.borrow_mut().answers = vec![None];
+    let before = env.snapshot();
+    let o = run_with(&env, &sys, &the_bundle());
+    assert_eq!(code(&o), "declined");
+    assert_eq!(env.snapshot(), before);
+    assert!(!sys.shown().contains(FINAL_PROMPT));
+}
+
 /// The setup's own proposal is a question root asks itself: the role is
 /// stopped before it, and the screen is shown in line form.
 #[test]
@@ -625,13 +845,18 @@ fn with_the_proposal_the_role_is_stopped_and_the_line_form_is_used() {
     assert_eq!(st.shown_at_stop, Some(0));
     assert!(st.sent.is_empty());
     let shown = sys.shown();
-    assert!(shown.starts_with("== Review and save =="), "{shown}");
+    // One line says the full-screen view is not used, before the first
+    // question; the rest is what a run without a role shows.
+    let rest = shown
+        .strip_prefix(&format!("{DRAW_FALLBACK_LINE}\n\n"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(rest.starts_with("== Review and save =="), "{shown}");
     assert!(shown.contains(WHOLE_PROMPT));
     assert!(!shown.contains(FINAL_HEADING));
     // The same as without a role.
     let (env2, sys2, o2) = offered_run(PL0, &["y", "y", "y", "y"], false);
     o2.result.unwrap();
-    assert_eq!(sys2.shown(), shown);
+    assert_eq!(sys2.shown(), rest);
     assert_eq!(relative(&env), relative(&env2));
 }
 

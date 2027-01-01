@@ -24,6 +24,15 @@ path = "src/main.rs"
 # Whether a terminal of this TERM and size can show full-screen pages
 # (the rule of the pages themselves), and the terminal's size.
 pezate-term = { path = "../pezate-term" }
+# The review root's writer sends after READY, and the one answer: the
+# types and their frames (links pezate-render only).
+pezate-review = { path = "../pezate-review" }
+# Its paging state: wrap without cutting, and know when the last line
+# was shown. Never linked by a root program.
+pezate-review-read = { path = "../pezate-review-read" }
+# The width range the review's rows are laid out in (already linked
+# through pezate-term).
+pezate-render = { path = "../pezate-render" }
 # PR_SET_DUMPABLE, RLIMIT_CORE, the ids, fstat of fd 0 and 1, recvmsg
 # with SCM_RIGHTS, isatty, poll(2) for the deadlines.
 rustix = { version = "0.38.30", default-features = false, features = ["std", "fs", "process", "termios", "net", "event"] }
@@ -34,6 +43,8 @@ toml = { version = "0.8.8", default-features = false, features = ["parse"] }
 # Tests only, never linked into the binary: the launcher's end of the
 # contract is called as it is.
 pezate-setup-root = { path = "../pezate-setup-root" }
+# Tests only: the scripted terminal the review page is drawn on.
+pezate-setup-screen = { path = "../pezate-setup-screen", features = ["fake"] }
 
 [lints]
 workspace = true
