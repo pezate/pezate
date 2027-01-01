@@ -118,9 +118,11 @@ when their form above does not name it; they ignore it.
 .SH DESCRIPTION
 .B pezate
 is the command a person uses to review the procedures that the pezate
-planner wrote and the executor,
-.BR pezated\-exec ,
-holds, and to approve, reject or roll them back, or to keep a stopped one
+planner (the part of pezate that asks the AI model to write procedures;
+it holds no root privileges) wrote and the executor,
+.BR pezated\-exec
+(the part of pezate that applies approved procedures; it uses no AI and
+has no network access; package downloads are done by PackageKit), holds, and to approve, reject or roll them back, or to keep a stopped one
 as it is.
 It sends one request per connection to the executor's admin socket and
 prints the answer.
@@ -279,8 +281,12 @@ In that section, each line of the planner's text starts with
 .B "| "
 (an empty line is
 .BR | ),
-as in the hand-off's
-.IR reference.txt ,
+as in the
+.I reference.txt
+that
+.B pezate hand\-off
+writes (see
+.BR HAND\-OFFS ),
 and a blank line follows it.
 In that text, control, bidirectional, zero\-width and other invisible
 characters are shown as
@@ -354,7 +360,7 @@ The approval record that is signed has the format
 the signing namespace above did not change with it.
 A record of the older format
 .B pezate\-approval/1
-is still accepted, but only for a procedure without Level-B steps (script steps).
+is still accepted, but only for a procedure without script steps (Level-B steps).
 A procedure with a Level-B step needs a record that binds a trial run
 record (see
 .BR approve );
