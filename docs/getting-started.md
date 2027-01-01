@@ -333,7 +333,7 @@ Number:
 Type `1`, `2` or `3`; anything else is answered with `That number is not accepted: type 1, 2 or 3.` and asked again. The setup then asks for the key, then the endpoint (for 3 only) and the model name. For 1 (OpenAI):
 
 ```text
-API key for OpenAI (not shown while you type; press Enter alone to stop
+API key for OpenAI (shown as * while you type; press Enter alone to stop
 and configure pezate by hand instead): ********************
 
 Endpoint: https://api.openai.com/v1 (set for OpenAI)
@@ -344,7 +344,7 @@ Model name:
 For 2 (Anthropic):
 
 ```text
-API key for Anthropic (not shown while you type; press Enter alone to
+API key for Anthropic (shown as * while you type; press Enter alone to
 stop and configure pezate by hand instead): ********************
 
 Endpoint: https://api.anthropic.com/v1 (set for Anthropic)
@@ -355,7 +355,7 @@ Model name [claude-sonnet-5-5] (press Enter to use it):
 For 3 (another service):
 
 ```text
-AI API key (not shown while you type; press Enter alone to stop and
+AI API key (shown as * while you type; press Enter alone to stop and
 configure pezate by hand instead): ********************
 
 AI endpoint (the https:// base URL of an OpenAI-compatible Chat
@@ -474,7 +474,7 @@ To configure pezate by hand instead, see pezate help.
 |---|---|
 | `ai_resolve_failed`, `ai_resolver_not_stub` | `The endpoint's host name could not be resolved; check this server's DNS and network.` |
 | `ai_connect_failed`, `ai_connect_timeout`, `ai_send_failed`, `ai_timeout` | `pezate could not connect to the endpoint in time; check the network and any firewall between this server and the endpoint.` |
-| `ai_unauthorized` (HTTP 401 or 403) | `The AI service refused the API key (HTTP <n>); check that the key is right and is for this service.` |
+| `ai_unauthorized` (HTTP 401 or 403) | `The AI service refused the API key (HTTP <n>). The key may be incomplete, mistyped or revoked, or it may belong to another service. Nothing was written. Check the key, then start the setup again.` |
 | `ai_rate_limited` (HTTP 429) | `The AI service asked pezate to wait (HTTP 429); try again later, or check your account's limits.` |
 | `ai_server_error` (HTTP 5xx) | `The AI service had an error (HTTP <n>); try again later.` |
 | `ai_http_status` (another HTTP status, such as 404) | `The AI service answered HTTP <n>; check the endpoint and the model name.` |
@@ -546,25 +546,25 @@ After the proposal, once every part that talked to the AI model has stopped, the
 
   ```text
   pezate setup: creating your approval key with ssh-keygen as you (not as root), in ~/.config/pezate/approval_ed25519. pezate does not read the private key or its passphrase (only ssh-keygen does).
-  A passphrase is required: pezate refuses an approval key without one, and you type it at every approval. pezate never reads it; only ssh-keygen does. If you forget it, nobody can recover it: you then make a new key and register it again (see "2. Allow yourself to approve" in the getting-started guide).
+  Choose a passphrase for this key. You type it at every approval, and pezate refuses an empty one. If you forget it, nobody can recover it: you then make a new key and register it again (see "2. Allow yourself to approve" in the getting-started guide).
   ```
 
   Before it runs `ssh-keygen`, the setup drops anything typed ahead (so that a key pressed while the proposal was on the screen does not become an empty passphrase) and waits for Enter:
 
   ```text
-  Next, ssh-keygen creates your approval key. It asks for a passphrase twice; the passphrase cannot be empty, and you type it each time you approve. Press Enter to continue: 
+  Do not type the passphrase yet. After you press Enter, ssh-keygen starts and asks for it 3 times: twice to make the key and once to check it. Nothing appears while you type, not even *; ssh-keygen works that way, and it does receive what you type. Press Enter to start ssh-keygen: 
   ```
 
-  Enter alone goes on. The setup reads this line with terminal echo off: anything typed there (for example the passphrase meant for `ssh-keygen`) is not shown and is discarded, the setup asks again with `It looks like something was typed here. It was not shown and has been discarded. Press Enter without typing anything to continue: `, and after 3 such lines in a row it stops as `too_many_tries` (exit status 29). When the terminal ends (end of file, for example Ctrl-D) or you press Ctrl-C there, the setup stops as `cancelled` (exit status 29) and writes nothing to `/etc/pezate`. It then runs `/usr/bin/ssh-keygen -t ed25519 -C pezate-approval -f ~/.config/pezate/approval_ed25519` as your user and primary group, with no other group, after creating `~/.config` and `~/.config/pezate` with mode 0700 where they are missing. `ssh-keygen` asks for the passphrase on the terminal itself; the setup's own processes do not see it. The step starts on a cleared screen (the lines above are scrolled up first) with the heading `== Approval key ==`, an empty line and the line `pezate setup: approval key step`; each of the setup's lines of the step comes after an empty line; the screen is not cleared again during the step: `ssh-keygen`'s questions, the fingerprint it prints for the new key and the setup's lines stay on the screen until the root screen starts, or until the setup stops (it then scrolls them up, so you can scroll back to the fingerprint). When the key step stops, the screen is cleared first; then come the step's own line on why it stopped and what to do (for example to delete a key without a passphrase, or the `ssh-keygen -p` command), the `refused:` line and the lines on what was not saved, on standard error. If the new key has no passphrase, the setup deletes it and runs `ssh-keygen` again, up to 3 times in all; when the third key has none either, it writes nothing to `/etc/pezate` and exits with status 36 (`approval_key_no_passphrase`). Then it checks the new key as it checks one that was there (next item), so that a `.pub` file put there in the meantime is not registered, and first prints:
+  Enter alone goes on. The setup reads this line with terminal echo off: anything typed there (for example the passphrase meant for `ssh-keygen`) is not shown and is discarded, the setup asks again with `ssh-keygen has not started yet, so what you typed was discarded (it was not shown). Press Enter alone first, then type the passphrase when ssh-keygen asks: `, and after 3 such lines in a row it stops as `too_many_tries` (exit status 29). When the terminal ends (end of file, for example Ctrl-D) or you press Ctrl-C there, the setup stops as `cancelled` (exit status 29) and writes nothing to `/etc/pezate`. It then runs `/usr/bin/ssh-keygen -t ed25519 -C pezate-approval -f ~/.config/pezate/approval_ed25519` as your user and primary group, with no other group, after creating `~/.config` and `~/.config/pezate` with mode 0700 where they are missing. `ssh-keygen` asks for the passphrase on the terminal itself; the setup's own processes do not see it. The step starts on a cleared screen (the lines above are scrolled up first) with the heading `== Approval key ==`, an empty line and the line `pezate setup: approval key step`; each of the setup's lines of the step comes after an empty line; the screen is not cleared again during the step: `ssh-keygen`'s questions, the fingerprint it prints for the new key and the setup's lines stay on the screen until the root screen starts, or until the setup stops (it then scrolls them up, so you can scroll back to the fingerprint). When the key step stops, the screen is cleared first; then come the step's own line on why it stopped and what to do (for example to delete a key without a passphrase, or the `ssh-keygen -p` command), the `refused:` line and the lines on what was not saved, on standard error. If the new key has no passphrase, the setup deletes it and runs `ssh-keygen` again, up to 3 times in all; when the third key has none either, it writes nothing to `/etc/pezate` and exits with status 36 (`approval_key_no_passphrase`). Then it checks the new key as it checks one that was there (next item), so that a `.pub` file put there in the meantime is not registered, and first prints:
 
   ```text
-  pezate setup: checking the new key with ssh-keygen -y as you; type the passphrase you just chose when ssh-keygen asks for it.
+  pezate setup: the key was made. To check it, ssh-keygen -y asks you for the same passphrase once more. Nothing appears while you type.
   ```
 
 - **Both files exist as regular files:** the setup prints:
 
   ```text
-  pezate setup: checking your approval key ~/.config/pezate/approval_ed25519 with ssh-keygen -y as you (not as root); type its passphrase if ssh-keygen asks for it. pezate does not read the private key (ssh-keygen reads it).
+  pezate setup: checking your approval key ~/.config/pezate/approval_ed25519 with ssh-keygen -y as you (not as root); type its passphrase if ssh-keygen asks for it. pezate does not read the private key (ssh-keygen reads it). Nothing appears while you type.
   ```
 
   It runs `/usr/bin/ssh-keygen -y -f ~/.config/pezate/approval_ed25519` as you, which prints the public key of the private key (`ssh-keygen` asks for its passphrase), and checks that the `.pub` file holds that same key. Before that, and before any other part of the setup starts, it checks that the key has a passphrase and is not a security key; if not, it leaves the key as it is, writes nothing to `/etc/pezate` and exits with status 36 (`approval_key_no_passphrase`) or 37 (`approval_key_kind_not_supported`).
@@ -632,7 +632,7 @@ No approval key was registered and nobody was added to pezate-admin: to approve 
 pezate setup: review the change to /etc/pezate/pezate.toml.
 ```
 
-followed by an empty line and one line per changed setting, with the marks above and `[DESTINATION]` for a change of where data is sent (the AI provider, endpoint or model), and, after one more empty line, `AI key: will be placed (not shown)` (or `AI key: will replace the key placed now (neither is shown)`) and the lines on the protection level; an empty line comes before each question. On a host declared Protect-0 whose `/` is not btrfs, it may first offer, from pezate's own fixed code and not from the model, the experimental diff backup, marked `[LOWER]` (see `pezate-config-apply(8)`); that offer then comes right under the heading, and the screen of the difference after it does not show the heading again.
+followed by an empty line and one line per changed setting, with the marks above and `[DESTINATION]` for a change of where data is sent (the AI provider, endpoint or model; the line of `host.protection_level` names the level as the screens do, with the word of the file after it, for example `+ host.protection_level Protect-1 (PL1 in the file)`), and, after one more empty line, `AI key: will be placed (not shown)` (or `AI key: will replace the key placed now (neither is shown)`) and the lines on the protection level; an empty line comes before each question. On a host declared Protect-0 whose `/` is not btrfs, it may first offer, from pezate's own fixed code and not from the model, the experimental diff backup, marked `[LOWER]` (see `pezate-config-apply(8)`); that offer then comes right under the heading, and the screen of the difference after it does not show the heading again.
 
 With a key and a user from the key step, the root screen checks them again before it asks anything: the user against `/etc/passwd` and `SUDO_UID` (`approver_refused`), the key as the executor parses a key of `signers.d` (`launcher_invalid`), `approval.signers` is the default `/etc/pezate/signers.d/` (`signers_not_default`), every file in `signers.d` reads as the executor reads it and, with the new key, there are at most 256 files, the executor's own limit (`signers_invalid`), a `signers.d/<user>.pub` with another key in it is not replaced (`signer_exists`), and the group `pezate-admin` exists (`admin_group_missing`). When the key is already in `signers.d`, under any file name, or you are already a member of the group, it shows one of these lines and does not ask about it:
 
@@ -650,7 +650,7 @@ Protection level: Protect-1 (chosen by you in this setup; pezate cannot tell how
 
 For a level kept from the file, the first line ends `(declared in /etc/pezate/pezate.toml; the setup keeps it).` The root screen cannot see which number you typed in the setup: it receives the level from the setup's unprivileged parts. Compare the level shown here with the one you chose, and answer `n` if they differ.
 
-Each marked line is then shown again on its own and asked:
+When at least one line is asked on its own, a line after an empty line first says how many, for example `pezate now asks about 5 lines, one at a time: 2 from the list above and 3 changes to this server outside pezate.toml.` Each marked line is then shown again on its own and asked:
 
 ```text
 Approve this marked change? [Y/n]: 

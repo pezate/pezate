@@ -1392,7 +1392,7 @@ Before
 asks for it, the setup says
 .RS
 .PP
-A passphrase is required: pezate refuses an approval key without one, and you type it at every approval. pezate never reads it; only ssh\-keygen does. If you forget it, nobody can recover it: you then make a new key and register it again (see "2. Allow yourself to approve" in the getting\-started guide).
+Choose a passphrase for this key. You type it at every approval, and pezate refuses an empty one. If you forget it, nobody can recover it: you then make a new key and register it again (see "2. Allow yourself to approve" in the getting\-started guide).
 .RE
 .PP
 Whether a key has one is asked of
@@ -1430,7 +1430,7 @@ ended); root deletes nothing in the person's home directory.
 The setup then says
 .RS
 .PP
-.BI "pezate setup: the key you just made has no passphrase, and pezate does not accept an approval key without one, so the key was deleted. ssh\-keygen asks again now (try " n " of 3): type a passphrase that is not empty."
+.BI "pezate setup: the key you just made has no passphrase, and pezate does not accept an approval key without one, so the key was deleted. ssh\-keygen asks again now (try " n " of 3): type a passphrase that is not empty. Nothing appears while you type."
 .RE
 .PP
 and
@@ -2025,6 +2025,20 @@ plays no part in the setup.
 Otherwise only root sets the diff backup, in
 .IR /etc/pezate/pezate.toml .
 .PP
+When at least one line is asked on its own, the screen first says how
+many, after an empty line:
+.RS
+.PP
+.BI "pezate now asks about " total " lines, one at a time: " a " from the list above and " b " changes to this server outside pezate.toml."
+.RE
+.PP
+where
+.I a
+counts the lines of the change to
+.I pezate.toml
+that are asked on their own and
+.I b
+the approval key, the group, snapper and the restart.
 Each marked line, whatever its mark, is then shown again on its own as
 .BI [ i / n ]
 with a note on the mark, and asked:
@@ -2045,6 +2059,11 @@ as its note, and asked:
 Approve this protection level? [Y/n]:
 .RE
 .PP
+On this line and in the list above, the line of
+.B host.protection_level
+names each level as the screens do, with the word of the file after it,
+for example
+.BR "+ host.protection_level Protect\-1 (PL1 in the file)" .
 Then the whole change is asked:
 .RS
 .PP
