@@ -72,7 +72,7 @@ OUTSIDER = os.environ.get("PEZATE_DASHBOARD_OUTSIDER", "")
 # The screen's texts (English).
 PANES = ("Server", "Flow", "Waiting for approval (", "Apply and rollback",
          "Recent events (seen by this screen)")
-KEYS_MAIN = "q Quit  r Refresh  Enter Open  Tab Next pane  ? Help"
+KEYS_MAIN = "q Quit  Enter Open  Tab Pane  m Menu  ? Help"
 # The first and last line of the line form on a terminal under 80x24:
 # with the size the terminal reports, or the text for a terminal that
 # reports none (0x0).
