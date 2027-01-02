@@ -220,6 +220,17 @@
 //!   stop runs again. When the boot id differs from the one saved when the
 //!   wait began, the machine rebooted meanwhile: the check still runs as
 //!   planned, and the saved record says so (the daemon logs it).
+//! - At the second check the default checks also read the restart
+//!   counters of the units the procedure touched against the anchor kept
+//!   when the first check passed (see the `restart_watch` module): a unit
+//!   that restarted by itself [`restart_loop_fail_at`] times or more
+//!   fails it with [`UNIT_RESTART_LOOP`] ([`RESTART_LOOP_FAIL`] on a
+//!   host declared `PL0` or `PL1`, else [`RESTART_LOOP_FAIL_PROTECT2`];
+//!   the stricter of the level when the wait began and now). It decides
+//!   over another verdict of the default checks. A wait without an
+//!   anchor (saved by an older version), one across a reboot and one on
+//!   a host that cannot read the counters is reported as not watched
+//!   (`status` `restart_watch`), never filled in later.
 //!
 //! It never runs anything the procedure does not name (the default checks
 //! only read the machine), and never reads the planner's explanation.
@@ -561,8 +572,13 @@ pub mod marks;
 pub use pezate_plan_input::origin;
 mod prune;
 mod renamed;
+mod restart_watch;
 pub use prune::{KEEP_ENDED_SECS, MAX_ENDED_KEPT};
 pub use renamed::{SetAside, PLAN_WORDS_RENAMED, RENAMED_WORDS};
+pub use restart_watch::{
+    is_invocation_id, restart_loop_fail_at, RestartCount, RestartRead, RESTART_LOOP_FAIL,
+    RESTART_LOOP_FAIL_PROTECT2, UNIT_RESTART_LOOP,
+};
 // The refused places for `file` steps, kept with the procedure format.
 pub use pezate_plan_model::paths;
 
@@ -1526,6 +1542,19 @@ pub trait Host {
     /// The state of unit `name` now. A unit systemd has not loaded is
     /// [`UnitState::Inactive`]; an error means it could not be asked.
     fn unit_status(&mut self, name: &str) -> Result<UnitStatus, HostError>;
+    /// The restart counter (`NRestarts`) and current run (`InvocationID`)
+    /// of unit `name` now, for the watch after applying
+    /// ([`UNIT_RESTART_LOOP`]). Reads only. [`RestartRead::NoCounter`] for
+    /// a unit that is not a service or not loaded; an error means it could
+    /// not be read, or a value was not of its documented type (never read
+    /// as 0). The default, for a host that cannot read them, is
+    /// [`RestartRead::NotTold`]: the watch is then reported as not
+    /// watched, never as passed. A host that wraps another passes the
+    /// question on.
+    fn unit_restarts(&mut self, name: &str) -> Result<RestartRead, HostError> {
+        let _ = name;
+        Ok(RestartRead::NotTold)
+    }
     /// The kernel's ephemeral port range
     /// (`/proc/sys/net/ipv4/ip_local_port_range`), both ends included;
     /// `(32768, 60999)` when it cannot be read.
@@ -2494,6 +2523,7 @@ pub const CHECK_VERDICTS: &[&str] = &[
     "check_failed",
     "check_timeout",
     FAILED_UNITS_INCREASED,
+    UNIT_RESTART_LOOP,
 ];
 
 /// `unit_inactive` verdict: the unit still runs (or still stops once the
@@ -3579,6 +3609,14 @@ struct Verify {
     /// The host's code when the second check failed or could not run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     check_code: Option<String>,
+    /// The restart counters when the wait began ([`restart_watch`]), as
+    /// advanced by each look. Absent in a wait saved before it was kept:
+    /// never taken later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<restart_watch::Anchor>,
+    /// What the last look at the restart counters found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restarts: Option<pezate_ipc::RestartWatch>,
 }
 
 /// Why a request was refused.
@@ -8945,6 +8983,8 @@ impl<H: Host> Executor<H> {
             rebooted: false,
             started: false,
             check_code: None,
+            anchor: None,
+            restarts: None,
         }
     }
 
@@ -8966,7 +9006,7 @@ impl<H: Host> Executor<H> {
         let mut changed = false;
         if result.is_ok() {
             // The default checks first, then the procedure's own.
-            result = match self.default_gate(idx) {
+            result = match self.second_gate(idx) {
                 Err(Gate::Changed) => {
                     changed = true;
                     Ok(())
@@ -9752,8 +9792,18 @@ impl<H: Host> Executor<H> {
         let outside = unit_times
             .take()
             .and_then(|t| self.restarted_outside(idx, proc, t));
-        // The first health check passed: wait for the second.
-        let verify = self.verify_from_now();
+        // The first health check passed: wait for the second, from the
+        // restart counters now.
+        let mut verify = self.verify_from_now();
+        match self.take_anchor(idx, outside.as_ref()) {
+            Ok(a) => verify.anchor = Some(a),
+            Err(err) => {
+                if let Some(e) = self.plans.get_mut(idx) {
+                    e.units_restarted_outside = outside;
+                }
+                return self.roll_back(snapshot.as_deref(), err.code);
+            }
+        }
         if let Some(e) = self.plans.get_mut(idx) {
             e.snapshot.clone_from(&snapshot);
             e.verify = Some(verify);

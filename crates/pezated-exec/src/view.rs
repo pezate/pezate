@@ -707,6 +707,34 @@ pub fn clean_restarted(r: &RestartedOutside) -> RestartedOutside {
     }
 }
 
+/// The last look at the restart counters of a procedure's watch, as
+/// `status` and the audit log give it: only plain unit names, at most
+/// [`pezate_ipc::restart_watch::MAX_RESTART_REPORTED`], and a
+/// `not_watched` code of
+/// [`pezate_ipc::restart_watch::NOT_WATCHED_ALL`] only. `None` when there
+/// was no look, or what was saved is not of that form.
+pub fn restart_watch_of(v: Option<&VerifyView>) -> Option<pezate_ipc::RestartWatch> {
+    use pezate_ipc::restart_watch as rw;
+    let raw = v?.restarts.clone()?;
+    let w: pezate_ipc::RestartWatch = serde_json::from_value(raw).ok()?;
+    let units: Vec<pezate_ipc::UnitRestarts> = w
+        .units
+        .into_iter()
+        .filter(|u| is_unit_name(&u.unit))
+        .take(rw::MAX_RESTART_REPORTED)
+        .collect();
+    Some(pezate_ipc::RestartWatch {
+        fail_at: w.fail_at,
+        watched: w.watched,
+        units,
+        more: w.more,
+        not_watched: w
+            .not_watched
+            .filter(|c| rw::NOT_WATCHED_ALL.contains(&c.as_str())),
+        outside_partial: w.outside_partial,
+    })
+}
+
 /// The baseline of the default health checks, as saved. Only its counts
 /// reach the audit log (unit names come from package lists and plans).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -777,6 +805,10 @@ pub struct VerifyView {
     /// The host's code when the second check failed or could not run.
     #[serde(default)]
     pub check_code: Option<String>,
+    /// What the last look at the restart counters found, as saved; read
+    /// with [`restart_watch_of`].
+    #[serde(default)]
+    pub restarts: Option<Value>,
 }
 
 impl PlanView {
@@ -938,6 +970,7 @@ impl View {
                 kept_as_is: kept_status(p),
                 diff_backup: diff_status(p),
                 check_marks: clean_check_marks(&p.check_marks),
+                restart_watch: restart_watch_of(p.verify.as_ref()),
                 created_at: p
                     .proc
                     .created_at
@@ -1301,6 +1334,18 @@ pub fn diff_noted(old: &View, new: &View, ctx: &Ctx) -> (Vec<Event>, Vec<(usize,
                         more["rebooted"] = json!(true);
                     }
                     out.push(event(event_kind::SECOND_CHECK_DUE, ctx, h, more));
+                }
+                // The restart counters of the watch, once per look that
+                // changed them, before the state change it caused.
+                if let Some(w) =
+                    restart_watch_of(now).filter(|w| restart_watch_of(was).as_ref() != Some(w))
+                {
+                    out.push(event(
+                        event_kind::UNIT_RESTARTS_SEEN,
+                        ctx,
+                        h,
+                        serde_json::to_value(w).unwrap_or(Value::Null),
+                    ));
                 }
                 let (was_m, now_m) = (o.manual_rollback.as_ref(), p.manual_rollback.as_ref());
                 if let Some(m) =
@@ -2265,6 +2310,65 @@ mod tests {
 
     fn view(plan: Value) -> View {
         View::parse(json!({ "plans": [plan] }).to_string().as_bytes()).unwrap()
+    }
+
+    /// The watch's restart counters reach `status` with plain unit names
+    /// and known codes only, and the audit log once per look that
+    /// changed them, before the state change.
+    #[test]
+    fn the_restart_watch_reaches_status_and_the_log() {
+        let plan = |state: &str, restarts: Value| {
+            json!({
+                "proc": {"plan_id": "pp-1", "steps": [{"op": "snapshot"}]},
+                "plan_hash": H, "state": state,
+                "verify": {"due": "2026-11-21T04:05:00Z", "restarts": restarts},
+            })
+        };
+        let seen = json!({"fail_at": 3, "watched": 2, "units": [
+            {"unit": "nginx.service", "count": 3},
+            {"unit": "x\u{1b}[2J.service", "count": 1},
+        ], "not_watched": "made_up"});
+        let got = view(plan("rolled_back", seen.clone())).listed().remove(0);
+        let w = got.restart_watch.unwrap();
+        assert_eq!(w.fail_at, 3);
+        assert_eq!(w.units.len(), 1);
+        assert_eq!(w.units[0].unit, "nginx.service");
+        assert_eq!(w.not_watched, None);
+        // Not of the form: none.
+        let bad = view(plan("done", json!({"fail_at": "x"})))
+            .listed()
+            .remove(0);
+        assert_eq!(bad.restart_watch, None);
+        let none = view(plan("verifying", Value::Null)).listed().remove(0);
+        assert_eq!(none.restart_watch, None);
+        let ctx = Ctx::new("run");
+        let events = diff(
+            &view(plan("verifying", Value::Null)),
+            &view(plan("rolling_back", seen.clone())),
+            &ctx,
+        );
+        let names: Vec<&str> = events.iter().map(|(n, _)| *n).collect();
+        let at = names
+            .iter()
+            .position(|n| *n == event_kind::UNIT_RESTARTS_SEEN)
+            .unwrap();
+        assert!(at < names.iter().position(|n| *n == "state_changed").unwrap());
+        let data = &events[at].1;
+        assert_eq!(data["plan_hash"], H);
+        assert_eq!(
+            data["units"],
+            json!([{"unit": "nginx.service", "count": 3}])
+        );
+        assert_eq!(data.get("not_watched"), None);
+        // The same look again: not written twice.
+        let again = diff(
+            &view(plan("rolling_back", seen.clone())),
+            &view(plan("rolled_back", seen)),
+            &ctx,
+        );
+        assert!(!again
+            .iter()
+            .any(|(n, _)| *n == event_kind::UNIT_RESTARTS_SEEN));
     }
 
     /// The diff backup in `status`: only its time, a code and drift lines

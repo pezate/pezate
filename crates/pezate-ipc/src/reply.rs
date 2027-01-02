@@ -176,6 +176,12 @@ pub struct PlanStatus {
     /// a step's `reason`). Absent in an answer from an older executor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// After the second health check: how often the units the procedure
+    /// touched restarted by themselves during the watch, or why that was
+    /// not counted ([`crate::restart_watch`]). Absent before it, and in
+    /// an answer from an older executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_watch: Option<crate::RestartWatch>,
     /// For a `superseded` procedure: the id of the newer procedure that
     /// replaced it while it waited for approval. Nothing of it was
     /// applied. Absent otherwise, when the id is not a plan id, and in

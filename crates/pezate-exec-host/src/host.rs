@@ -678,6 +678,20 @@ impl Host for RealHost {
         Ok(unit_status_of(st.as_ref()))
     }
 
+    fn unit_restarts(&mut self, name: &str) -> Result<pezate_exec::RestartRead, HostError> {
+        let got = self
+            .systemd()?
+            .unit_restarts(name)
+            .map_err(|e| no(e.code))?;
+        Ok(match got {
+            Some(f) => pezate_exec::RestartRead::Counted(pezate_exec::RestartCount {
+                restarts: f.restarts,
+                invocation: f.invocation,
+            }),
+            None => pezate_exec::RestartRead::NoCounter,
+        })
+    }
+
     fn ephemeral_port_range(&self) -> (u16, u16) {
         ephemeral_range(&self.port_range)
     }

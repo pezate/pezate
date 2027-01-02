@@ -32,7 +32,7 @@
 //! | [`CONFFILES_UNREAD`] | `lines of the configuration-file list that could not be read: <n>`; after the paths of [`CONFFILES`] and before [`CONFFILES_NOTE`] when there are any | some line of dpkg's `conffiles` could not be read; never a mark |
 //! | [`CONFFILES_UNREADABLE`] | the whole line, where [`CONFFILES_UNREAD`] would be | dpkg's `conffiles` is there but could not be read (over the size limit, not trusted, or a read error); a missing list is not this; never a mark |
 //! | [`UNITS_RESTARTED`] | `Units restarted:`, one unit per line, or [`NONE`] | always |
-//! | [`DEFAULT_CHECKS`] | `Default checks (always run): ` then [`DEFAULT_CHECKS_LINE`] | always |
+//! | [`DEFAULT_CHECKS`] | `Default checks (always run): ` then [`default_checks_line`] | always |
 //! | [`NOT_ROLLED_BACK`] | `Cannot be rolled back:`, then every line of [`NOT_ROLLED_BACK_LINES`] | always |
 //! | [`OUTSIDE_SNAPSHOT`] | `Paths outside the snapshot (measured by pezate):`, then one path per line, or [`NONE`]; last under [`NOT_ROLLED_BACK`] but for [`OUTSIDE_SANDBOX_HIDDEN`] and [`OUTSIDE_UNCHECKED`] | the executor reports what it measured at start |
 //! | [`OUTSIDE_SNAPSHOT_UNKNOWN`] | the whole line, last under [`NOT_ROLLED_BACK`] | instead of [`OUTSIDE_SNAPSHOT`], when the executor reports nothing measured |
@@ -223,6 +223,20 @@ pub const NOT_ROLLED_BACK_LINES: &[&str] = &[
     "While a rollback awaits a reboot, the next reboot, whatever causes it, is set to start the pre-apply snapshot; pezate checks after the boot whether it did.",
     "Data outside the snapshot (for example a database on another subvolume) is not rolled back.",
 ];
+/// The clause [`default_checks_line`] puts before the final full stop of
+/// [`DEFAULT_CHECKS_LINE`], before the number of restarts.
+pub const DEFAULT_CHECKS_RESTARTS: &str = "no unit touched by the plan restarting by itself";
+/// What [`DEFAULT_CHECKS`] are, on the same line: [`DEFAULT_CHECKS_LINE`]
+/// with `, ` [`DEFAULT_CHECKS_RESTARTS`] ` <n> or more times` before its
+/// final full stop, `n` being the executor's number of restarts by itself
+/// that fail the watch after applying (the caller gives its constant, so
+/// the screen never states another number than the check uses).
+pub fn default_checks_line(restart_fail_at: u32) -> String {
+    let base = DEFAULT_CHECKS_LINE
+        .strip_suffix('.')
+        .unwrap_or(DEFAULT_CHECKS_LINE);
+    format!("{base}, {DEFAULT_CHECKS_RESTARTS} {restart_fail_at} or more times.")
+}
 /// Under [`NOT_ROLLED_BACK`]: the directories the executor measured as
 /// outside the snapshot (another subvolume or file system).
 pub const OUTSIDE_SNAPSHOT: &str = "Paths outside the snapshot (measured by pezate)";

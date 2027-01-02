@@ -586,7 +586,12 @@ fn stage1_view(
     }
     list_section(&mut o, h::UNITS_RESTARTED, &units_restarted(proc));
     // Added by the executor to every procedure; the plan cannot remove them.
-    let _ = writeln!(o, "{}: {}", h::DEFAULT_CHECKS, h::DEFAULT_CHECKS_LINE);
+    let _ = writeln!(
+        o,
+        "{}: {}",
+        h::DEFAULT_CHECKS,
+        h::default_checks_line(pezate_exec::RESTART_LOOP_FAIL)
+    );
     let _ = writeln!(o, "{}:", h::NOT_ROLLED_BACK);
     match diff_notice {
         Some(notice) => {
@@ -2077,11 +2082,20 @@ mod tests {
         assert_eq!(section(&s, h::CVES_CLAIMED), vec![h::NONE]);
         assert_eq!(section(&s, h::UNITS_RESTARTED), vec![h::NONE]);
         // The default checks are always shown, as one line.
-        let line = format!("{}: {}\n", h::DEFAULT_CHECKS, h::DEFAULT_CHECKS_LINE);
+        let line = format!(
+            "{}: {}\n",
+            h::DEFAULT_CHECKS,
+            h::default_checks_line(pezate_exec::RESTART_LOOP_FAIL)
+        );
         assert_eq!(s.matches(&line).count(), 1);
-        assert!(line.contains(
-            "units still active, listening ports still listening, no unit newly failed."
-        ));
+        assert!(line.starts_with(&format!(
+            "{}: {}",
+            h::DEFAULT_CHECKS,
+            h::DEFAULT_CHECKS_LINE.trim_end_matches('.')
+        )));
+        assert!(
+            line.ends_with(", no unit touched by the plan restarting by itself 3 or more times.\n")
+        );
         let mut want: Vec<&str> = h::NOT_ROLLED_BACK_LINES.to_vec();
         want.push(h::OUTSIDE_SNAPSHOT_UNKNOWN);
         assert_eq!(section(&s, h::NOT_ROLLED_BACK), want);

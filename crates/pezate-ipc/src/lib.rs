@@ -17,6 +17,7 @@ pub mod audit;
 pub mod check;
 pub mod hand_off;
 mod reply;
+pub mod restart_watch;
 pub mod scripts;
 pub mod utc;
 pub use audit::{
@@ -36,6 +37,7 @@ pub use reply::{
     LOG_SPACE_LOW, MAX_CHECK_MARKS, MAX_CVES_CLAIMED, MAX_FAILED_NEW, MAX_REPORTED,
     MAX_RESTARTED_REPORTED, RESTORE_BACKENDS, SUMMARY_NO_PACKAGES,
 };
+pub use restart_watch::{RestartWatch, UnitRestarts};
 pub use scripts::{
     encode_scripts, parse_scripts, verify_scripts, DataSection, ScriptBundle, ScriptsError,
     MAX_STORED_SCRIPTS,

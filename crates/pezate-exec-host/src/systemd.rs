@@ -78,6 +78,44 @@ pub struct ServiceStatus {
     pub main_start: u64,
 }
 
+/// What [`Systemd::unit_restarts`] reads of a service: the `Service`
+/// property `NRestarts` (type `u`) and the `Unit` property
+/// `InvocationID` (type `ay`), as org.freedesktop.systemd1(5) declares
+/// them. systemctl(1) says `reset-failed` sets the restart counter back
+/// to 0; systemd.exec(5) says a unit gets a new invocation id each time
+/// it goes from inactive to activating or active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestartFacts {
+    /// `NRestarts`.
+    pub restarts: u32,
+    /// `InvocationID` as 32 lowercase hex digits ([`invocation_hex`]);
+    /// `None` when systemd gives none.
+    pub invocation: Option<String>,
+}
+
+/// `InvocationID` as read: 16 bytes as 32 lowercase hex digits; `None`
+/// for no bytes or 16 zero bytes (no run yet). Any other length is not of
+/// the documented form: an error, never read as no run.
+pub fn invocation_hex(id: &[u8]) -> Result<Option<String>, SystemdError> {
+    if id.is_empty() || (id.len() == 16 && id.iter().all(|b| *b == 0)) {
+        return Ok(None);
+    }
+    if id.len() != 16 {
+        return Err(err("bad_invocation_id"));
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(32);
+    for b in id {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0f)]));
+    }
+    Ok(Some(out))
+}
+
+/// Reads of [`Systemd::unit_restarts`] when the unit's run changed
+/// between the reads of one look.
+const RESTART_READS: usize = 2;
+
 /// What [`Systemd::main_exit`] reads of a service: its `ActiveState`
 /// and, when that is `failed`, how its main process ended (the
 /// `org.freedesktop.systemd1.Service` properties `Result`,
@@ -503,6 +541,62 @@ impl Systemd {
         }))
     }
 
+    /// The restart counter and current run of service `unit`
+    /// ([`RestartFacts`]), for the watch after applying. `None` when it
+    /// is not a `.service` unit or systemd has not loaded it. Reads only,
+    /// each call within [`TIMEOUT`]. The invocation id is read before and
+    /// after the counter; when the two differ (the unit moved meanwhile)
+    /// all three are read once more and the later values are kept. A
+    /// value of another type than documented is `systemd_call_failed`,
+    /// never 0. Retried once on a new connection, as
+    /// [`Systemd::active_state`].
+    pub fn unit_restarts(&mut self, unit: &str) -> Result<Option<RestartFacts>, SystemdError> {
+        match self.unit_restarts_once(unit) {
+            Err(e) if e.code == "systemd_call_failed" => {
+                *self = Systemd::connect()?;
+                self.unit_restarts_once(unit)
+            }
+            other => other,
+        }
+    }
+
+    fn unit_restarts_once(&self, unit: &str) -> Result<Option<RestartFacts>, SystemdError> {
+        if !unit.ends_with(".service") {
+            return Ok(None);
+        }
+        let manager = self.conn.with_proxy(self.owner.as_str(), MANAGER, TIMEOUT);
+        let got: Result<(Path<'static>,), dbus::Error> =
+            manager.method_call("org.freedesktop.systemd1.Manager", "GetUnit", (unit,));
+        let path = match got {
+            Ok((p,)) => p,
+            Err(e) if e.name() == Some("org.freedesktop.systemd1.NoSuchUnit") => return Ok(None),
+            Err(_) => return Err(err("systemd_call_failed")),
+        };
+        let p = self.conn.with_proxy(self.owner.as_str(), path, TIMEOUT);
+        let call = |_| err("systemd_call_failed");
+        let mut last = None;
+        for _ in 0..RESTART_READS {
+            let before: Vec<u8> = p
+                .get("org.freedesktop.systemd1.Unit", "InvocationID")
+                .map_err(call)?;
+            let restarts: u32 = p
+                .get("org.freedesktop.systemd1.Service", "NRestarts")
+                .map_err(call)?;
+            let after: Vec<u8> = p
+                .get("org.freedesktop.systemd1.Unit", "InvocationID")
+                .map_err(call)?;
+            let facts = RestartFacts {
+                restarts,
+                invocation: invocation_hex(&after)?,
+            };
+            if before == after {
+                return Ok(Some(facts));
+            }
+            last = Some(facts);
+        }
+        Ok(last)
+    }
+
     /// How service `unit` ended its last run ([`MainExit`]), for the
     /// default check `failed_units_increased`. `None` when systemd has
     /// not loaded it. `Result`, `ExecMainCode` and `ExecMainStatus` are
@@ -891,6 +985,22 @@ fn is_service_name(s: &str) -> bool {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// Values made from the documented type of `InvocationID` (`ay`, a
+    /// 128-bit id).
+    #[test]
+    fn invocation_ids_are_16_bytes_or_none() {
+        let id: Vec<u8> = (0u8..16).map(|i| i * 17).collect();
+        assert_eq!(
+            invocation_hex(&id).unwrap().as_deref(),
+            Some("00112233445566778899aabbccddeeff")
+        );
+        assert_eq!(invocation_hex(&[]).unwrap(), None);
+        assert_eq!(invocation_hex(&[0; 16]).unwrap(), None);
+        for bad in [&[1u8][..], &[1; 15][..], &[1; 17][..], &[0; 8][..]] {
+            assert_eq!(invocation_hex(bad).unwrap_err().code, "bad_invocation_id");
+        }
+    }
 
     /// Reads only. Skipped without a system bus unless PEZATE_REQUIRE_DBUS.
     #[test]

@@ -268,6 +268,16 @@ struct Fake {
     gate_seen: Vec<bool>,
     /// The diff backup: what each of its calls answers and what they did.
     diff: DiffFake,
+    /// `NRestarts` and `InvocationID` of services
+    /// ([`Host::unit_restarts`]); a `.service` not listed answers 0 and
+    /// no run, any other unit has no counter.
+    restart_counts: Vec<(String, u32, Option<String>)>,
+    /// [`Host::unit_restarts`] answers as a host that cannot tell.
+    restarts_not_told: bool,
+    /// Reading a restart counter fails with this code.
+    restarts_error: Option<&'static str>,
+    /// The units whose restart counter was read, in order.
+    restarts_read: Vec<String>,
 }
 
 /// The fake's diff backup helper.
@@ -749,6 +759,27 @@ impl Host for Fake {
                 .find(|(u, _)| u == name)
                 .map_or(0, |(_, n)| *n),
         })
+    }
+    fn unit_restarts(&mut self, name: &str) -> Result<RestartRead, HostError> {
+        self.restarts_read.push(name.to_string());
+        if let Some(code) = self.restarts_error {
+            return Err(HostError { code });
+        }
+        if self.restarts_not_told {
+            return Ok(RestartRead::NotTold);
+        }
+        if !name.ends_with(".service") {
+            return Ok(RestartRead::NoCounter);
+        }
+        let (restarts, invocation) = self
+            .restart_counts
+            .iter()
+            .find(|(u, _, _)| u == name)
+            .map_or((0, None), |(_, n, i)| (*n, i.clone()));
+        Ok(RestartRead::Counted(RestartCount {
+            restarts,
+            invocation,
+        }))
     }
     fn ephemeral_port_range(&self) -> (u16, u16) {
         self.ephemeral.unwrap_or(DEFAULT_EPHEMERAL_PORTS)
@@ -4082,6 +4113,9 @@ mod config_reload;
 /// The units restarted during a run by something other than the
 /// procedure.
 mod restarted_outside;
+
+/// The watch after applying: restarts by itself of the touched units.
+mod restart_watch;
 
 /// The procedures the auditor never answered for.
 mod audit_overdue;

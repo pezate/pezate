@@ -27,7 +27,7 @@
 //! | `paused_at` | string or null | while paused: when the pause in force began, from the executor's clock; `null` when running, from an older executor and when it is not a UTC time. `null` while `paused` is true also for a pause the executor read from a state saved before a pause kept its origin: who or what began it cannot be known (the text form prints `Paused since (unknown) by (unknown)`); a pause the executor made itself always has a time and `paused_by_uid` `null` |
 //! | `running` | string or null | the plan id running or rolling back |
 //! | `log` | object | the audit log head: `file` (string), `seq` (number or null while empty), `hash` (string) |
-//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `cves_claimed`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread`, `failed_units_new`, `failed_units_notice` (each as in the table below) |
+//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `cves_claimed`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread`, `failed_units_new`, `failed_units_notice`, `restart_watch` (each as in the table below) |
 //! | `warnings` | array of strings | codes the executor reports (`pezate_ipc::warning`: `state_from_newer_version`, `state_inside_snapshot`, `state_location_unknown`, `journal_inside_snapshot`, `signer_keys_may_have_reverted`, `no_approver_keys`, `polkit_rules_not_applied`, `polkit_rules_outdated`, `second_check_paused`, `units_not_running_after_rollback`, `units_starting_after_rollback`, `host_id_cloned`, `runner_host_id_missing`, `runner_host_id_untrusted`, `running_kernel_older`, `planner_chain_restarted`, `snapshot_not_permitted`, `btrfs_not_found`, `rollback_outcome_unknown`, `backend_none_not_ready`, `auto_restore_partial`, `diff_manual_restore_needed`, `diff_backup_chosen_over_snapshot`, `retain_days_rounded`, `host_rolled_back_not_applying`, `protection_level_not_preview`, `budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`, `consecutive_auto_rollbacks`, `boot_inventory_changed`, `boot_changed_while_awaiting_reboot`, `boot_watch_unavailable`, `boot_watch_partial`, `openat2_fallback`), then `executor_config_stale`, which this command adds when `/etc/pezate/pezate.toml` now differs from what the executor loaded ([`config`]); empty when none |
 //! | `limits_reopen_at` | string or null | while a count limit is reached (`budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`): when the window reopens, from the executor's clock; `null` otherwise, when it cannot be told, and when it is not a UTC time (the text form then prints `(unreadable)`) |
 //! | `held_for_review` | string or null | while the executor warns `package_in_reviewed_plan`: the id of the waiting procedure under review that made it refuse a newer one for the same packages; `null` otherwise, when it is not a plan id, and from an older executor |
@@ -64,6 +64,7 @@
 //! | `kernel_release` | string or null | after a rollback that ended in `rollback_kernel_mismatch`: the running kernel's release |
 //! | `landing_detail` | string or null | in `needs_attention` with `reason` `rollback_unverified`: why the audit log did not confirm the rollback, one of `pezate_exec::LANDING_DETAILS` (`no_rollback_result`, `audit_log_mismatch`, `logged_after_state`, ...); `null` otherwise, and for a value not in that list |
 //! | `check_marks` | array of objects | the procedure's `unit_inactive` checks that passed with marks or without their process list read, the last look at each unit, at most 32: `unit` (a unit name), `marks` (codes of `pezate_ipc::check_mark::ALL`: `unit_stopped_failed`, `unit_masked`, `unit_can_be_triggered`, `own_fetch_unreachable` (on `pezate-fetch.service`, not of a check: the default check `failed_units_increased` did not count its failure because no source could be reached); any other value is left out) and, only when the processes were not read, `processes_read` (a word of `pezate_ipc::processes_read::ALL`: `not_loaded`, systemd no longer had the stopped unit loaded; any other value is left out); an entry left with no mark and no `processes_read` is dropped. A notice only: the procedure did not fail or roll back for it. Without `--json`, one `Warning: <mark>: ...` line per mark ([`mark_sentence`]), except `unit_stopped_failed` in a procedure `rolling_back`, `rolled_back` or `awaiting_reboot` (still in the JSON), then one `Processes not read (<word>): <unit> ...` line per word (`pezate_render::heading::PROCESSES_NOT_READ`); empty when there are none |
+//! | `restart_watch` | object or null | after the second health check: how often the units the procedure touched restarted by themselves during the watch after applying, as the executor counted `NRestarts` from the anchor it kept when the first check passed ([`restart_watch_json`]): `fail_at` (number: restarts by itself of one unit that fail the check, the executor's constant `pezate_exec::RESTART_LOOP_FAIL` (3) on a host declared PL0 or PL1, else 1), `watched` (number of units), `units` (at most 16, the failing ones first, then by name: `unit`, `count`, `counter_reset` (bool: the counter went down, so the count is at least that), `reinvoked` (bool: started again without restarting by itself)), `more` (number not listed), `not_watched` (`no_anchor`, `rebooted`, `not_told`, `too_many_units`, or `null` when counted) and `outside_partial` (bool: not every unit restarted outside the procedure was known); `null` before the second check and from an older executor. Without `--json`, one line per listed unit ([`restart_watch_lines`]): `Check failed: unit_restart_loop: ...` for a unit that reached `fail_at`, `Warning: unit_restarted_during_watch: ...` for fewer, `Warning: unit_restarted_outside_during_watch: ...` when it was started again or its counter went down, then `Warning: restart_count_not_watched: ...` when nothing was counted and `Warning: restart_count_partial: ...` |
 //! | `created_at` | string or null | when the planner made the procedure (its `created_at`), from the executor's answer; `null` from an older executor and when it is not a UTC time |
 //! | `expires_at` | string or null | the procedure's expiry (its `expires_at`), from the executor's answer: after it a waiting procedure can no longer be approved or started; `null` from an older executor and when it is not a UTC time. Without `--json`, `status <plan_id>` prints `Expires at: <time>` after `plan_hash` (`(unreadable)` in place of a time that is not a UTC time) and `pezate list` has it in its `EXPIRES` column |
 //! | `cves_claimed` | number or null | how many CVE ids the procedure's package steps say they fix, each id counted once, as the executor counted them in the procedure it stored (at most `pezate_ipc::MAX_CVES_CLAIMED`): the planner's claim, not checked by the host, and the number of ids `pezate show` lists under `CVEs the plan says it fixes`; 0 when they name none; `null` from an older executor and for a larger number. Never worked out from anything else. Without `--json`, `status <plan_id>` prints `CVEs the plan says it fixes: <n>` after `Expires at:`, and no such line when `null`; the text of `status` and of `pezate list` does not show it |
@@ -101,8 +102,8 @@
 //!
 //! `units_not_running`, `units_starting`, `boot_refusal`,
 //! `kernel_release`, `landing_detail`, `check_marks`, `created_at`,
-//! `expires_at`, `summary`, `left_behind`, `left_behind_unread`, `diff_backup` and
-//! `restore_class` are in the plan objects
+//! `expires_at`, `summary`, `left_behind`, `left_behind_unread`, `diff_backup`,
+//! `restart_watch` and `restore_class` are in the plan objects
 //! of both forms (the text of `status`
 //! does not show the last two; `pezate list` does, see [`crate::list`]). Without `--json`, the detail follows the reason in
 //! parentheses: `rollback_unverified (logged_after_state)`.
@@ -474,7 +475,7 @@ pub fn json_all(s: &ExecStatus) -> Value {
                 "superseded_by": superseded_by(p),
                 "supersedes": supersedes(p),
             });
-            with_left_behind(v, p)
+            with_restart_watch(with_left_behind(v, p), p)
         })
         .collect();
     json!({
@@ -700,6 +701,129 @@ pub fn mark_sentence(mark: &str, unit: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("Warning: {mark}: {s}"))
+}
+
+/// `count` restarts as a person reads them: `1 time`, `<n> times`, with
+/// `at least ` before it when the counter went down meanwhile.
+fn times_text(count: u32, at_least: bool) -> String {
+    let n = if count == 1 {
+        "1 time".to_string()
+    } else {
+        format!("{count} times")
+    };
+    if at_least {
+        format!("at least {n}")
+    } else {
+        n
+    }
+}
+
+/// The fixed sentence of a code of
+/// [`pezate_ipc::restart_watch::NOT_WATCHED_ALL`]; `None` for any other.
+fn not_watched_sentence(code: &str) -> Option<&'static str> {
+    use pezate_ipc::restart_watch as rw;
+    Some(match code {
+        rw::NOT_WATCHED_NO_ANCHOR => {
+            "the watch began before this version of pezate kept the restart counters"
+        }
+        rw::NOT_WATCHED_REBOOTED => {
+            "the host rebooted during the watch, or its boot id could not be read"
+        }
+        rw::NOT_WATCHED_NOT_TOLD => "the host could not read the restart counters",
+        rw::NOT_WATCHED_TOO_MANY => "the plan touched more units than pezate watches",
+        _ => return None,
+    })
+}
+
+/// The lines of the watch after applying ([`PlanStatus::restart_watch`]),
+/// saying only what the executor counted: the units the procedure
+/// touched, between the first and the second health check. One line per
+/// listed unit (plain unit names only): `Check failed: unit_restart_loop`
+/// when it reached the limit, else `Warning: unit_restarted_during_watch`
+/// when it restarted by itself, and `Warning:
+/// unit_restarted_outside_during_watch` when it was started again or its
+/// counter went down; then `(+<n> more)`, why nothing was counted, and
+/// that not every unit restarted outside the procedure was watched.
+pub fn restart_watch_lines(p: &PlanStatus) -> Vec<String> {
+    let Some(w) = &p.restart_watch else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for u in w.units.iter().filter(|u| pezate_ipc::is_unit_name(&u.unit)) {
+        let unit = ident(&u.unit);
+        let times = times_text(u.count, u.counter_reset);
+        if u.count >= w.fail_at && u.count > 0 {
+            out.push(format!(
+                "Check failed: {}: unit {unit} restarted by itself {times} during the watch after applying (the check fails at {})",
+                pezate_exec::UNIT_RESTART_LOOP,
+                w.fail_at
+            ));
+        } else if u.count > 0 {
+            out.push(format!(
+                "Warning: unit_restarted_during_watch: unit {unit} restarted by itself {times} during the watch after applying (the check fails at {})",
+                w.fail_at
+            ));
+        }
+        if u.reinvoked {
+            out.push(format!(
+                "Warning: unit_restarted_outside_during_watch: unit {unit} was started again during the watch without restarting by itself (by a person, a timer or a socket); not counted"
+            ));
+        } else if u.counter_reset {
+            out.push(format!(
+                "Warning: unit_restarted_outside_during_watch: the restart counter of unit {unit} went down during the watch (someone restarted it or ran reset-failed), so restarts by itself before that are not known"
+            ));
+        }
+    }
+    if w.more > 0 {
+        out.push(format!("  (+{} more)", w.more));
+    }
+    if let Some(s) = w.not_watched.as_deref().and_then(not_watched_sentence) {
+        out.push(format!(
+            "Warning: restart_count_not_watched: the restart count was not watched: {s}"
+        ));
+    }
+    if w.outside_partial {
+        out.push(
+            "Warning: restart_count_partial: not every unit restarted outside the plan during the apply was known, so not all of them were watched".to_string(),
+        );
+    }
+    out
+}
+
+/// The `restart_watch` object of the JSON forms, every key present, with
+/// only plain unit names (at most
+/// [`pezate_ipc::restart_watch::MAX_RESTART_REPORTED`]) and a known
+/// `not_watched` code (else `null`); `null` when the executor gave none.
+fn restart_watch_json(p: &PlanStatus) -> Value {
+    use pezate_ipc::restart_watch as rw;
+    let Some(w) = &p.restart_watch else {
+        return Value::Null;
+    };
+    let units: Vec<Value> = w
+        .units
+        .iter()
+        .filter(|u| pezate_ipc::is_unit_name(&u.unit))
+        .take(rw::MAX_RESTART_REPORTED)
+        .map(|u| {
+            json!({
+                "unit": u.unit,
+                "count": u.count,
+                "counter_reset": u.counter_reset,
+                "reinvoked": u.reinvoked,
+            })
+        })
+        .collect();
+    json!({
+        "fail_at": w.fail_at,
+        "watched": w.watched,
+        "units": units,
+        "more": w.more,
+        "not_watched": w
+            .not_watched
+            .as_deref()
+            .filter(|c| rw::NOT_WATCHED_ALL.contains(c)),
+        "outside_partial": w.outside_partial,
+    })
 }
 
 /// The lines of a procedure with a diff backup, the fixed sentences as
@@ -1298,7 +1422,7 @@ pub fn irreversible_heading(count: usize) -> String {
 
 /// One procedure as one JSON object.
 pub fn json_one(p: &PlanStatus) -> Value {
-    with_left_behind(json_one_rest(p), p)
+    with_restart_watch(with_left_behind(json_one_rest(p), p), p)
 }
 
 /// `left_behind` and `left_behind_unread` ([`left_behind`]) and
@@ -1315,6 +1439,14 @@ fn with_left_behind(mut v: Value, p: &PlanStatus) -> Value {
         );
         m.insert("failed_units_new".into(), failed_units_new_json(p));
         m.insert("failed_units_notice".into(), json!(failed_units_notice(p)));
+    }
+    v
+}
+
+/// `restart_watch` ([`restart_watch_json`]) added to the plan object `v`.
+fn with_restart_watch(mut v: Value, p: &PlanStatus) -> Value {
+    if let Some(m) = v.as_object_mut() {
+        m.insert("restart_watch".into(), restart_watch_json(p));
     }
     v
 }
@@ -1783,6 +1915,9 @@ fn plan_rows(o: &mut String, plans: &[&PlanStatus], now: Option<i64>) {
         if let Some(t) = failed_rolled_back_text(p) {
             let _ = writeln!(o, "    {t}");
         }
+        for l in restart_watch_lines(p) {
+            let _ = writeln!(o, "    {l}");
+        }
         for l in left_behind_lines(p) {
             let _ = writeln!(o, "    {l}");
         }
@@ -1895,6 +2030,9 @@ pub fn human_one_at(p: &PlanStatus, now: Option<i64>) -> String {
     for l in diff_lines(p) {
         let _ = writeln!(o, "{l}");
     }
+    for l in restart_watch_lines(p) {
+        let _ = writeln!(o, "{l}");
+    }
     if let Some(u) = &p.unexpected_changes {
         let _ = writeln!(o, "{}: {}", h::UNEXPECTED_CHANGES, u.total);
         let shown = u.changes.iter().take(h::STATUS_LIST_MAX);
@@ -2000,6 +2138,113 @@ mod tests {
             },
         ];
         s
+    }
+
+    fn watched(units: Vec<pezate_ipc::UnitRestarts>) -> ExecStatus {
+        let mut s = fixture();
+        s.plans[1].restart_watch = Some(pezate_ipc::RestartWatch {
+            fail_at: 3,
+            watched: 4,
+            units,
+            more: 2,
+            not_watched: None,
+            outside_partial: true,
+        });
+        s
+    }
+
+    fn restarts(unit: &str, count: u32, reset: bool, again: bool) -> pezate_ipc::UnitRestarts {
+        pezate_ipc::UnitRestarts {
+            unit: unit.into(),
+            count,
+            counter_reset: reset,
+            reinvoked: again,
+        }
+    }
+
+    #[test]
+    fn restart_watch_lines_say_what_was_counted() {
+        let s = watched(vec![
+            restarts("nginx.service", 4, false, false),
+            restarts("cron.service", 1, true, false),
+            restarts("atd.service", 0, false, true),
+            restarts("x\u{1b}[2J.service", 9, false, false),
+        ]);
+        let p = &s.plans[1];
+        assert_eq!(
+            restart_watch_lines(p),
+            [
+                "Check failed: unit_restart_loop: unit nginx.service restarted by itself 4 times during the watch after applying (the check fails at 3)",
+                "Warning: unit_restarted_during_watch: unit cron.service restarted by itself at least 1 time during the watch after applying (the check fails at 3)",
+                "Warning: unit_restarted_outside_during_watch: the restart counter of unit cron.service went down during the watch (someone restarted it or ran reset-failed), so restarts by itself before that are not known",
+                "Warning: unit_restarted_outside_during_watch: unit atd.service was started again during the watch without restarting by itself (by a person, a timer or a socket); not counted",
+                "  (+2 more)",
+                "Warning: restart_count_partial: not every unit restarted outside the plan during the apply was known, so not all of them were watched",
+            ]
+        );
+        let one = human_one_at(p, None);
+        assert!(
+            one.contains("\nCheck failed: unit_restart_loop: unit nginx.service"),
+            "{one}"
+        );
+        assert!(!one.contains("\u{1b}"), "{one}");
+        let all = human_all(&s);
+        assert!(
+            all.contains("\n    Check failed: unit_restart_loop: "),
+            "{all}"
+        );
+        // None given: no line.
+        assert!(restart_watch_lines(&fixture().plans[1]).is_empty());
+    }
+
+    #[test]
+    fn restart_watch_not_watched_is_said() {
+        use pezate_ipc::restart_watch as rw;
+        for code in rw::NOT_WATCHED_ALL {
+            let mut s = watched(Vec::new());
+            let w = s.plans[1].restart_watch.as_mut().unwrap();
+            w.not_watched = Some((*code).to_string());
+            w.more = 0;
+            w.outside_partial = false;
+            let lines = restart_watch_lines(&s.plans[1]);
+            assert_eq!(lines.len(), 1, "{code}");
+            assert!(
+                lines[0].starts_with(
+                    "Warning: restart_count_not_watched: the restart count was not watched: "
+                ),
+                "{lines:?}"
+            );
+            assert_eq!(json_one(&s.plans[1])["restart_watch"]["not_watched"], *code);
+        }
+        let mut s = watched(Vec::new());
+        s.plans[1].restart_watch.as_mut().unwrap().not_watched = Some("made_up".into());
+        assert!(!restart_watch_lines(&s.plans[1])
+            .iter()
+            .any(|l| l.contains("not watched")));
+        assert_eq!(
+            json_one(&s.plans[1])["restart_watch"]["not_watched"],
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn restart_watch_in_json() {
+        let s = watched(vec![
+            restarts("nginx.service", 4, false, false),
+            restarts("bad name", 1, false, false),
+        ]);
+        let want = json!({
+            "fail_at": 3,
+            "watched": 4,
+            "units": [{ "unit": "nginx.service", "count": 4, "counter_reset": false, "reinvoked": false }],
+            "more": 2,
+            "not_watched": null,
+            "outside_partial": true,
+        });
+        assert_eq!(json_one(&s.plans[1])["restart_watch"], want);
+        assert_eq!(json_all(&s)["plans"][1]["restart_watch"], want);
+        assert_eq!(json_all(&s)["plans"][0]["restart_watch"], Value::Null);
+        assert_eq!(json_one(&s.plans[0])["restart_watch"], Value::Null);
     }
 
     #[test]
@@ -2261,6 +2506,7 @@ mod tests {
                     units_not_running: vec![],
                     units_starting: vec![],
                     units_restarted_outside: None,
+                    restart_watch: None,
                     boot_refusal: None,
                     kernel_release: None,
                     landing_detail: None,
@@ -2299,6 +2545,7 @@ mod tests {
                     units_not_running: vec![],
                     units_starting: vec![],
                     units_restarted_outside: None,
+                    restart_watch: None,
                     boot_refusal: None,
                     kernel_release: None,
                     landing_detail: None,
@@ -2407,6 +2654,7 @@ mod tests {
                  "approved_by": null, "second_check_due": null, "units_not_running": [], "units_starting": [],
                  "boot_refusal": null, "kernel_release": null,
                  "landing_detail": null, "kept_as_is": null, "check_marks": [],
+                 "restart_watch": null,
                  "created_at": null, "expires_at": null, "summary": null,
                  "cves_claimed": null,
                  "rejected_by_uid": null, "rejected_at": null, "was_approved": null,
@@ -2419,6 +2667,7 @@ mod tests {
                  "approved_by": "signature", "second_check_due": null, "units_not_running": [], "units_starting": [],
                  "boot_refusal": null, "kernel_release": null,
                  "landing_detail": null, "kept_as_is": null, "check_marks": [],
+                 "restart_watch": null,
                  "created_at": "2026-11-21T03:00:00Z", "expires_at": "2026-11-23T03:00:00Z",
                  "summary": "3 packages: openssl +2",
                  "cves_claimed": null,
@@ -2470,6 +2719,7 @@ mod tests {
             "landing_detail": null,
             "kept_as_is": null,
             "check_marks": [],
+            "restart_watch": null,
             "created_at": "2026-11-21T03:00:00Z",
             "expires_at": "2026-11-23T03:00:00Z",
             "summary": "3 packages: openssl +2",
@@ -2494,7 +2744,7 @@ mod tests {
         assert_eq!(v["created_at"], Value::Null);
         assert_eq!(v["expires_at"], Value::Null);
         assert_eq!(v["summary"], Value::Null);
-        assert_eq!(v.as_object().unwrap().len(), 36);
+        assert_eq!(v.as_object().unwrap().len(), 37);
     }
 
     #[test]
