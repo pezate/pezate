@@ -442,9 +442,17 @@ and the screen says:
 The executor adds its default checks to every procedure, and the plan
 cannot remove them; the screen lists them on one line:
 .B "Default checks (always run): units still active, listening ports still listening, no unit newly failed, no unit touched by the plan restarting by itself 3 or more times."
-The number is the limit on a host declared Protect\-0 or Protect\-1
-(see
-.BR status ).
+The number comes from the executor's answer: it is this server's limit
+for the restart watch after applying (see
+.BR status ),
+3 on a host declared Protect\-0 or Protect\-1 and 1 otherwise, the
+stricter of the level in force now and the level kept with the
+procedure when it has one.
+With a limit of 1 the clause reads
+.BR "no unit touched by the plan restarting by itself even once" .
+When the answer carries no number (an older executor), the line ends at
+.B "no unit newly failed."
+with no restart clause.
 .IP
 Right after the lines
 .BI "Procedure " plan_id " for host " host_id
@@ -3658,6 +3666,42 @@ each plan has
 check failed, as
 .B failed_units_new
 carries the notice then.
+.IP
+Before the steps, the executor also reads the current run
+.RB ( InvocationID )
+of each failed unit it lists.
+At each health check, a unit that was failed before the steps, is failed
+now with another
+.B InvocationID
+and is still failed after that read is reported as
+.BR \%unit_failed_again .
+This is never a failure of the check: a unit that already failed before
+the steps (for example one a timer starts and that fails each time) is
+no reason to roll back.
+A unit whose
+.B InvocationID
+was empty, not of its documented form, or could not be read, before the
+steps or at the check, is not reported and not counted.
+.B status
+prints, in the same places, the line
+.RS
+.IP \(bu 2
+\fBWarning: unit_failed_again: \fIunit\fB ... (failed before the apply too, and failed again in another run; not a failure of the check)\fR
+.RE
+.IP
+with each name escaped as other identifiers are, at most 16, then
+.BI "and " n " more"
+for those not listed.
+With
+.BR \-\-json ,
+each plan has
+.BR failed_units_again :
+an object with
+.B units
+(the names)
+and
+.BR total ;
+null when none was found, and from an older executor.
 .IP
 At the second health check, the default checks also count how often the
 services the procedure touched restarted by themselves during the watch
@@ -8567,8 +8611,10 @@ probably because an update of pezate was rolled back. Update pezate
 again to the newer version, then restart the executor
 (sudo systemctl restart pezated-exec.service) or reboot; nothing is
 approved or applied until then.
-This version saves the executor's state in format version 21, which
-an older executor does not read; before going back to an older pezate,
+This version saves the executor's state in format version 22, which
+an older executor does not read (an older executor or root rollback
+helper reports a newer version); a state of version 21 or lower is
+loaded and written back as version 22; before going back to an older pezate,
 restore the state that older version wrote, or use a version at least as new.
 .TP
 .B state_inside_snapshot
