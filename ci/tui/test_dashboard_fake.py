@@ -46,8 +46,11 @@ Esc on it (nothing is saved) and then check the screens as before; each
 case checks that the language file, its temporary name and the two
 directories are as they were before it. In a locale that is not UTF-8
 the page is not shown and the screens are in English (C02); the first
-set of LC_ALL, LC_MESSAGES and LANG decides. Spellings of UTF-8 other
-than ".UTF-8" and ".utf8" are recorded as an expected failure of C02.
+set of LC_ALL, LC_MESSAGES and LANG decides, and its codeset is UTF-8
+when it is "utf8" ignoring case and hyphens (before any @modifier).
+With no locale value, with C and with POSIX, and no language file, the
+page is not shown either and the screens are in English. The cases that
+need a language file only read one the test VM made before the run.
 
 The forms of the terminal sequences are those of ECMA-48 and the xterm
 control sequences document; the request and answer lines are those of
@@ -98,6 +101,8 @@ NOBODY = 65534
 # its temporary name below the home in /etc/passwd (language.rs).
 KEYS_LANGUAGE = ("Up/Down Choose \u9078\u3076  Enter Save \u4fdd\u5b58  Esc Later "
                  "\u5f8c\u3067")
+# The first keys of the main screen in Japanese (ja.txt dash.keys_main).
+KEYS_MAIN_JA = "q \u7d42\u4e86  Enter \u958b\u304f"
 LANGUAGE_DIRS = (".config", ".config/pezate")
 LANGUAGE_FILES = (".config/pezate/language", ".config/pezate/language.new")
 
@@ -810,22 +815,93 @@ class FakeDashboard(unittest.TestCase):
                                   if not (0x20 <= b <= 0x7e or b in (0x0d, 0x0a))})
                     self.assertEqual(odd, [], rest[-300:])
 
-    @unittest.expectedFailure
+    def language_file(self):
+        """The content of the language file below the home in
+        /etc/passwd, stripped; None when there is no regular file."""
+        places = language_places()
+        if not places:
+            return None
+        try:
+            st = os.lstat(places[2])
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 64:
+            return None
+        with open(places[2], "rb") as f:
+            return f.read(65).strip()
+
+    def main_screen(self, env):
+        """Start with <env> and wait for the main screen in English or
+        Japanese, pressing Esc on the language page if it comes (nothing
+        is saved). Whether the page came, the main screen's text and the
+        output up to the main screen."""
+        p = self.start(env=env)
+        shown = False
+        while True:
+            p._pump(0.02)
+            text = p.screen().text()
+            if KEYS_MAIN in text or KEYS_MAIN_JA in text:
+                break
+            if not shown and KEYS_LANGUAGE in text:
+                shown = True
+                self.settle(p, 0.3)
+                p.write(b"\x1b")
+            p._check_time("the language page or the main screen")
+        self.settle(p, 0.3)
+        text, out = p.screen().text(), p.out
+        p.write(b"q")
+        self.given_back(p)
+        return shown, text, out
+
     def test_c02_other_spellings_of_utf8_show_the_page(self):
-        # The TUI specification (4.4) counts as UTF-8 any name after the
-        # dot and before an @modifier that is "utf8" when case and
-        # hyphens are ignored, as the C library does. The change of
-        # 2027-01 takes only ".UTF-8" and ".utf8": these spellings get no
-        # page and English (seen in a test VM, product code not changed
-        # here). Expected to fail until they are taken; an unexpected
-        # success then makes the run fail, so that this mark is removed.
+        # The TUI specification (4.4) counts as UTF-8 a codeset (after
+        # the dot and before an @modifier) that is "utf8" when case and
+        # hyphens are ignored: these spellings show the page as .UTF-8
+        # does, and after Esc the screens are in the locale's language.
         if not self.page_can_come():
             raise unittest.SkipTest("no language page here (a language file, or root)")
-        for value in ("C.UTF8", "en_US.utf-8", "en_US.UTF-8@euro"):
+        for value in ("C.UTF8", "en_US.utf-8", "en_US.UTF-8@euro", "ja_JP.UTF8",
+                      "ja_JP.utf-8"):
             with self.subTest(value=value):
-                shown, _ = self.page_shown({"LC_ALL": None, "LC_MESSAGES": None,
-                                            "LANG": value})
+                shown, text, _ = self.main_screen({"LC_ALL": None, "LC_MESSAGES": None,
+                                                   "LANG": value})
                 self.assertTrue(shown, value)
+                want = KEYS_MAIN_JA if value.startswith("ja") else KEYS_MAIN
+                self.assertIn(want, text, value)
+
+    def test_c02_other_spellings_of_utf8_keep_japanese(self):
+        # ja_JP.UTF8 and ja_JP.utf-8 are UTF-8: as root the locale gives
+        # Japanese; a person whose language file says ja keeps Japanese.
+        # No page either way. Runs as root, or as a person whose file
+        # (made before the run, only read here) says ja.
+        if os.geteuid() != 0 and self.language_file() != b"ja":
+            raise unittest.SkipTest("neither root nor a language file that says ja")
+        for value in ("ja_JP.UTF8", "ja_JP.utf-8"):
+            with self.subTest(value=value):
+                shown, text, _ = self.main_screen({"LC_ALL": None, "LC_MESSAGES": None,
+                                                   "LANG": value})
+                self.assertFalse(shown, value)
+                self.assertIn(KEYS_MAIN_JA, text, value)
+
+    def test_c02_no_locale_c_and_posix_give_no_page_and_english(self):
+        # With no locale value at all, with LANG=C and with LANG=POSIX,
+        # and no language file: no page, the screens in English, every
+        # byte up to the main screen ASCII, and nothing written
+        # (language_as_before, and checked here).
+        if language_places() and os.path.lexists(language_places()[2]):
+            raise unittest.SkipTest("a language file is there")
+        for value in (None, "C", "POSIX"):
+            with self.subTest(value=value):
+                before = language_state()
+                shown, text, out = self.main_screen({"LC_ALL": None, "LC_MESSAGES": None,
+                                                     "LANG": value})
+                self.assertFalse(shown, value)
+                self.assertIn(KEYS_MAIN, text, value)
+                rest = strip_sequences(out)
+                odd = sorted({b for b in rest
+                              if not (0x20 <= b <= 0x7e or b in (0x0d, 0x0a))})
+                self.assertEqual(odd, [], rest[-300:])
+                self.assertEqual(language_state(), before, value)
 
     # ------------------------------------------------ S: connections
 
