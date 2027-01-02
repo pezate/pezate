@@ -5241,7 +5241,17 @@ before the next is opened, and the collector's status file, the
 fetcher's and the scanner's units, the planner's warnings and the
 configuration's hash, as
 .B status
-reads them.
+reads them, and the collector's and the planner's units
+.RB ( pezated\-collect.service
+and
+.BR pezated\-plan.service )
+with the same read\-only
+.BR "systemctl show" .
+Its Details page also reads, as
+.B status
+does, the notifier's status file, the scanner's integrity file and,
+when the executor could not be reached, systemd's view of the
+executor's unit.
 Reading and opening a procedure never send
 .BR show :
 opening a procedure shows what
@@ -5271,7 +5281,8 @@ It shows no value that
 and
 .B status
 .I plan_id
-do not give.
+do not give, but the state of a search for updates and the last result
+of the collector's and the planner's units, read as above.
 It writes no file but the language file of its first page and the
 files of
 .B "Write it out as files"
@@ -5329,18 +5340,31 @@ and
 .B Protection level:
 lines of
 .BR status ,
-who paused, the number of warnings and the codes of the first three,
-those labelled
+who paused, the number of warnings and the first three, those labelled
 .B STOP
 first), Flow (one line each for the collector's last fetch, the newest
 procedure's creation time, the executor with the numbers waiting and
-being applied, and the scanner's last scan, each part's warnings by
-their codes under it, and the next runs; a unit that never ran is
+being applied, and the scanner's last scan, each part's warnings under
+it, a line
+.BI "STOP pezated\-collect.service failed (" result )
+or the same for
+.B pezated\-plan.service
+when the last run of that unit did not end in
+.BR success ,
+and the next runs; a unit that never ran is
 .BR \- ,
 one whose result is not
 .B success
 is
-.BR STOP ),
+.BR STOP ,
+and a fetch that waits to retry a source that failed is
+.B "WARN waiting to retry"
+with the words of the failure and its code in brackets on the rows
+under it; the results are in words, such as
+.BR done ,
+.B "nothing to fetch yet"
+and
+.BR "waiting to retry" ),
 Waiting for approval (ID, PACKAGES, EXPIRES and STATE of the
 procedures in
 .B pending
@@ -5366,9 +5390,19 @@ when the keys leave no room for the word, only the date and time
 are shown, and when they leave no room for those either, nothing.
 The help says
 .BR "Times are in UTC (Z)." .
-Where warnings are shown by their codes, the line
-.B "Details: quit and run pezate status"
+In Server and Flow a warning is shown by its words first, in the
+display language, and its code in brackets on the next row, as in
+.B "WARN Data from a source is old"
+over
+.BR (feed_stale) ;
+a code given once for each of several sources has
+.BI x n
+after the brackets, and a code with no words is shown alone, as it is.
+Where warnings are shown, the line
+.B "More: m, then Details"
 follows.
+.B "pezate status"
+and its JSON still give the codes only.
 The two warnings this version's planner always gives,
 .B planner_network_not_narrowed
 and
@@ -5376,8 +5410,17 @@ and
 are not labelled
 .BR WARN :
 the line
-.B "Notes: network not narrowed; data goes to an AI (see pezate status)"
+.B "Notes: network not narrowed; data goes to an AI (see m, Details)"
 names those given.
+The executor's warning
+.B openat2_fallback
+is not labelled
+.B WARN
+either and is not counted in Server: it only says how files are
+opened, and Server names it in the line
+.BR "Notes: Files opened the slower way (see m, Details)" ;
+.B status
+still lists it among the warnings.
 It reads again every 5 seconds, or every
 .B \-\-interval
 seconds, and never begins a read before the one before it ended; the
@@ -5413,6 +5456,67 @@ Opening a procedure shows
 .B Packages:
 with its summary first.
 Every value is escaped as the other commands escape it.
+.IP
+The top row of the screen, over Server and Flow, says what goes on,
+when something does; it takes a row from Waiting for approval and is
+cut to the width of the screen.
+While a plan is being rolled back it is
+.BR "Running: rolling back a plan. See the Apply pane." ,
+and while the steps of a plan run,
+.BR "Running: applying a plan. See the Apply pane." .
+Otherwise, while a search for updates goes on (the fetcher's, the
+collector's or the planner's unit is active, whoever started it: a
+timer,
+.B "pezate check"
+or this screen), it follows the search through its three steps, with
+the time it began
+.RI ( HH:MM Z
+on the same day in UTC,
+.IR MM\-DD " " HH:MM Z
+on another):
+.BI "Running: looking for updates since " time ", 1/3 download (may take 10+ min)" ,
+.BI "Running: looking for updates since " time ", 2/3 reading the data"
+and
+.BI "Running: looking for updates since " time ", 3/3 planning" ;
+during the first fill of the security data the first step is
+.BI "Running: first fill of the security data since " time " (2 to 3 hours)" .
+A search ends when the planner's unit ends after it began, when the
+collector's unit fails, or when none of its units was seen active for
+2 minutes (each unit starts the next one, and a read may fall between
+them).
+Its result then stays on the top row for 10 minutes, unless a new
+search begins, and the same line is added to Recent events.
+The result is shown whatever it is when the search was asked for from
+this screen, or
+.B "Look for updates now"
+was chosen while it went on; otherwise only when it made a new plan or
+something failed.
+The results are
+.BI "OK Search finished at " time ": " n " new, listed below."
+.RI ( n
+plans or hand\-offs listed now and not when the search began),
+.BI "OK Search finished at " time ": no new plan." ,
+.BI "WARN Search finished at " time ": no new plan, with warnings (see Flow)." ,
+.BI "OK Search ended " time ": data is recent, not downloaded again. No new plan."
+(the fetcher had nothing due),
+.B "WARN Nothing downloaded: it failed earlier. Retries wait up to a day."
+(the fetcher waits to retry a source that failed; the screen does not
+compute when),
+.BI "WARN Search ended " time ": the planning step did not run. See Flow."
+(only for a search asked for from this screen, or one a timer started
+that was chosen here while it went on, when no unit was seen active
+for 2 minutes and the planner's unit did not end after the search
+began, for example when systemd skipped it; a timer's search that
+nobody chose here does not show it),
+.BI "WARN Search ended " time ": no download, name not found. Check the DNS."
+and
+.BI "WARN Search ended " time ": no download, no connection. Check the network."
+(only when every source failed for that reason; when one source was
+fetched, or failed for another reason, the result is the one below),
+.BI "WARN Search finished at " time " with older data: the download failed." ,
+.BI "STOP Search stopped at " time ": reading the data failed. See Flow."
+and
+.BI "STOP Search stopped at " time ": the planner failed. See Flow."
 .IP
 The full screen's frame, pane titles, headings, fixed sentences, help,
 lines of keys and Recent events are in the display language; in this
@@ -5558,11 +5662,38 @@ the panes; Up, Down, PgUp, PgDn, Home and End (also
 and
 .BR G )
 move in the pane; Enter opens the procedure chosen in Waiting for
-approval or in Apply and rollback;
+approval or in Apply and rollback, and on Server or Flow opens the
+Details page (see
+.B Details
+in the Menu, below);
 .B m
 opens the Menu;
 .B ?
 shows the help.
+The help starts with the line
+.B "pezate \-\-version"
+prints and
+.BR "The commands and where to find them are at the end (End or G)." ,
+and ends with
+.BR "Commands, and where they are on this screen:" ,
+then every command, one to a line, with where it is: such as
+.BR "pezate status   Menu: Details" ,
+.BR "pezate show <id>   a on an open plan; Menu: Read in full" ,
+.B "pezate approve <id>   a on an open plan, then y"
+and
+.BR "pezate setup   Not here: leave this screen and type it" ;
+when the screen does not offer the commands, every command but
+.BR "pezate status" ,
+.BR "pezate list" ,
+.B "pezate \-\-version"
+and
+.B "pezate help"
+says
+.BR "Not here: leave this screen and type it" .
+Under the list are
+.B "For scripts, \-\-json is for the command line only."
+and
+.BR "All commands: pezate help (or man pezate)" .
 Among its lines are how an approval goes on (read to the end,
 .BR a ,
 then
@@ -6029,6 +6160,44 @@ Then, under
 .BR "This server" :
 .RS
 .IP
+.B Details
+(also before a good read and when the screen does not offer the
+commands; Enter on Server or Flow opens it too) shows, under the title
+.BR Details ,
+what
+.B "pezate status"
+prints, with the warnings first, from the last read and the files
+named above: no new request to the executor, no
+.BR sudo .
+Its first line, which stays in view, is
+.BI "Read at " time ". Press r to read it again."
+Then come
+.BI "Warnings now: " n
+and either
+.B "No warnings."
+or one line for each warning now, the executor's
+.RB ( STOP
+first, then
+.BR WARN ,
+but
+.BR openat2_fallback ),
+then the collector's, the planner's (but the two notes) and the
+notifier's, each
+.BR WARN ,
+with its words in the display language and its code in brackets, as in
+.BR "WARN Data from a source is old (feed_stale)" ,
+then an empty line,
+.B "Below is the same text as pezate status."
+and that text, in English.
+The page does not change with the reads of the panes: only
+.B r
+reads again (at most once a second) and makes it again, in the same
+place.
+Its keys are
+.BR "q Back  Up Down PgUp PgDn Move  r Read again  ? Help" ;
+.BR q ,
+Esc or Backspace goes back.
+.IP
 .B "Pause new plans"
 (when the executor was read and is not paused).
 The terminal is given back and
@@ -6065,15 +6234,32 @@ where Enter opens the one chosen.
 .IP
 .B "Look for updates now"
 (it only brings forward what the timers do).
-The terminal is given back and
+While a search for updates goes on (the fetcher's, the collector's or
+the planner's unit is active, whoever started it), the entry is
+.BR "Look for updates now (running)" ,
+and choosing it asks nothing and sends nothing: the units are read
+again when it is chosen, and a page with the title
+.B "Look for updates now"
+says
+.BI "Already looking for updates, since " time ". Nothing new was started."
+and
+.BR "Progress and the result appear at the top of the dashboard." ;
+Enter,
+.BR q ,
+Esc or Backspace goes back.
+Otherwise the terminal is given back and
 .B "Look for updates now? pezate downloads the security data and scans this server in the background. [y/N]"
 is printed.
-On a yes it sends what
+After a yes the units are read once more, and when a search began in
+the meantime the same two lines are printed and nothing is sent.
+Otherwise it sends what
 .B "pezate check"
 sends, once, and prints
-.B "Started. The download and the scan run in the background; a new plan, if any, appears here by itself."
-and the text of
-.BR "pezate check" ,
+.BR "Started. Progress and the result appear at the top of the dashboard." ,
+.B "You can keep using the dashboard or close it."
+and the waiting line of
+.B "pezate check"
+.RB ( "This usually takes a few minutes." ...),
 or, when the executor refuses it with
 .BR check_rate_limited ,
 .B "Not started: this runs at most once in 10 minutes. Try again later."
@@ -6220,6 +6406,31 @@ or
 .IP
 The Menu ends with the line
 .BR "To change the settings, leave this screen and type: pezate setup" .
+Under it is a line of
+.B \-
+across the page, with the command the chosen entry stands for near its
+right end (such as
+.B "pezate check"
+for
+.BR "Look for updates now" ),
+and under that line the entry's description, one to three rows in the
+display language; for
+.B "Look for updates now"
+they are
+.BR "Downloads the security data and looks for updates now." ,
+.B "It runs in the background. You are asked for y first."
+and
+.BR "Progress and the result appear at the top of the dashboard." .
+The line has no command for an entry that stands for none (such as
+.B "Plans prepared for you to run"
+and the
+.B Reject
+of a hand\-off), or when the command does not fit.
+When the rows do not all fit on the page, only the line and the first
+row are shown (the first two for
+.BR "Check the audit log" ,
+whose second row says what the check cannot prove), and when those do
+not fit either, nothing: the entries are not pushed out.
 On a page the Menu opened,
 .BR q ,
 Esc or Backspace goes back to the Menu.
