@@ -1,0 +1,78 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_rw_verify": {
+      "paths_present": [
+        "rw:before:nrestarts-form=digits",
+        "rw:before:invocation-form=hex32",
+        "rw:before:dbus-nrestarts-type=u",
+        "rw:before:dbus-invocation-type=ay",
+        "rw:before:dbus-invocation-bytes=16",
+        "rw:after:nrestarts-form=digits",
+        "rw:after:invocation-form=hex32",
+        "rw:after:dbus-nrestarts-type=u",
+        "rw:after:dbus-invocation-type=ay",
+        "rw:after:dbus-invocation-bytes=16",
+        "rw:restarted-by-itself=2",
+        "rw:invocation-changed=yes"
+      ],
+      "state": "verifying"
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_rw_marks": {
+      "state": "done",
+      "paths_present": [
+        "rw:status-one:unit_restarted_during_watch=1",
+        "rw:status-one:unit_restarted_during_watch:text=unit_scenario-rwloop.service_restarted_by_itself_2_times_during_the_watch_after_applying_(the_check_fails_at_3)",
+        "rw:status-one:unit_restart_loop=0",
+        "rw:status-one:unit_restarted_outside_during_watch=0",
+        "rw:status-one:restart_count_not_watched=0",
+        "rw:status-one:restart_count_partial=0",
+        "rw:status-all:unit_restarted_during_watch=1",
+        "rw:status-all:unit_restarted_during_watch:text=unit_scenario-rwloop.service_restarted_by_itself_2_times_during_the_watch_after_applying_(the_check_fails_at_3)",
+        "rw:status-all:unit_restart_loop=0",
+        "rw:status-all:unit_restarted_outside_during_watch=0",
+        "rw:status-all:restart_count_not_watched=0",
+        "rw:status-all:restart_count_partial=0",
+        "rw:json:restart_watch:fail_at=3",
+        "rw:json:restart_watch:watched=1",
+        "rw:json:restart_watch:more=0",
+        "rw:json:restart_watch:not_watched=null",
+        "rw:json:restart_watch:outside_partial=false",
+        "rw:json:unit=scenario-rwloop.service:2:false:false",
+        "rw:audit:unit_restarts_seen-events=1",
+        "rw:audit:unit_restarts_seen:fail_at=3",
+        "rw:audit:unit_restarts_seen:unit=scenario-rwloop.service:2",
+        "rw:audit:unit_restarts_seen:watched=1"
+      ],
+      "paths_absent": [
+        "rw:audit:check_code=*"
+      ]
+    }
+  },
+  "approve_screen_contains": [
+    "no unit touched by the plan restarting by itself 3 or more times."
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "second_check_due",
+    "unit_restarts_seen[fail_at=3,watched=1]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

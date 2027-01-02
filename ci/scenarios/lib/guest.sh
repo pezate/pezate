@@ -102,6 +102,12 @@
 #   then 2 plans (lib/auditor_limit_guest.sh)
 #   of-setup (k53) after prepare, of-verify after approve: pezate's own
 #   fetcher fails while the plan is verifying (lib/own_fetch_guest.sh)
+#   fn-setup (u80, u81, u82, k80, u87) after prepare, fn-verify after approve,
+#   fn-marks last: failed units compared by name as well as by count
+#   (lib/failed_names_guest.sh)
+#   rw-verify (u83 to u86) after approve, rw-marks last: a unit
+#   the plan touched restarts by itself during the watch after applying
+#   (lib/restart_watch_guest.sh)
 #   tdir-remove (s91) after approve, tdir-after after run, with
 #   BEFORE_REBOOT=tombstone-check (lib/tombstone_dir_guest.sh)
 #   ls-setup (s96) after prepare, ls-low after it, ls-refused after plan,
@@ -16543,6 +16549,10 @@ print("kept-json:approval-id=" + ("hex32" if isinstance(a, str) and re.fullmatch
 # The auditor keeps up with a burst up to the pending limit (k51).
 . "$LIB/auditor_limit_guest.sh"
 . "$LIB/own_fetch_guest.sh"
+# Failed units compared by name as well as by count (u80, u81, u82, k80, u87).
+. "$LIB/failed_names_guest.sh"
+# A touched unit restarting by itself during the watch (u83 to u86).
+. "$LIB/restart_watch_guest.sh"
 # What the Last fetch line of pezate status says after a fetcher run
 # that tried nothing (f83).
 . "$LIB/fetch_nothing_due_guest.sh"
@@ -16792,6 +16802,11 @@ case $phase in
     aud-limit-burst) phase_aud_limit_051 ;;
     of-setup) phase_of_setup ;;
     of-verify) phase_of_verify ;;
+    fn-setup) phase_fn_setup ;;
+    fn-verify) phase_fn_verify ;;
+    fn-marks) phase_fn_marks ;;
+    rw-verify) phase_rw_verify ;;
+    rw-marks) phase_rw_marks ;;
     ls-setup) phase_ls_setup ;;
     ls-low) phase_ls_low ;;
     ls-refused) phase_ls_refused ;;

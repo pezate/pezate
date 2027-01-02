@@ -1,0 +1,70 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_fn_setup": {
+      "paths_present": [
+        "fn:failed=scenario-fnold.service",
+        "fn:failed-count=1"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_fn_marks": {
+      "state": "done",
+      "paths_present": [
+        "fn:status-one:newly=none-line",
+        "fn:status-all:newly=none-line",
+        "fn:json:failed_units_new=null",
+        "fn:audit:failed_units_new-events=0",
+        "fn:audit:failed_units_excused-events=0",
+        "fn:audit:snapshot:baseline_failed_units=1",
+        "fn:status-one:compared=none-line",
+        "fn:status-all:compared=none-line",
+        "fn:json:failed_units_notice=null",
+        "fn:audit:failed_units_names_notice-events=0",
+        "fn:audit:snapshot:baseline_failed_names=1",
+        "fn:audit:snapshot:baseline_failed_names_truncated=absent",
+        "fn:state:baseline-failed-names=scenario-fnold.service",
+        "fn:state:baseline-protection-level=PL1",
+        "fn:failed=scenario-fnold.service",
+        "fn:failed-count=1",
+        "fn:status-one:again=none-line",
+        "fn:status-all:again=none-line",
+        "fn:json:failed_units_again=null"
+      ]
+    },
+    "after_fn_verify": {
+      "paths_present": [
+        "fn:failed=scenario-fnold.service",
+        "fn:failed-count=1"
+      ]
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "second_check_due",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolling_back]",
+    "failed_units_new",
+    "failed_units_excused",
+    "failed_units_names_notice"
+  ],
+  "audit_chains": true,
+  "approve_screen_contains": [
+    "no unit newly failed"
+  ],
+  "approve_screen_absent": [
+    "failed-unit count not increased"
+  ]
+}

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit for a disposable test VM: a oneshot that exits 1, so it
+# ends failed (systemd.service(5)). No Restart=.
+[Unit]
+Description=synthetic oneshot for pezate scenario tests (fnnew)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'exit 1'

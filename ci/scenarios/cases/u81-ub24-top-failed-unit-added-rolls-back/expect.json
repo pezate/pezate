@@ -1,0 +1,88 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_fn_setup": {
+      "paths_present": [
+        "fn:failed=scenario-fnold.service",
+        "fn:failed-count=1"
+      ]
+    },
+    "after_fn_verify": {
+      "paths_present": [
+        "fn:failed=scenario-fnnew.service",
+        "fn:failed-count=2",
+        "fn:failed=scenario-fnold.service"
+      ],
+      "paths_absent": []
+    },
+    "after_run": {
+      "state": "awaiting_reboot",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_reboot": {
+      "state": "rolled_back",
+      "packages": {
+        "scenario-synth-a": "@FROM"
+      }
+    },
+    "after_fn_marks": {
+      "state": "rolled_back",
+      "paths_present": [
+        "fn:status-one:newly=scenario-fnnew.service",
+        "fn:status-all:newly=scenario-fnnew.service",
+        "fn:status-one:compared=none-line",
+        "fn:status-all:compared=none-line",
+        "fn:json:failed_units_new:units=scenario-fnnew.service",
+        "fn:json:failed_units_new:total=1",
+        "fn:json:failed_units_new:notice=null",
+        "fn:json:failed_units_notice=null",
+        "fn:audit:failed_units_new-events=1",
+        "fn:audit:failed_units_new:check=failed_units_increased",
+        "fn:audit:failed_units_new:failed_new=scenario-fnnew.service",
+        "fn:audit:failed_units_new:failed_new_total=1",
+        "fn:audit:failed_units_new:failed_before=1",
+        "fn:audit:failed_units_new:failed_now=2",
+        "fn:audit:failed_units_names_notice-events=0",
+        "fn:audit:failed_units_excused-events=0",
+        "fn:audit:snapshot:baseline_failed_units=1",
+        "fn:audit:snapshot:baseline_failed_names=1",
+        "fn:audit:snapshot:baseline_failed_names_truncated=absent",
+        "fn:state:baseline-failed-names=scenario-fnold.service",
+        "fn:state:baseline-protection-level=PL1"
+      ],
+      "paths_absent": [
+        "fn:audit:failed_units_new:notice=*"
+      ]
+    }
+  },
+  "approve_screen_contains": [
+    "no unit newly failed"
+  ],
+  "approve_screen_absent": [
+    "failed-unit count not increased"
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "second_check_due",
+    "failed_units_new[check=failed_units_increased,failed_new_total=1,failed_before=1,failed_now=2]",
+    "state_changed[from=verifying,to=rolling_back,failure=second_check_failed,check_code=failed_units_increased]",
+    "rollback_result[code=rolled_back]",
+    "state_changed[to=awaiting_reboot]",
+    "state_changed[to=rolled_back]"
+  ],
+  "audit_absent": [
+    "state_changed[from=running,to=rolling_back]",
+    "state_changed[from=verifying,to=done]",
+    "state_changed[to=needs_attention]",
+    "failed_units_excused",
+    "failed_units_names_notice"
+  ],
+  "audit_chains": true
+}

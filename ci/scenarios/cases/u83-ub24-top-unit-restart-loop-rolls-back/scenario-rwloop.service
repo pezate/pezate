@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The pezate Authors
+# Test-only unit for a disposable test VM (lib/restart_watch_guest.sh).
+# Restart=always with no start limit (systemd.service(5),
+# systemd.unit(5)): each second it reads /run/scenario-rwloop.left and,
+# while that holds a number above 0, writes the number less one and
+# exits 1, so systemd starts it again. "$$" is a literal "$".
+[Unit]
+Description=synthetic service for pezate scenario tests (rwloop)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=2
+ExecStart=/bin/sh -c 'f=/run/scenario-rwloop.left; while :; do n=$$(cat $$f 2>/dev/null || echo 0); case $$n in [1-9] | [1-9][0-9]) echo $$((n - 1)) > $$f; exit 1 ;; esac; sleep 1; done'

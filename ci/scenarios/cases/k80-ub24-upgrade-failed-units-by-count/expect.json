@@ -1,0 +1,61 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_fn_setup": {
+      "paths_present": [
+        "fn:failed=scenario-fnold.service",
+        "fn:failed-count=1"
+      ]
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_fn_marks": {
+      "state": "done",
+      "paths_present": [
+        "fn:status-one:newly=none-line",
+        "fn:status-all:newly=none-line",
+        "fn:json:failed_units_new=null",
+        "fn:audit:failed_units_new-events=0",
+        "fn:audit:failed_units_excused-events=0",
+        "fn:audit:snapshot:baseline_failed_units=1",
+        "fn:status-one:compared=by_count_only,_not_by_name__a_unit_that_recovered_can_hide_another_that_newly_failed_(failed_units_names_unavailable)",
+        "fn:status-all:compared=by_count_only,_not_by_name__a_unit_that_recovered_can_hide_another_that_newly_failed_(failed_units_names_unavailable)",
+        "fn:json:failed_units_notice=failed_units_names_unavailable",
+        "fn:audit:failed_units_names_notice-events=1",
+        "fn:audit:failed_units_names_notice:check=failed_units_increased",
+        "fn:audit:failed_units_names_notice:notice=failed_units_names_unavailable",
+        "fn:audit:failed_units_names_notice:failed_before=1",
+        "fn:audit:failed_units_names_notice:failed_now=1",
+        "fn:audit:snapshot:baseline_failed_names=absent",
+        "fn:state:baseline-failed-names=absent",
+        "fn:state:baseline-protection-level=absent",
+        "fn:failed=scenario-fnold.service",
+        "fn:failed-count=1"
+      ]
+    },
+    "after_restart": {
+      "state": "verifying"
+    }
+  },
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "second_check_due",
+    "failed_units_names_notice[notice=failed_units_names_unavailable,failed_before=1,failed_now=1]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolling_back]",
+    "failed_units_new",
+    "failed_units_excused"
+  ],
+  "audit_chains": true
+}

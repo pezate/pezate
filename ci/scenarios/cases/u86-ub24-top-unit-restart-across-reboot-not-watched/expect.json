@@ -1,0 +1,80 @@
+{
+  "schema": "pezate-scenario-expect/1",
+  "phases": {
+    "after_rw_verify": {
+      "paths_present": [
+        "rw:before:nrestarts-form=digits",
+        "rw:before:invocation-form=hex32",
+        "rw:before:dbus-nrestarts-type=u",
+        "rw:before:dbus-invocation-type=ay",
+        "rw:before:dbus-invocation-bytes=16",
+        "rw:after:nrestarts-form=digits",
+        "rw:after:invocation-form=hex32",
+        "rw:after:dbus-nrestarts-type=u",
+        "rw:after:dbus-invocation-type=ay",
+        "rw:after:dbus-invocation-bytes=16",
+        "rw:restarted-by-itself=3",
+        "rw:invocation-changed=yes"
+      ],
+      "state": "verifying"
+    },
+    "after_reboot": {
+      "state": "verifying"
+    },
+    "after_run": {
+      "state": "done",
+      "packages": {
+        "scenario-synth-a": "@TO"
+      }
+    },
+    "after_rw_marks": {
+      "state": "done",
+      "paths_present": [
+        "rw:status-one:restart_count_not_watched=1",
+        "rw:status-one:restart_count_not_watched:text=the_restart_count_was_not_watched:_the_host_rebooted_during_the_watch,_or_its_boot_id_could_not_be_read",
+        "rw:status-one:unit_restart_loop=0",
+        "rw:status-one:unit_restarted_during_watch=0",
+        "rw:status-one:unit_restarted_outside_during_watch=0",
+        "rw:status-one:restart_count_partial=0",
+        "rw:status-all:restart_count_not_watched=1",
+        "rw:status-all:restart_count_not_watched:text=the_restart_count_was_not_watched:_the_host_rebooted_during_the_watch,_or_its_boot_id_could_not_be_read",
+        "rw:status-all:unit_restart_loop=0",
+        "rw:status-all:unit_restarted_during_watch=0",
+        "rw:status-all:unit_restarted_outside_during_watch=0",
+        "rw:status-all:restart_count_partial=0",
+        "rw:json:restart_watch:fail_at=3",
+        "rw:json:restart_watch:watched=1",
+        "rw:json:restart_watch:more=0",
+        "rw:json:restart_watch:not_watched=rebooted",
+        "rw:json:restart_watch:outside_partial=false",
+        "rw:audit:unit_restarts_seen-events=1",
+        "rw:audit:unit_restarts_seen:not_watched=rebooted"
+      ],
+      "paths_absent": [
+        "rw:json:unit=*",
+        "rw:audit:check_code=*",
+        "rw:audit:unit_restarts_seen:unit=*"
+      ]
+    }
+  },
+  "approve_screen_contains": [
+    "no unit touched by the plan restarting by itself 3 or more times."
+  ],
+  "audit_in_order": [
+    "plan_accepted",
+    "state_changed[to=approved]",
+    "step_started",
+    "snapshot_recorded",
+    "package_apply_result[code=ok]",
+    "state_changed[from=running,to=verifying]",
+    "second_check_due",
+    "unit_restarts_seen[not_watched=rebooted]",
+    "state_changed[from=verifying,to=done]"
+  ],
+  "audit_absent": [
+    "state_changed[to=rolling_back]",
+    "state_changed[to=needs_attention]",
+    "rollback_result"
+  ],
+  "audit_chains": true
+}

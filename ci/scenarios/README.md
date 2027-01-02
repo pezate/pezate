@@ -5153,6 +5153,75 @@ stays for a time limit after the connection), so the unit shows
 |---|---|
 | `k53-ub24-own-fetch-fails-in-verify` | The fetch ends `failed` (`Result=exit-code`, `ExecMainStatus=193`) before the second check is due and `pezate-fetch.service` is the new failed unit; the second check fails with `check_code` `failed_units_increased` and the plan rolls back (`awaiting_reboot`, then `rolled_back` after the reboot) |
 
+### Failed units compared by name (u80, u81, u82, k80, u87)
+
+The default check `failed_units_increased` compares the failed units by
+name as well as by count: the baseline keeps the names of the units
+that are `failed` (sorted, at most 256), and a look fails the check when
+more units are failed than at the baseline, or when a unit is failed
+whose name was not failed then. `lib/failed_names_guest.sh` (with
+`lib/failed_names_marks.py`) drives it with the case's own oneshot test
+units (`SCENARIO_UNITS`; each exits 1, so it ends `failed` when
+started): `fn-setup` (after `prepare`) starts the units of
+`FN_FAIL_BEFORE` and waits until they are `failed`, so the baseline has
+them; `fn-verify` (after `approve`) waits until the plan is
+`verifying`, then runs `systemctl reset-failed` on the units of
+`FN_RECOVER` and starts those of `FN_NEWFAIL`, and starts those of
+`FN_REFAIL` (failed at the baseline) once more until they are `failed`
+in a new run (another `InvocationID`), well before the second check is
+due; `fn-marks` (last) records `pezate status` (the
+`Newly failed units:`, `Failed units compared:` and
+`Warning: unit_failed_again:` lines, the plan's `failed_units_new`,
+`failed_units_notice` and `failed_units_again` in the JSON), the audit
+events `failed_units_new`, `failed_units_names_notice` and
+`failed_units_excused` with their fields, the `baseline_failed_*`
+counts of `snapshot_recorded`, and the names and level the executor's
+state keeps for the plan's baseline. The markers are listed at the top
+of the library. These hosts declare Protect-1, so a list of names that
+is cut at its limit is compared as far as it goes; the stricter rule of
+Protect-2 and above is covered by the unit tests of pezate-exec.
+
+| case | expected now |
+|---|---|
+| `u80-ub24-top-failed-unit-swapped-rolls-back` | `scenario-fnold.service` failed at the baseline recovers and `scenario-fnnew.service` newly fails while verifying: the count stays 1, the second check fails with `check_code` `failed_units_increased` by name, after `failed_units_new` (`failed_new` fnnew, total 1, 1 before and now), and the plan rolls back (`awaiting_reboot`, `rolled_back` after the reboot). `pezate status` prints `Newly failed units: scenario-fnnew.service`; the approval screen says `no unit newly failed` |
+| `u81-ub24-top-failed-unit-added-rolls-back` | as u80, but fnold stays failed: 1 before, 2 now, `failed_new` fnnew; rolled back |
+| `u82-ub24-top-failed-units-same-done` | only fnold stays failed, in the same run: `done`, no `failed_units_new`, `failed_units_names_notice` or `failed_units_excused`, no `failed_units_again`, and none of the three status lines |
+| `u87-ub24-top-failed-unit-failed-again-noted-done` | as u82, but fnold is started once more while verifying and fails again in a new run: a notice only, `done` as in u82; `pezate status` prints `Warning: unit_failed_again: scenario-fnold.service (failed before the apply too, and failed again in another run; not a failure of the check)` and the JSON `failed_units_again` has the unit, total 1 |
+| `k80-ub24-upgrade-failed-units-by-count` | the plan is run up to `verifying` by an older pezate whose baseline keeps no names (`--old-dist`), then pezate is upgraded and the executor restarted: the names are not filled in from a later look (none counted in `snapshot_recorded`; the baseline in the executor's state keeps neither names nor a level), the counts alone are compared, and the plan ends `done` after one `failed_units_names_notice` (`failed_units_names_unavailable`, 1 before and now); `pezate status` prints `Failed units compared: by count only, not by name; a unit that recovered can hide another that newly failed (failed_units_names_unavailable)` |
+
+### A touched unit restarting by itself during the watch (u83, u84, u85, u86)
+
+The watch after applying counts how often each service the plan touched
+restarts by itself between the first and the second health check: the
+executor keeps an anchor with the `NRestarts` and `InvocationID` of
+those services when the steps and the first check passed, and at the
+second check a unit that restarted by itself as often as the limit
+fails it with `unit_restart_loop` (3 times on a host declared PL0 or
+PL1, once on any other; the stricter of the level when the watch began
+and the level now). A wait across a reboot is not counted (the counters
+start again at every boot) and is never filled in later.
+`lib/restart_watch_guest.sh` (with `lib/restart_watch_marks.py`) drives
+it with the case's own service `scenario-rwloop.service`
+(`SCENARIO_UNITS`, started in `prepare`, restarted by the plan's unit
+step; `Restart=always`, no start limit): `rw-verify` (after `approve`)
+waits until the plan is `verifying`, optionally sets the level of
+`RW_LEVEL_NOW` and restarts the executor, then makes the unit exit 1
+`RW_CRASHES` times, waits until `NRestarts` went up by that
+many and the unit is active again, well before the second check is due,
+and with `RW_REBOOT=yes` reboots the test VM while the plan waits;
+`rw-marks` (last) records the `pezate status` lines of the watch, the
+plan's `restart_watch` in the JSON and the audit event
+`unit_restarts_seen`. `rw-verify` also records what `systemctl show`
+and `busctl get-property` say of the unit's `NRestarts` and
+`InvocationID`. The markers are listed at the top of the library.
+
+| case | expected now |
+|---|---|
+| `u83-ub24-top-unit-restart-loop-rolls-back` | the unit exits 1 three times while verifying (`NRestarts` 0 to 3, a new `InvocationID`; `systemctl show` gives digits and 32 lowercase hex digits, D-Bus types `u` and `ay` of 16 bytes); on the PL1 host the second check fails with `check_code` `unit_restart_loop` after `unit_restarts_seen` (`fail_at` 3, 1 unit watched, the unit with count 3), and the plan rolls back (`awaiting_reboot`, `rolled_back` after the reboot). `pezate status` prints `Check failed: unit_restart_loop: unit scenario-rwloop.service restarted by itself 3 times during the watch after applying (the check fails at 3)`; the JSON `restart_watch` lists the unit; the approval screen says `no unit touched by the plan restarting by itself 3 or more times.` (the number from the executor's answer) |
+| `u84-ub24-top-unit-restarts-twice-done` | as u83, but the unit exits 1 twice: below the limit of 3, the plan is `done`; `unit_restarts_seen` (`fail_at` 3, count 2) and `Warning: unit_restarted_during_watch` in `pezate status` still report it |
+| `u85-ub24-top-unit-restart-level-raised-rolls-back` | as u83, but while verifying the level is set to PL2 and the executor restarted, then the unit exits 1 once: the stricter level decides (`fail_at` 1), the second check fails with `unit_restart_loop` and the plan rolls back |
+| `u86-ub24-top-unit-restart-across-reboot-not-watched` | as u83 (three restarts), but the test VM reboots while the plan is verifying: the restarts are not counted, the plan is `done` with `restart_watch` `not_watched` `rebooted`, `unit_restarts_seen` (`not_watched` `rebooted`, no unit) and `Warning: restart_count_not_watched` in `pezate status` |
+
 ### The executor's audit log low on free space (s96)
 
 `lib/log_space_guest.sh` (with `lib/log_space_marks.py`) checks what
