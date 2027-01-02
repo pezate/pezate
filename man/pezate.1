@@ -3472,14 +3472,35 @@ means the unit's state is
 .BR failed :
 it stopped, but stopping it ended with an error (often an exit status
 other than 0).
-After the steps the executor also compares systemd's count of failed
-units with its count before anything changed, and rolls the procedure
-back with
+After the steps the executor also compares the failed units with those
+before anything changed, and rolls the procedure back with
 .B \%failed_units_increased
-when there are more.
+when systemd's count of failed units is higher, or when a unit is
+.B failed
+now whose name was not failed then, even when as many others
+recovered.
+Names are compared byte for byte, as systemd lists them.
+Before anything changed the executor keeps at most 256 names of failed
+units; when more units are failed, or a name is not a unit name with its
+type, that list is not complete.
+A procedure saved before the upgrade to this version kept no names; it
+compares the counts only, at every level, until that procedure ends.
+At Protect\-2 and above, and when the level is not declared or invalid,
+a count alone is not enough; the stricter of the level kept before
+anything changed and the level at the check decides.
+There, when the list before anything changed is not complete, the
+procedure stops before its restore point is taken and becomes
+.B invalid
+with
+.BR \%failed_units_not_listable ,
+and nothing is changed; a look whose list is cut at its limit, or that
+gets no list, fails the check.
+At Protect\-0 and Protect\-1 the counts and the names read are
+compared, with a notice (see below).
 This default check runs before the procedure's own checks: when it
 rolls the procedure back, the procedure's checks are not run.
-A unit the procedure stops on purpose is not counted there when all of
+A unit the procedure stops on purpose is not counted there, and its
+name is not compared, when all of
 these hold: the procedure's last unit step for it is
 .BR stop ,
 one of its
@@ -3516,7 +3537,8 @@ It is written, and the units stay marked, even when the health check
 then fails on another default check.
 pezate's own hourly fetch,
 .BR pezate-fetch.service ,
-is not counted when all of these hold: it failed only
+is not counted, and its name is not compared, when all of these hold:
+it failed only
 because no source could be reached (exit status 193); it had not failed
 before the plan started; the server uses deb packages; the plan does
 not change pezate or a package used for name resolution, TLS or the
@@ -3552,6 +3574,85 @@ shown by
 so that the failed fetch is not seen only in the audit log.
 The mark is a notice only: it changes no verdict, and a later check that
 reads the unit as not failed does not remove it.
+.IP
+When this check fails, the executor writes
+.B \%failed_units_new
+to its audit log, once per health check, after its last look and before
+the rollback, with
+.BR plan_hash ,
+.B check
+.RB ( \%failed_units_increased ),
+.B failed_new
+(the newly failed units by name, sorted, at most 16; empty when the
+check failed by count alone),
+.B failed_new_total
+(how many there are),
+.BR failed_before ,
+.B failed_now
+and, when not every name was compared,
+.B notice
+.RB ( \%failed_units_names_unavailable :
+only the counts were compared;
+.BR \%failed_units_names_truncated :
+more units had failed than were listed).
+.B status
+prints, under the procedure's line in the list and in
+.BI "status " plan_id\fR,
+the line
+.RS
+.IP \(bu 2
+\fBNewly failed units: \fIunit\fB ...\fR
+.RE
+.IP
+with each name escaped as other identifiers are, at most 16, then
+.BI "and " n " more"
+for those not listed;
+.B none
+when the check failed by count alone, or
+.B unknown
+when only the counts were compared; then the notice in parentheses.
+With
+.BR \-\-json ,
+each plan has
+.BR failed_units_new :
+an object with
+.B units
+(the names),
+.B total
+and
+.B notice
+(one of the two words, or null); null when the check did not fail, and
+from an older executor.
+.IP
+When this check passes without comparing every name, the executor writes
+.B \%failed_units_names_notice
+to its audit log, once per health check, after its last look, with
+.BR plan_hash ,
+.B check
+.RB ( \%failed_units_increased ),
+.BR notice ,
+.B failed_before
+and
+.B failed_now
+(never the names), and
+.B status
+prints, in the same places, one of:
+.RS
+.IP \(bu 2
+\fBFailed units compared: by count only, not by name; a unit that recovered can hide another that newly failed (failed_units_names_unavailable)\fR
+.IP \(bu 2
+\fBFailed units compared: by count, and by name only for the units listed; more units had failed than were listed (failed_units_names_truncated)\fR
+.RE
+.IP
+With
+.BR \-\-json ,
+each plan has
+.B failed_units_notice
+(that word), or null otherwise, from an older executor, and when the
+check failed, as
+.B failed_units_new
+carries the notice then.
+.IP
 .B unit_masked
 means the unit is masked, which a procedure does not do: a change made
 outside it.
@@ -8151,6 +8252,13 @@ Either way the profile and its code are kept as
 .B healthcheck_before
 (see
 .BR status ).
+At Protect\-2 and above, and when the level is not declared or invalid,
+a procedure also becomes invalid before anything changes with
+.B failed_units_not_listable
+when the executor cannot read a complete list of the failed units' names
+(see
+.BR status );
+nothing is changed.
 .B approval_does_not_match
 refuses an approval whose record does not name the auditor's result as
 the executor stored it; with the same code, an approved procedure
