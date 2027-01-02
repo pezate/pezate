@@ -16,8 +16,15 @@
 //! /usr/bin/sudo -k -- /usr/libexec/pezate/pezate-setup-root <lang>
 //! ```
 //!
-//! with an empty environment except a checked `TERM`. It talks to no AI,
-//! uses no network, reads no key and does not read the configuration.
+//! In a locale that is not UTF-8
+//! ([`crate::language::Locale::not_utf8`]) the menu names are ASCII
+//! ([`LANG_NAMES_ASCII`]) and this
+//! command's lines after it are English ([`screens_lang`]); the chosen
+//! language is still written and passed on.
+//!
+//! The exec is done with an empty environment except a checked `TERM`.
+//! It talks to no AI, uses no network, reads no key and does not read
+//! the configuration.
 //! Run as root (a root shell, or `sudo pezate`), it executes the same
 //! root launcher directly, without sudo.
 //!
@@ -66,6 +73,19 @@ pub const LANG_NAMES: &[&str] = &[
     "Spanish (Espa\u{f1}ol)",
     "Japanese (\u{65e5}\u{672c}\u{8a9e})",
     "Korean (\u{d55c}\u{ad6d}\u{c5b4})",
+    "Other",
+];
+/// [`LANG_NAMES`] in ASCII only, for a locale that is not UTF-8
+/// ([`crate::language::Locale::not_utf8`]): the English name, then the
+/// value in brackets. Same order and numbers.
+pub const LANG_NAMES_ASCII: &[&str] = &[
+    "English",
+    "Chinese (zh)",
+    "French (fr)",
+    "German (de)",
+    "Spanish (es)",
+    "Japanese (ja)",
+    "Korean (ko)",
     "Other",
 ];
 /// How many answers the language menu takes before it stops.
@@ -188,35 +208,63 @@ pub fn already_done_line_in(lang: Lang) -> &'static str {
 /// the code; then prints [`ALREADY_DONE_LINE`] in the chosen language on
 /// `out`. When no language is chosen, nothing is saved and the line is
 /// English. The caller exits with [`EXIT_SETUP_ALREADY_DONE`] either
-/// way, as `pezate setup` with the done mark always does.
+/// way, as `pezate setup` with the done mark always does. In a locale
+/// that is not UTF-8 (`not_utf8`) the menu is ASCII
+/// ([`choose_language_in`]) and the lines after it are English
+/// ([`screens_lang`]); the chosen language is still saved.
 pub fn rechoose(
     input: impl BufRead,
     out: &mut impl Write,
     err: &mut impl Write,
+    not_utf8: bool,
     save: impl FnOnce(Lang) -> Result<(), &'static str>,
 ) {
-    let chosen = choose_language(input, out);
-    rechoose_chosen(chosen, out, err, save);
+    let chosen = choose_language_in(input, out, not_utf8);
+    rechoose_chosen(chosen, out, err, not_utf8, save);
 }
 
 /// [`rechoose`] after the language was chosen (`chosen`, `None` when
 /// none was): on the language page ([`language_on_terminal`]) or the
-/// line menu ([`choose_language`]), as the setup itself chooses.
+/// line menu ([`choose_language_in`]), as the setup itself chooses.
 pub fn rechoose_chosen(
     chosen: Option<&'static str>,
     out: &mut impl Write,
     err: &mut impl Write,
+    not_utf8: bool,
     save: impl FnOnce(Lang) -> Result<(), &'static str>,
 ) {
     let Some(tag) = chosen else {
         let _ = writeln!(out, "{ALREADY_DONE_LINE}");
         return;
     };
-    let lang = lang_of(tag);
-    if let Err(code) = save(lang) {
-        let _ = writeln!(err, "{}", not_saved_line_in(lang, code));
+    let shown = screens_lang(tag, not_utf8);
+    if let Err(code) = save(lang_of(tag)) {
+        let _ = writeln!(err, "{}", not_saved_line_in(shown, code));
     }
-    let _ = writeln!(out, "{}", already_done_line_in(lang));
+    let _ = writeln!(out, "{}", already_done_line_in(shown));
+}
+
+/// The first-time setup after the language `tag` was chosen, as a
+/// person: gives the chosen language to `save` (which writes the
+/// language file; the setup goes on when it fails, said on `err`), then
+/// prints the notice on `out`, wrapped to `columns`, in the language of
+/// [`screens_lang`]: English in a locale that is not UTF-8 (`not_utf8`),
+/// whatever was saved. The caller's lines after it use the same.
+pub fn chosen_as_person(
+    tag: &str,
+    not_utf8: bool,
+    columns: Option<usize>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    save: impl FnOnce(Lang) -> Result<(), &'static str>,
+) {
+    let shown = screens_lang(tag, not_utf8);
+    if let Err(code) = save(lang_of(tag)) {
+        let _ = writeln!(err, "{}", not_saved_line_in(shown, code));
+    }
+    for line in notice_lines(shown, columns) {
+        let _ = writeln!(out, "{line}");
+    }
 }
 
 /// The fixed texts the six tables translate under `entry.`, with their
@@ -374,6 +422,28 @@ pub fn decide(typed_setup: bool, mark: Mark, terminal: bool) -> Entry {
     }
 }
 
+/// The names of the language menu: [`LANG_NAMES_ASCII`] when the locale
+/// is not UTF-8 (`not_utf8`), [`LANG_NAMES`] otherwise.
+pub fn lang_names(not_utf8: bool) -> &'static [&'static str] {
+    if not_utf8 {
+        LANG_NAMES_ASCII
+    } else {
+        LANG_NAMES
+    }
+}
+
+/// The language of this run's screens after `tag` (one of [`LANGS`]) was
+/// chosen: English when the locale is not UTF-8 (`not_utf8`), so that
+/// every byte written is ASCII; the chosen language otherwise. What is
+/// saved is always the chosen language.
+pub fn screens_lang(tag: &str, not_utf8: bool) -> Lang {
+    if not_utf8 {
+        Lang::En
+    } else {
+        lang_of(tag)
+    }
+}
+
 /// The language for one answer: `1` to `8`, or an empty answer for 1.
 pub fn parse_language(answer: &str) -> Option<&'static str> {
     let a = answer.trim_matches([' ', '\t', '\r', '\n']);
@@ -389,11 +459,21 @@ pub fn parse_language(answer: &str) -> Option<&'static str> {
 
 /// The language menu: up to [`LANGUAGE_TRIES`] answers. `None` at the end
 /// of input, on a read error, or after that many wrong answers.
-pub fn choose_language(mut input: impl BufRead, out: &mut impl Write) -> Option<&'static str> {
+pub fn choose_language(input: impl BufRead, out: &mut impl Write) -> Option<&'static str> {
+    choose_language_in(input, out, false)
+}
+
+/// [`choose_language`], with the names of [`lang_names`] (ASCII when the
+/// locale is not UTF-8, `not_utf8`).
+pub fn choose_language_in(
+    mut input: impl BufRead,
+    out: &mut impl Write,
+    not_utf8: bool,
+) -> Option<&'static str> {
     // The heading, the paragraph, the menu and the question, an empty
     // line between each.
     let _ = writeln!(out, "== {STEP_LANGUAGE} ==\n\n{LANGUAGE_HEADING}\n");
-    for (i, name) in LANG_NAMES.iter().enumerate() {
+    for (i, name) in lang_names(not_utf8).iter().enumerate() {
         let _ = writeln!(out, "  {}) {name}", i + 1);
     }
     let _ = writeln!(out);
@@ -441,6 +521,15 @@ pub const SETUP_TITLE: &str = "pezate setup";
 /// the person stopped or the terminal ended: no language. In every
 /// case the terminal is back in its modes on return.
 pub fn language_page<D: pezate_term::Device>(dev: D) -> Option<Option<&'static str>> {
+    language_page_in(dev, false)
+}
+
+/// [`language_page`], with the names of [`lang_names`] (ASCII when the
+/// locale is not UTF-8, `not_utf8`).
+pub fn language_page_in<D: pezate_term::Device>(
+    dev: D,
+    not_utf8: bool,
+) -> Option<Option<&'static str>> {
     use pezate_setup_screen::{Block, Choice, Form, Page, Picked};
     let mut form = Form::enter(dev, pezate_i18n::Lang::En, SETUP_TITLE, &[]).ok()?;
     let page = Page {
@@ -448,7 +537,7 @@ pub fn language_page<D: pezate_term::Device>(dev: D) -> Option<Option<&'static s
         body: vec![Block::Own(LANGUAGE_HEADING.to_string())],
         help: LANGUAGE_HELP.to_string(),
     };
-    let choices: Vec<Choice> = LANG_NAMES
+    let choices: Vec<Choice> = lang_names(not_utf8)
         .iter()
         .map(|name| Choice {
             label: (*name).to_string(),
@@ -468,15 +557,16 @@ pub fn language_page<D: pezate_term::Device>(dev: D) -> Option<Option<&'static s
 /// [`language_page`] on the terminal of standard input and output, when
 /// it can show pages: `term` (the value of `TERM`) is one the launcher
 /// passes on ([`term_ok`]) and not `dumb`, and the terminal is at least
-/// 80x24. `None` otherwise: the caller asks in line form.
-pub fn language_on_terminal(term: Option<&str>) -> Option<Option<&'static str>> {
+/// 80x24. `None` otherwise: the caller asks in line form. `not_utf8`:
+/// as [`language_page_in`].
+pub fn language_on_terminal(term: Option<&str>, not_utf8: bool) -> Option<Option<&'static str>> {
     use pezate_term::Device;
     let term = term.filter(|t| term_ok(t));
     let mut dev = pezate_term::Tty::stdio().ok()?;
     if !pezate_term::can_full_screen(term, dev.size()) {
         return None;
     }
-    language_page(dev)
+    language_page_in(dev, not_utf8)
 }
 
 /// `TERM` is passed on only when it is `[A-Za-z0-9._+-]{1,64}` (the root
@@ -653,6 +743,9 @@ mod tests {
     use super::*;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
+
+    /// The start of a line about the locale; the menu shows none.
+    const LOCALE_LINE_GONE: &str = "The locale is not UTF-8";
 
     /// One exec: the program, its arguments, its environment.
     type Call = (PathBuf, Vec<String>, Env);
@@ -1229,9 +1322,11 @@ mod tests {
     /// line menu, and the terminal's modes are not touched.
     #[test]
     fn the_language_page_is_not_used_without_a_terminal() {
-        assert_eq!(language_on_terminal(None), None);
-        assert_eq!(language_on_terminal(Some("dumb")), None);
-        assert_eq!(language_on_terminal(Some("bad term")), None);
+        for not_utf8 in [false, true] {
+            assert_eq!(language_on_terminal(None, not_utf8), None);
+            assert_eq!(language_on_terminal(Some("dumb"), not_utf8), None);
+            assert_eq!(language_on_terminal(Some("bad term"), not_utf8), None);
+        }
     }
 
     /// The three sizes of the acceptance (too narrow, too low, no size):
@@ -1370,7 +1465,7 @@ mod tests {
     fn rechosen(input: &str, result: Result<(), &'static str>) -> (Option<Lang>, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut saved = None;
-        rechoose(input.as_bytes(), &mut out, &mut err, |l| {
+        rechoose(input.as_bytes(), &mut out, &mut err, false, |l| {
             saved = Some(l);
             result
         });
@@ -1430,5 +1525,181 @@ mod tests {
             )
         );
         assert!(out.ends_with(&format!("{}\n", already_done_line_in(Lang::Fr))));
+    }
+
+    /// The locale of `lang` alone (`LANG`; `LC_ALL` and `LC_MESSAGES`
+    /// unset).
+    fn locale_of(lang: Option<&str>) -> crate::language::Locale {
+        crate::language::Locale {
+            lc_all: None,
+            lc_messages: None,
+            lang: lang.map(OsString::from),
+        }
+    }
+
+    /// In a locale that is not UTF-8 the menu has the ASCII names, in the
+    /// same order and numbers, and no line about the locale.
+    #[test]
+    fn the_language_menu_in_a_locale_that_is_not_utf8() {
+        assert!(locale_of(Some("en_US.ISO-8859-1")).not_utf8());
+        let mut out = Vec::new();
+        let got = choose_language_in("6\n".as_bytes(), &mut out, true);
+        assert_eq!(got, Some("ja"));
+        let want = "== Language ==\n\n\
+             pezate first-time setup. Choose a language:\n\n  \
+             1) English\n  2) Chinese (zh)\n  3) French (fr)\n  \
+             4) German (de)\n  5) Spanish (es)\n  6) Japanese (ja)\n  \
+             7) Korean (ko)\n  8) Other\n\n\
+             Language [1-8, Enter for 1]: ";
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text, want);
+        assert!(!text.contains(LOCALE_LINE_GONE));
+        assert_eq!(LANG_NAMES_ASCII.len(), LANG_NAMES.len());
+        for (ascii, own) in LANG_NAMES_ASCII.iter().zip(LANG_NAMES) {
+            assert!(ascii.is_ascii(), "{ascii}");
+            // The same English name first.
+            assert_eq!(ascii.split(" (").next(), own.split(" (").next());
+        }
+    }
+
+    /// With a UTF-8 locale, no locale or C, the menu is exactly as
+    /// before: the own names and no line.
+    #[test]
+    fn the_language_menu_is_unchanged_in_other_locales() {
+        for lang in [Some("ja_JP.UTF-8"), None, Some("C"), Some("POSIX")] {
+            let not_utf8 = locale_of(lang).not_utf8();
+            assert!(!not_utf8, "{lang:?}");
+            let mut out = Vec::new();
+            let got = choose_language_in("6\n".as_bytes(), &mut out, not_utf8);
+            assert_eq!(got, Some("ja"));
+            let (_, before) = menu("6\n");
+            assert_eq!(String::from_utf8(out).unwrap(), before, "{lang:?}");
+            assert!(!before.contains(LOCALE_LINE_GONE));
+            assert_eq!(screens_lang("ja", not_utf8), Lang::Ja);
+        }
+    }
+
+    /// The first-time setup in a temporary home with `LANG` of
+    /// ISO-8859-1: Japanese is chosen and saved as `ja`, and everything
+    /// written up to the exec is ASCII, in English.
+    #[test]
+    fn the_setup_in_a_locale_that_is_not_utf8_saves_and_stays_english() {
+        use crate::language::{read, save_as_person, Places};
+        let d = dir("not-utf8");
+        let home = d.0.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let uid = std::fs::metadata(&home).unwrap().uid();
+        if uid == 0 {
+            // Root has no language file: nothing to try.
+            return;
+        }
+        let passwd = d.0.join("passwd");
+        std::fs::write(
+            &passwd,
+            format!(
+                "root:x:0:0:root:/root:/bin/sh\nperson:x:{uid}:{uid}::{}:/bin/sh\n",
+                home.display()
+            ),
+        )
+        .unwrap();
+        let places = Places {
+            passwd: &passwd,
+            uid,
+            root: uid.wrapping_add(1).max(1),
+        };
+        let not_utf8 = locale_of(Some("en_US.ISO-8859-1")).not_utf8();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let tag = choose_language_in("6\n".as_bytes(), &mut out, not_utf8).unwrap();
+        assert_eq!(tag, "ja");
+        chosen_as_person(tag, not_utf8, Some(80), &mut out, &mut err, |l| {
+            save_as_person(&places, l)
+        });
+        let shown = screens_lang(tag, not_utf8);
+        assert_eq!(shown, Lang::En);
+        let _ = writeln!(err, "{}", not_started_line_in(shown, "exec_failed"));
+        assert_eq!(read(&places), Some(Lang::Ja));
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.is_ascii(), "{text}");
+        assert!(text.contains("  6) Japanese (ja)\n"), "{text}");
+        assert!(!text.contains(LOCALE_LINE_GONE), "{text}");
+        for line in notice_lines(Lang::En, Some(80)) {
+            assert!(text.contains(&line), "{line}");
+        }
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.is_ascii(), "{err}");
+        assert_eq!(err, format!("{}\n", not_started_line("exec_failed")));
+        // A failed save is told in English too.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        chosen_as_person("ja", true, None, &mut out, &mut err, |_| {
+            Err("language_dir_untrusted")
+        });
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            format!(
+                "{}\n",
+                not_saved_line_in(Lang::En, "language_dir_untrusted")
+            )
+        );
+        assert!(out.is_ascii());
+        // In a UTF-8 locale the notice follows the chosen language.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        chosen_as_person("ja", false, None, &mut out, &mut err, |_| Ok(()));
+        let text = String::from_utf8(out).unwrap();
+        for line in notice_lines(Lang::Ja, None) {
+            assert!(text.contains(&line), "{line}");
+        }
+        assert!(err.is_empty());
+    }
+
+    /// Choosing again in a locale that is not UTF-8: the chosen language
+    /// is saved, and the menu and the line after it are ASCII, with no
+    /// line about the locale.
+    #[test]
+    fn choosing_again_in_a_locale_that_is_not_utf8() {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut saved = None;
+        rechoose("6\n".as_bytes(), &mut out, &mut err, true, |l| {
+            saved = Some(l);
+            Err("language_dir_untrusted")
+        });
+        assert_eq!(saved, Some(Lang::Ja));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.is_ascii(), "{out}");
+        assert!(!out.contains(LOCALE_LINE_GONE), "{out}");
+        assert!(out.ends_with(&format!("{ALREADY_DONE_LINE}\n")), "{out}");
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            format!(
+                "{}\n",
+                not_saved_line_in(Lang::En, "language_dir_untrusted")
+            )
+        );
+    }
+
+    /// The page in a locale that is not UTF-8: the ASCII names and no
+    /// line about the locale; every byte written is ASCII.
+    #[test]
+    fn the_language_page_in_a_locale_that_is_not_utf8() {
+        use pezate_setup_screen::fake::{key, typed};
+        let down5: Vec<&[u8]> = vec![key::DOWN; 5];
+        let (dev, shared) =
+            pezate_setup_screen::fake::fake(typed(&[down5.as_slice(), &[key::ENTER]].concat()));
+        let got = language_page_in(dev, true);
+        assert_eq!(got, Some(Some("ja")));
+        let s = shared.borrow();
+        assert!(s.out.is_ascii());
+        let plain = s.plain();
+        for name in LANG_NAMES_ASCII {
+            assert!(plain.contains(name), "{name}");
+        }
+        assert!(plain.contains(LANGUAGE_HEADING), "{plain}");
+        assert!(!plain.contains(LOCALE_LINE_GONE), "{plain}");
+        drop(s);
+        // Not asked for: the own names, as before.
+        let (got, plain, _) = page(typed(&[key::ENTER]));
+        assert_eq!(got, Some(Some("en")));
+        assert!(!plain.contains(LOCALE_LINE_GONE));
+        assert!(plain.contains(LANG_NAMES[5]));
     }
 }

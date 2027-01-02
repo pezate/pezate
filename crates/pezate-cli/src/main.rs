@@ -1775,13 +1775,15 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
                 let places = language::Places::of_process();
                 let mut out = std::io::stdout();
                 // The page where the terminal can show one, the line menu
-                // otherwise, as for the setup itself.
+                // otherwise, as for the setup itself. ASCII only in a
+                // locale that is not UTF-8.
                 let term = std::env::var("TERM").ok();
-                let chosen = match s::language_on_terminal(term.as_deref()) {
+                let not_utf8 = language::Locale::of_process().not_utf8();
+                let chosen = match s::language_on_terminal(term.as_deref(), not_utf8) {
                     Some(chosen) => chosen,
-                    None => s::choose_language(std::io::stdin().lock(), &mut out),
+                    None => s::choose_language_in(std::io::stdin().lock(), &mut out, not_utf8),
                 };
-                s::rechoose_chosen(chosen, &mut out, &mut std::io::stderr(), |lang| {
+                s::rechoose_chosen(chosen, &mut out, &mut std::io::stderr(), not_utf8, |lang| {
                     language::save_as_person(&places, lang)
                 });
             } else {
@@ -1798,9 +1800,12 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
             pezate_cli::prompt::discard_pending_input(&mut pezate_cli::prompt::Stdin);
             // On a terminal that can show pages the language is chosen
             // on one; the line menu otherwise (TERM=dumb, a small
-            // terminal).
+            // terminal). In a locale that is not UTF-8 the menu and the
+            // lines after it are ASCII only; the chosen language is
+            // still saved.
             let term = std::env::var("TERM").ok();
-            let chosen = match s::language_on_terminal(term.as_deref()) {
+            let not_utf8 = language::Locale::of_process().not_utf8();
+            let chosen = match s::language_on_terminal(term.as_deref(), not_utf8) {
                 Some(chosen) => chosen,
                 None => {
                     // Too small for pages: say so once, before the first
@@ -1816,7 +1821,7 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
                     {
                         let _ = writeln!(out, "{line}");
                     }
-                    s::choose_language(std::io::stdin().lock(), &mut out)
+                    s::choose_language_in(std::io::stdin().lock(), &mut out, not_utf8)
                 }
             };
             let Some(lang) = chosen else {
@@ -1824,24 +1829,26 @@ fn setup_entry(typed_setup: bool) -> ExitCode {
                 return ExitCode::from(s::EXIT_SETUP_NEEDED);
             };
             let root = rustix::process::geteuid().is_root();
-            let shown = s::lang_of(lang);
+            let shown = s::screens_lang(lang, not_utf8);
             if !root {
                 // The chosen language, kept for the commands after the
                 // setup: written now, as the person, so that it stays
                 // even when the setup stops later. A failure does not
                 // stop the setup; a caller whose real uid is root is
                 // told that nothing was saved.
-                if let Err(code) = language::save_as_person(&language::Places::of_process(), shown)
-                {
-                    eprintln!("{}", s::not_saved_line_in(shown, code));
-                }
                 let columns = rustix::termios::tcgetwinsize(std::io::stdout())
                     .ok()
                     .map(|w| usize::from(w.ws_col))
                     .filter(|c| *c > 0);
-                for line in s::notice_lines(shown, columns) {
-                    let _ = writeln!(out, "{line}");
-                }
+                let places = language::Places::of_process();
+                s::chosen_as_person(
+                    lang,
+                    not_utf8,
+                    columns,
+                    &mut out,
+                    &mut std::io::stderr(),
+                    |l| language::save_as_person(&places, l),
+                );
             }
             let _ = out.flush();
             // Best effort: drop what was typed ahead, so it does not reach

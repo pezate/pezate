@@ -5825,7 +5825,7 @@ that is set and not empty is neither
 .B C
 nor
 .B POSIX
-and is not UTF\-8 (every byte written is then ASCII).
+and is not UTF\-8 (every byte the dashboard writes is then ASCII).
 A locale is UTF\-8 when its character set, the part after the dot and
 before any @, is utf8 in any case and with or without the hyphen
 .RB ( UTF\-8 ,
@@ -6807,8 +6807,14 @@ and asks for a language, 1 to 8 (English, Chinese, French,
 German, Spanish, Japanese, Korean, Other; Enter for 1).
 Each language after English is followed by its own name in brackets,
 in its own script (for example, German (Deutsch)).
-From then on, the fixed texts of the setup follow the chosen language,
-up to its last lines; Enter (English) and Other give English.
+In a locale that is not UTF\-8, as described under
+.BR dashboard ,
+the brackets hold the
+language's value instead (for example, Japanese (ja)), and the
+chosen language is saved while the lines written by this command
+after it stay in English.
+In a UTF\-8 locale, from then on, the fixed texts of the setup follow
+the chosen language, up to its last lines; Enter (English) and Other give English.
 Lines written by the AI keep their
 .B "AI> "
 prefix and are not translated by pezate.
