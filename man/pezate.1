@@ -439,6 +439,12 @@ configuration (see
 .BR status ),
 and the screen says:
 .B "On this host /boot is not rolled back. If this plan changes files under /boot (for example by rebuilding the initramfs), a rollback does not undo that change."
+The executor adds its default checks to every procedure, and the plan
+cannot remove them; the screen lists them on one line:
+.B "Default checks (always run): units still active, listening ports still listening, no unit newly failed, no unit touched by the plan restarting by itself 3 or more times."
+The number is the limit on a host declared Protect\-0 or Protect\-1
+(see
+.BR status ).
 .IP
 Right after the lines
 .BI "Procedure " plan_id " for host " host_id
@@ -3652,6 +3658,143 @@ each plan has
 check failed, as
 .B failed_units_new
 carries the notice then.
+.IP
+At the second health check, the default checks also count how often the
+services the procedure touched restarted by themselves during the watch
+after applying.
+When the steps and the first health check pass, the executor keeps an
+anchor: the restart counter
+.RB ( NRestarts )
+and the current run
+.RB ( InvocationID )
+of each service the procedure touched, the boot id and the protection
+level in force.
+The services watched are the units the procedure restarts or reloads
+last, the running services of the packages it upgrades, and the
+services restarted by something else during the run; a unit in
+.B [healthcheck] ignore_units
+is not watched, and a unit that is not a service, or that systemd has
+not loaded, has no counter (the other default checks still judge it).
+When a counter cannot be read then, the run fails as a first health
+check that could not run does.
+At the second check the executor adds up each service's restarts by
+itself since the anchor.
+A counter that went down (someone restarted the unit or ran
+.BR "systemctl reset\-failed" )
+counts its value now, and the count is then at least that.
+A new run with the same counter (started by a person, a timer or a
+socket) is not counted and is a notice only.
+A service that restarted by itself 3 or more times fails the check with
+.BR \%unit_restart_loop ;
+on a host not declared Protect\-0 or Protect\-1 (Protect\-2 or higher,
+not declared, or invalid), one restart fails it, and the stricter of the
+level kept in the anchor and the level at the check decides.
+Fewer restarts are reported only.
+.B \%unit_restart_loop
+decides over another verdict of the default checks (for example
+.BR \%failed_units_increased ),
+and the procedure is rolled back as after any failed second check.
+A counter that cannot be read at the second check, or a value that is
+not of its documented type, is a check that did not run, and the
+procedure is rolled back too.
+Nothing is counted, and nothing is filled in later, for a wait saved by
+an older version without an anchor, a wait across a reboot (or when the
+boot id cannot be read), a host that cannot read the counters, and a
+procedure that touched more than 1024 units: the watch is then reported
+as not watched, never as passed.
+.IP
+When a look at the counters changed what the watch found, the executor
+writes
+.B \%unit_restarts_seen
+to its audit log, before the state change it caused, with
+.BR plan_hash ,
+.B fail_at
+(the restarts by itself of one unit that fail the check),
+.B watched
+(how many units),
+.B units
+(at most 16, the failing ones first, then by name:
+.BR unit ,
+.BR count ,
+and
+.B counter_reset
+when the counter went down, or
+.B reinvoked
+when the unit was started again without restarting by itself),
+.BR more ,
+.B not_watched
+(why nothing was counted:
+.BR no_anchor ,
+.BR rebooted ,
+.B not_told
+or
+.BR too_many_units )
+and
+.B outside_partial
+(not every unit restarted outside the procedure was known).
+.B status
+prints, under the procedure's line in the list and in
+.BI "status " plan_id\fR,
+one line for each unit listed, with
+.I times
+being
+.B "1 time"
+or
+.IB n " times"\fR,
+after
+.B "at least"
+when the counter went down:
+.RS
+.IP \(bu 2
+\fBCheck failed: unit_restart_loop: unit \fIunit\fB restarted by itself \fItimes\fB during the watch after applying (the check fails at \fIn\fB)\fR
+.IP \(bu 2
+\fBWarning: unit_restarted_during_watch: unit \fIunit\fB restarted by itself \fItimes\fB during the watch after applying (the check fails at \fIn\fB)\fR
+.IP \(bu 2
+\fBWarning: unit_restarted_outside_during_watch: unit \fIunit\fB was started again during the watch without restarting by itself (by a person, a timer or a socket); not counted\fR
+.IP \(bu 2
+\fBWarning: unit_restarted_outside_during_watch: the restart counter of unit \fIunit\fB went down during the watch (someone restarted it or ran reset\-failed), so restarts by itself before that are not known\fR
+.RE
+.IP
+then
+.BI "(+" n " more)"
+for the units not listed, and, when nothing was counted, one of:
+.RS
+.IP \(bu 2
+\fBWarning: restart_count_not_watched: the restart count was not watched: the watch began before this version of pezate kept the restart counters\fR
+.IP \(bu 2
+\fBWarning: restart_count_not_watched: the restart count was not watched: the host rebooted during the watch, or its boot id could not be read\fR
+.IP \(bu 2
+\fBWarning: restart_count_not_watched: the restart count was not watched: the host could not read the restart counters\fR
+.IP \(bu 2
+\fBWarning: restart_count_not_watched: the restart count was not watched: the plan touched more units than pezate watches\fR
+.RE
+.IP
+and, when not every unit restarted outside the procedure was known:
+.RS
+.IP \(bu 2
+\fBWarning: restart_count_partial: not every unit restarted outside the plan during the apply was known, so not all of them were watched\fR
+.RE
+.IP
+With
+.BR \-\-json ,
+each plan has
+.BR restart_watch :
+an object with
+.BR fail_at ,
+.BR watched ,
+.B units
+(objects with
+.BR unit ,
+.BR count ,
+.B counter_reset
+and
+.BR reinvoked ),
+.BR more ,
+.B not_watched
+(one of the four words above, or null when counted) and
+.B outside_partial
+(true or false); null before the second check and from an older
+executor.
 .IP
 .B unit_masked
 means the unit is masked, which a procedure does not do: a change made
@@ -8972,6 +9115,17 @@ when the health check left its failure out)
 .RB ( unit_stopped_failed
 is left out while the procedure is rolling back, rolled back or
 awaiting its reboot); see
+.BR status .
+After the second health check they also print the lines of the watch
+after applying:
+.BR unit_restarted_during_watch ,
+.BR unit_restarted_outside_during_watch ,
+.B restart_count_not_watched
+and
+.BR restart_count_partial ,
+and
+.B "Check failed: unit_restart_loop"
+for a unit that failed it; see
 .BR status .
 .PP
 .B show
