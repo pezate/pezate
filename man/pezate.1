@@ -466,8 +466,10 @@ The list of marked steps further down has the heading
 .IP
 The planner's explanation comes last, under
 .BR "== Reference: the planner's explanation (written by AI, not checked by pezate) ==" ,
-after the line
-.BR "Lines that start with AI> were written by the AI; pezate has not checked them." ,
+after the lines
+.B "Information from the AI is shown with \(dqAI>\(dq at the start of each line."
+and
+.BR "pezate checks only the form of these lines, not whether they are right." ,
 shown once.
 As in
 .BR setup ,
@@ -7160,7 +7162,7 @@ launcher's pause right before
 makes a new approval key
 .RB ( cancelled ;
 the pause drops what was typed ahead and waits for Enter:
-.BR "Press Enter to start ssh\-keygen: " ),
+.BR "Press Enter to start ssh\-keygen > " ),
 or a line that was not empty was typed at that pause 3 times in a row
 .RB ( too_many_tries ;
 the pause is read with terminal echo off, so what is typed there is not
