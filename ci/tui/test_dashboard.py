@@ -831,11 +831,13 @@ class Dashboard(unittest.TestCase):
     def flow_lines(self):
         """Every line of the Flow pane, on a terminal tall enough to show
         all of them, with a Notes line of two rows joined."""
-        p = self.start(cols=80, rows=60)
+        p = self.start(cols=80, rows=100)
         p.wait_screen(KEYS_MAIN)
         settle(p, 1.0)
         lines = p.screen().lines()
         title, rows = pane(panes(lines)[0], "Flow")
+        # All of it is shown (the pane does not say there is more).
+        self.assertNotIn("(more)", title, lines)
         key(p, b"q")
         self.assert_given_back(p)
         rows = [r for r in rows if r.strip()]
@@ -858,14 +860,17 @@ class Dashboard(unittest.TestCase):
             self.assertEqual(notes, [], flow)
             return
         self.assertEqual(notes, ["Notes: %s (see m, Details)" % "; ".join(names)], flow)
-        # The two notices are no WARN line of their own.
+        # The two notices are no warning of their own (no code row).
         for code, _ in NOTE_NAMES:
-            self.assertFalse(any(l.endswith(" " + code) for l in flow), flow)
-        # Any other warning of the planner is a code under it.
+            self.assertNotIn("(%s)" % code, flow, flow)
+        # Any other warning of the planner is words under a label, with
+        # its code on the row after the words.
         for code in codes:
             if code not in dict(NOTE_NAMES):
-                self.assertTrue(any(l.split()[-1:] == [code] and l.split()[0] in LABELS
-                                    for l in flow), (code, flow))
+                self.assertIn("(%s)" % code, flow, (code, flow))
+                above = [l for l in flow[:flow.index("(%s)" % code)]
+                         if l.split()[:1] and (l.split()[0] in LABELS or l.startswith("("))]
+                self.assertTrue(above and above[-1].split()[0] in LABELS, (code, flow))
 
     def test_a_failed_read_after_a_good_one_marks_the_old_values(self):
         plans = [synthetic_plan(ID_A, "pending", SHORT_SUMMARY),
@@ -914,10 +919,11 @@ class Dashboard(unittest.TestCase):
     def tall_pane(self, start):
         """The rows of a pane on a terminal tall enough to show them all,
         with the relay as it is now."""
-        p = self.start(cols=80, rows=60)
+        p = self.start(cols=80, rows=100)
         p.wait_screen(KEYS_MAIN)
         settle(p, 1.5)
-        _, rows = pane(panes(p.screen().lines())[0], start)
+        title, rows = pane(panes(p.screen().lines())[0], start)
+        self.assertNotIn("(more)", title, rows)
         key(p, b"q")
         self.assert_given_back(p)
         return rows
@@ -996,15 +1002,21 @@ class Dashboard(unittest.TestCase):
         head = server[at[0]].split()
         self.assertEqual(head[0], "STOP", server)
         self.assertIn(int(head[2]), (len(WARNINGS_GIVEN), len(WARNINGS_GIVEN) + 1), server)
-        # Each warning: its label and words, then its code on the next row.
-        codes = server[at[0] + 1:at[0] + 7]
-        self.assertTrue(codes[0].startswith("  STOP ") and codes[2].startswith("  STOP "),
-                        server)
-        self.assertEqual([codes[1], codes[3]], ["       (polkit_rules_outdated)",
-                                                "       (state_inside_snapshot)"], server)
-        self.assertTrue(codes[4].startswith("  WARN "), server)
-        self.assertTrue(re.match(r"^       \([a-z0-9_]+\)$", codes[5]), server)
-        self.assertEqual(server[at[0] + 7], DETAILS, server)
+        # Each warning: its label and words (words too long for the pane
+        # go on on rows of their own), then its code on the next row.
+        shown, i = [], at[0] + 1
+        while len(shown) < 3:
+            self.assertTrue(server[i].startswith(("  STOP ", "  WARN ")), (i, server))
+            label, i = server[i].split()[0], i + 1
+            while server[i].startswith("    ") and not server[i].startswith("       ("):
+                i += 1
+            self.assertTrue(re.match(r"^       \([a-z0-9_]+\)$", server[i]), (i, server))
+            shown.append((label, server[i].strip()))
+            i += 1
+        self.assertEqual(shown[:2], [("STOP", "(polkit_rules_outdated)"),
+                                     ("STOP", "(state_inside_snapshot)")], server)
+        self.assertEqual(shown[2][0], "WARN", server)
+        self.assertEqual(server[i], DETAILS, server)
         # Only WARN ones: the count is WARN; none: OK and no Details line.
         self.relay.rewrite = answers_with([], ["host_id_cloned"])
         server = self.tall_pane("Server")
