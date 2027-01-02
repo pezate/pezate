@@ -136,7 +136,9 @@
 #   <r>:dpkg-verify-files=clean | changed, <r>:dpkg-verify-conffiles=<n>
 #   <r>:packaged-hash=same | changed
 #   From the driver: as in lib/setup_entry_guest.sh, and
-#   <r>:proposal-note, <r>:ai-blocks=<n>, <r>:mark-legend,
+#   <r>:proposal-note, <r>:proposal-not-checked (the line right below
+#   the note, lib/fixed_texts.py), <r>:proposal-note-pair (both, the
+#   second right below the first), <r>:ai-blocks=<n>, <r>:mark-legend,
 #   <r>:change=<k>/<n>:<line>, <r>:change-now=<k>/<n>:<value>,
 #   <r>:change-proposed=<k>/<n>:<value>,
 #   <r>:select-prompts=<n>, <r>:all-security-prompts=<n> (pezate's own

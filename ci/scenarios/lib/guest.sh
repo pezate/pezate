@@ -13915,8 +13915,12 @@ PY
 #   show-text:ai-note-under-heading      the note is the line right below
 #                                        the heading of the AI's
 #                                        explanation
-#   show-text:ai-note-before-ai-lines    and the line after the note
-#                                        starts with "AI> "
+#   show-text:ai-not-checked-notes=<n>  lines that are the fixed line
+#                                        below it (AI_NOT_CHECKED_NOTE)
+#   show-text:ai-not-checked-under-note  that line is right below the
+#                                        note
+#   show-text:ai-note-before-ai-lines    and the line after it starts
+#                                        with "AI> "
 #   show-json:warning=<code>             each code in warnings
 #   show-json:not-planned-total=<n>      affected_not_planned.total
 #   show-json:not-planned-pkg=<name>:<n> each listed name and open_cves
@@ -13941,10 +13945,12 @@ phase_not_planned() {
     pezate show "$PLAN_ID" --json > "$OUT/show-not-planned.json" 2>> "$OUT/show-not-planned.err" ||
         infra "pezate show --json failed"
     python3 -I - "$OUT/show-not-planned.txt" "$OUT/show-not-planned.json" \
-        /var/lib/pezate/audit.jsonl "$PLAN_ID" "$(conf_opt AI_TEXT_TOKEN)" \
+        /var/lib/pezate/audit.jsonl "$PLAN_ID" "$(conf_opt AI_TEXT_TOKEN)" "$LIB" \
         <<'PY' > "$OUT/not-planned-marks.txt" || infra "cannot read what show printed"
 import json, re, sys
-text_path, json_path, plan_log, plan_id, token = sys.argv[1:6]
+text_path, json_path, plan_log, plan_id, token, lib = sys.argv[1:7]
+sys.path.insert(0, lib)
+import fixed_texts
 HEAD = "Affected packages not in this plan (computed by the planner, not checked by the host):"
 OLD_HEAD = "== Affected packages not in this plan =="
 LEAD = ("pezate found these packages affected by vulnerabilities that have a fix."
@@ -13954,8 +13960,10 @@ WHERE = ("The full list is in the planner's audit log (event affected_not_planne
 CLAIMS = "== Claims from the planner (checked by the planner only) =="
 CVES = "CVEs the plan says it fixes (checked by the planner, not by the host):"
 AI = "== Reference: the planner's explanation (written by AI, not checked by pezate) =="
-# pezate-render ai.rs AI_LINES_NOTE, once under AI.
-AI_NOTE = "Lines that start with AI> were written by the AI; pezate has not checked them."
+# pezate-render ai.rs AI_LINES_NOTE, once under AI, and
+# AI_NOT_CHECKED_NOTE right below it (lib/fixed_texts.py).
+AI_NOTE = fixed_texts.AI_LINES_NOTE
+AI_NOT_CHECKED = fixed_texts.AI_NOT_CHECKED_NOTE
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~:_-]{0,127}")
 
 def w(v):
@@ -13973,10 +13981,13 @@ if OLD_HEAD in lines:
     out.append("show-text:not-planned-old-heading")
 out.append("show-text:ai-notes=%d" % lines.count(AI_NOTE))
 ai_at = [k for k, l in enumerate(lines) if l == AI]
+out.append("show-text:ai-not-checked-notes=%d" % lines.count(AI_NOT_CHECKED))
 if ai_at and lines[ai_at[0] + 1:ai_at[0] + 2] == [AI_NOTE]:
     out.append("show-text:ai-note-under-heading")
-    if lines[ai_at[0] + 2:ai_at[0] + 3] and lines[ai_at[0] + 2].startswith("AI> "):
-        out.append("show-text:ai-note-before-ai-lines")
+    if lines[ai_at[0] + 2:ai_at[0] + 3] == [AI_NOT_CHECKED]:
+        out.append("show-text:ai-not-checked-under-note")
+        if lines[ai_at[0] + 3:ai_at[0] + 4] and lines[ai_at[0] + 3].startswith("AI> "):
+            out.append("show-text:ai-note-before-ai-lines")
 if not idx:
     out.append("show-text:not-planned-absent")
 else:

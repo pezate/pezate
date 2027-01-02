@@ -235,14 +235,16 @@ class Marks(unittest.TestCase):
         reason = b"Keep the snapshots of the last seven days so that a late change rolls back."
         cut = reason.index(b" ", 35)
         heading = t["front.change_heading"].replace(b"{k}", b"1").replace(b"{n}", b"1")
-        out = (t["front.ai_lines_note"] + b"\r\n" + d.AI_PREFIX + b"Summary here.\r\n\r\n"
+        out = (t["front.ai_lines_note"] + b"\r\n" + t["front.ai_not_checked"] + b"\r\n"
+               + d.AI_PREFIX + b"Summary here.\r\n\r\n"
                + heading + b": snapshot.retain_days\r\n"
                + d.AI_PREFIX + reason[:cut] + b"\r\n" + d.AI_PREFIX + reason[cut + 1:] + b"\r\n"
                + t["front.select_prompt"] + b"y\r\n"
                + t["apply.wrote"].replace(b"{path}", b"/etc/pezate/pezate.toml") + b"\r\n")
         words = d.lang_counters(t)
         m = d.lang_marks("r", out, t, words, [b"Summary here.", reason])
-        for x in ["r:lang-line=front.ai_lines_note", "r:lang-line=front.change_heading",
+        for x in ["r:lang-line=front.ai_lines_note", "r:lang-line=front.ai_not_checked",
+                  "r:lang-line=front.change_heading",
                   "r:lang-line=front.select_prompt", "r:lang-line=apply.wrote",
                   "r:lang-lines-prefixed=0", "r:lang-prompts:select=1", "r:ai-lines=3",
                   "r:ai-texts-shown=2/2", "r:ai-blocks-foreign=0"]:
@@ -458,8 +460,8 @@ class Marks(unittest.TestCase):
         self.assertNotIn("r:key-step-cleared", marks(out, rc=29))
 
     def test_proposal_and_root_screen(self):
-        out = (d.ASKING + b"\r\n\r\n" + d.AI_LINES_NOTE + b"\r\n"
-               + b"AI> s, wrapped\r\nAI> over two lines\r\n\r\n" + d.MARK_LEGEND_FIRST
+        out = (d.ASKING + b"\r\n\r\n" + d.AI_LINES_NOTE + b"\r\n" + d.AI_NOT_CHECKED_NOTE
+               + b"\r\nAI> s, wrapped\r\nAI> over two lines\r\n\r\n" + d.MARK_LEGEND_FIRST
                + b"\r\n\r\nChange 1 of 2: snapshot.retain_days\r\n  now:      3\r\n"
                + b"  proposed: 7\r\nAI> Keep a week.\r\n" + d.SELECT_PROMPT + b"\r\n\r\n"
                + b"Change 2 of 2: [WIDEN] allow.units\r\n  now:      (none)\r\n"
@@ -470,7 +472,8 @@ class Marks(unittest.TestCase):
                + b"wrote /etc/pezate/ai.d/api-key (mode 0600; the key is not shown)\r\n"
                + b"wrote /etc/pezate/pezate.toml\r\n" + d.ROOT_FINAL_NEXT + b"\r\n")
         m = marks(out, rc=0)
-        for x in ["r:proposal-note", "r:ai-blocks=3", "r:mark-legend", "r:result-header",
+        for x in ["r:proposal-note", "r:proposal-not-checked", "r:proposal-note-pair",
+                  "r:ai-blocks=3", "r:mark-legend", "r:result-header",
                   "r:handoff-line",
                   "r:root-screen", "r:root-key-line", "r:root-final-screen",
                   "r:root-final-next", "r:root-restart-prompts=0",
@@ -483,6 +486,18 @@ class Marks(unittest.TestCase):
                   "r:wrote=/etc/pezate/pezate.toml"]:
             self.assertIn(x, m)
         self.assertNotIn("r:root-declined-line", m)
+        # The two lines of the note wrapped at 72 columns are still the
+        # pair; the second line missing, or not right below the first, is
+        # not.
+        pair = wrapped(d.AI_LINES_NOTE) + b"\r\n" + wrapped(d.AI_NOT_CHECKED_NOTE) + b"\r\n"
+        self.assertIn("r:proposal-note-pair", marks(pair + b"AI> s\r\n"))
+        m = marks(d.AI_LINES_NOTE + b"\r\nAI> s\r\n")
+        self.assertIn("r:proposal-note", m)
+        self.assertNotIn("r:proposal-not-checked", m)
+        self.assertNotIn("r:proposal-note-pair", m)
+        m = marks(d.AI_LINES_NOTE + b"\r\n\r\n" + d.AI_NOT_CHECKED_NOTE + b"\r\nAI> s\r\n")
+        self.assertIn("r:proposal-not-checked", m)
+        self.assertNotIn("r:proposal-note-pair", m)
 
     # pezate's own change after the AI's (the English texts of
     # crates/pezate-setup-front, texts.rs; only the heading and the
@@ -496,7 +511,7 @@ class Marks(unittest.TestCase):
            b"Plan updates for every package with a security update? [Y/n]: ")
 
     def ai_changes(self, n):
-        out = d.AI_LINES_NOTE + b"\r\nAI> s\r\n"
+        out = d.AI_LINES_NOTE + b"\r\n" + d.AI_NOT_CHECKED_NOTE + b"\r\nAI> s\r\n"
         for k, key in enumerate((b"snapshot.retain_days", b"healthcheck.settle",
                                  b"healthcheck.second_check_after"), 1):
             out += (b"\r\nChange %d of %d: %s\r\n  now:      3\r\n  proposed: 7\r\n"
@@ -565,7 +580,8 @@ class Marks(unittest.TestCase):
                     + t["front.all_security_prompt"])
 
         t = d.read_lang_table(os.path.join(tables, "ja.txt"))
-        out = (t["front.ai_lines_note"] + b"\r\n" + d.AI_PREFIX + b"s\r\n\r\n"
+        out = (t["front.ai_lines_note"] + b"\r\n" + t["front.ai_not_checked"] + b"\r\n"
+               + d.AI_PREFIX + b"s\r\n\r\n"
                + t["front.change_heading"].replace(b"{k}", b"1").replace(b"{n}", b"4")
                + b": snapshot.retain_days\r\n" + d.AI_PREFIX + b"r\r\n"
                + t["front.select_prompt"] + b"\r\n" + own(t))
@@ -933,7 +949,7 @@ class Marks(unittest.TestCase):
         # question alone (approver.rs KEY_READY_PROMPT, texts.rs
         # step_prompt).
         head, ask = d.split_question(d.KEY_READY_PROMPT)
-        self.assertEqual(ask, b"Press Enter to start ssh-keygen: ")
+        self.assertEqual(ask, b"Press Enter to start ssh-keygen > ")
         self.assertTrue(head.endswith(b"what you type."))
         out = (b"pezate setup: creating your approval key with ssh-keygen as you\r\n\r\n"
                + wrapped(head) + b"\r\n\r\n" + ask
@@ -941,7 +957,8 @@ class Marks(unittest.TestCase):
         m = marks(out, rc=0)
         self.assertIn("r:key-ready-prompts=1", m)
         self.assertEqual(d.asked_count(out, d.KEY_READY), 1)
-        self.assertTrue(d.KEY_READY_PROMPT.endswith(b": "))
+        # A question answered by Enter alone ends with " > ".
+        self.assertTrue(d.KEY_READY_PROMPT.endswith(b" > "))
         m = marks(b"nothing\r\n", rc=0)
         self.assertIn("r:key-ready-prompts=0", m)
         # Every table's question is cut the same way and found wrapped.
@@ -950,7 +967,7 @@ class Marks(unittest.TestCase):
         for lang in ("de", "es", "fr", "ja", "ko", "zh"):
             t = d.read_lang_table(os.path.join(tables, lang + ".txt"))
             head, ask = d.split_question(t["root.key_ready"])
-            self.assertTrue(ask.endswith(b": ") or ask.endswith("\uff1a ".encode()), lang)
+            self.assertTrue(ask.endswith(b" > "), lang)
             self.assertLess(len(ask), len(head), lang)
             count = d.lang_counters(t)["key-ready"]
             screen = head + b"\r\n\r\n" + ask + b"\r\n"

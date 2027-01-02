@@ -25,6 +25,11 @@ import json
 import os
 import sys
 
+# The fixed texts an expect.json may name (lib/fixed_texts.py), from
+# this file's directory (python3 -I does not add it to sys.path).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fixed_texts  # noqa: E402
+
 PASS, FAIL, INFRA, BLOCKED = 0, 1, 2, 3
 MAX_JSON = 4 * 1024 * 1024
 MAX_AUDIT = 32 * 1024 * 1024
@@ -306,12 +311,17 @@ def judge_one(expect, observed, events, screen, status=None, collect_events=(), 
     if (want_shown or want_hidden) and screen is None:
         problems.append("approve: screen not captured")
     elif screen is not None:
-        for text in want_shown:
-            if text not in screen:
-                problems.append("approve: screen lacks %r" % (text,))
-        for text in want_hidden:
-            if text in screen:
-                problems.append("approve: screen shows %r" % (text,))
+        # "@fixed_texts.<NAME>" is pezate's fixed text NAME.
+        for entries, want in ((want_shown, True), (want_hidden, False)):
+            for entry in entries:
+                try:
+                    text = fixed_texts.resolve(entry)
+                except KeyError:
+                    problems.append("expect: unknown fixed text %r" % (entry,))
+                    continue
+                if (text in screen) != want:
+                    problems.append("approve: screen %s %r"
+                                    % ("lacks" if want else "shows", entry))
 
     return (FAIL if problems else PASS), problems
 

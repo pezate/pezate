@@ -120,6 +120,11 @@ import sys
 import termios
 import time
 
+# The English texts shared with guest.sh and verdict.py (lib/fixed_texts.py),
+# from this file's directory (python3 -I does not add it to sys.path).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fixed_texts  # noqa: E402
+
 
 def loose(s, whole=False):
     """The pattern of the text <s> (bytes) as the setup's screens show it
@@ -251,11 +256,7 @@ KEY_KEPT = (b"Your approval key stays in ~/.config/pezate; the next run checks i
 # Answered with Enter alone, once it has been on the screen for the
 # answer delay. Shown wrapped, its explanation a paragraph above the
 # question (KEY_READY).
-KEY_READY_PROMPT = (b"Do not type the passphrase yet. After you press Enter, ssh-keygen "
-                    b"starts and asks for it 3 times: twice to make the key and once to check "
-                    b"it. Nothing appears while you type, not even *; ssh-keygen works that "
-                    b"way, and it does receive what you type. Press Enter to start "
-                    b"ssh-keygen: ")
+KEY_READY_PROMPT = fixed_texts.KEY_READY_PROMPT.encode("ascii")
 
 
 def split_question(t):
@@ -392,11 +393,13 @@ AI_FAILED = b"The AI part ended without an answer. Nothing was changed."
 PROPOSAL_INVALID = re.compile(rb"^" + loose(b"The proposal did not pass pezate's checks and "
                                              b"is not used. Nothing was changed. Code: ").pattern
                               + rb"(.*)$", re.M)
-# The proposal screen: one note, then the AI's lines (each starts with
-# AI_PREFIX), then for each change pezate's heading ("Change k of n:
+# The proposal screen: one note and the line right below it, then the
+# AI's lines (each starts with AI_PREFIX), then for each change pezate's heading ("Change k of n:
 # [MARK] <key>"), its values now and proposed, the AI's reason and the
 # question.
-AI_LINES_NOTE = b"Lines that start with AI> were written by the AI; pezate has not checked them."
+AI_LINES_NOTE = fixed_texts.AI_LINES_NOTE.encode("ascii")
+# The line always right below it (AI_NOT_CHECKED_NOTE).
+AI_NOT_CHECKED_NOTE = fixed_texts.AI_NOT_CHECKED_NOTE.encode("ascii")
 AI_PREFIX = b"AI> "
 CHANGE_LINE = re.compile(rb"^Change ([0-9]+) of ([0-9]+): (.*)$", re.M)
 CHANGE_VALUES = re.compile(rb"^Change ([0-9]+) of ([0-9]+): [^\n]*\n  now:      ([^\n]*)\n"
@@ -799,10 +802,18 @@ def proposal_marks(run, text, lines):
     c = PROPOSAL_INVALID.search(text)
     if c:
         m.append("%s:proposal-invalid=%s" % (run, clean(c.group(1))))
-    for word, line in (("proposal-note", AI_LINES_NOTE), ("result-header", RESULT_HEADER),
+    for word, line in (("proposal-note", AI_LINES_NOTE),
+                       ("proposal-not-checked", AI_NOT_CHECKED_NOTE),
+                       ("result-header", RESULT_HEADER),
                        ("handoff-line", HANDOFF)):
         if shown(text, line):
             m.append("%s:%s" % (run, word))
+    # The two lines of the note together, the second right below the
+    # first (each maybe wrapped).
+    pair = re.compile(loose(AI_LINES_NOTE, whole=True).pattern + rb"\n"
+                      + loose(AI_NOT_CHECKED_NOTE, whole=True).pattern[1:], re.M)
+    if pair.search(text):
+        m.append(run + ":proposal-note-pair")
     for word, line in (("root-screen", ROOT_SCREEN),
                        ("root-key-line", ROOT_KEY_LINE), ("root-declined-line", ROOT_DECLINED),
                        ("root-final-next", ROOT_FINAL_NEXT),

@@ -1396,6 +1396,45 @@ class SetupPages(unittest.TestCase):
             ja[name] = ja[name].rstrip(": ")[:10]
         return ja
 
+    def test_first_change_on_the_first_screen(self):
+        # At 80x24 the page of the changes shows the first change's
+        # heading without scrolling, below the two fixed lines on the
+        # AI's lines.
+        p = self.start()
+        self.to_consent(p)
+        self.pick(p, 1)
+        self.page(p, BAND_CHANGES)
+        p.wait_screen("Change 1 of ")
+        s = p.screen().text()
+        self.assertIn("Change 1 of 4", s)
+        self.assertIn("AI>", s)
+        self.assertIn("pezate checks only the form", self.screen_words(p))
+
+    @unittest.skipUnless(JA_TABLE, "PEZATE_JA_TABLE not set")
+    def test_japanese_first_change_on_the_first_screen(self):
+        ja = self.ja_texts()
+        table = read_table(JA_TABLE)
+        heading = table["front.change_heading"].replace("{k}", "1").replace("{n}", "4")
+        checked = "".join(table["front.ai_not_checked"].split())[:12]
+        p = self.start(lang="ja")
+        self.at_page(p, ja["service"])
+        self.pick(p, 2)
+        self.at_page(p, ja["endpoint"], ja["service"])
+        self.field(p, f.ENDPOINT)
+        self.at_page(p, ja["key"], ja["endpoint"])
+        self.field(p, f.KEY)
+        self.at_page(p, ja["model"], ja["key"])
+        self.field(p, f.MODEL)
+        self.at_page(p, ja["level"], ja["model"])
+        self.pick(p, 1)
+        self.at_page(p, ja["consent"], ja["level"])
+        self.pick(p, 1)
+        self.at_page(p, ja["changes"], ja["waiting"].strip())
+        p.wait_screen(heading)
+        p.settle(0.3)
+        self.assertIn(heading, p.screen().text())
+        self.assertIn(checked, "".join(self.screen_words(p).split()))
+
     @unittest.skipUnless(JA_TABLE, "PEZATE_JA_TABLE not set")
     def test_japanese_going_back_after_sending(self):
         ja = self.ja_texts()

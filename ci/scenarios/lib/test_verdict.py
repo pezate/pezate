@@ -309,6 +309,24 @@ class Screen(unittest.TestCase):
         s, _ = verdict.judge(self.EXP, observed(), EVENTS, None)
         self.assertEqual(s, verdict.FAIL)
 
+    def test_screen_fixed_text_entries(self):
+        # "@fixed_texts.<NAME>" stands for pezate's text NAME.
+        exp = dict(EXPECT_ROLLBACK, approve_screen_contains=["@fixed_texts.AI_LINES_NOTE"],
+                   approve_screen_absent=["@fixed_texts.KEY_READY_PROMPT"])
+        note = verdict.fixed_texts.AI_LINES_NOTE
+        s, _ = verdict.judge(exp, observed(), EVENTS, "x\n" + note + "\n")
+        self.assertEqual(s, verdict.PASS)
+        s, p = verdict.judge(exp, observed(), EVENTS, "@fixed_texts.AI_LINES_NOTE")
+        self.assertEqual(s, verdict.FAIL)
+        self.assertIn("approve: screen lacks '@fixed_texts.AI_LINES_NOTE'", p)
+        s, _ = verdict.judge(exp, observed(), EVENTS,
+                             note + verdict.fixed_texts.KEY_READY_PROMPT)
+        self.assertEqual(s, verdict.FAIL)
+        bad = dict(EXPECT_ROLLBACK, approve_screen_contains=["@fixed_texts.NO_SUCH"])
+        s, p = verdict.judge(bad, observed(), EVENTS, "@fixed_texts.NO_SUCH")
+        self.assertEqual(s, verdict.FAIL)
+        self.assertIn("expect: unknown fixed text '@fixed_texts.NO_SUCH'", p)
+
 
 class Main(unittest.TestCase):
     def test_missing_results_is_infra(self):
