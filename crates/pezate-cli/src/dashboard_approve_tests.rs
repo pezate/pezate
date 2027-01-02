@@ -802,6 +802,7 @@ fn the_texts_are_in_the_tables() {
         super::super::menu::KEYED,
         super::super::signed::KEYED,
         super::super::write_out::KEYED,
+        super::super::words::KEYED,
         super::super::HELP_LINES,
         super::super::HELP_APPROVE,
     ]

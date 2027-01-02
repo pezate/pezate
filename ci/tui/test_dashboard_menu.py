@@ -70,6 +70,7 @@ READ_IN_FULL = "Read in full"
 REJECT = "Reject"
 PLANNER = "Show the planner's record"
 PAUSE = "Pause new plans"
+DETAILS = "Details"
 RESUME = "Resume"
 CHECK = "Look for updates now"
 ALL_PLANS = "All plans"
@@ -91,8 +92,10 @@ NOT_STARTED = "not started"
 BACK = "Press Enter to go back to the dashboard."
 NOT_RESUMED_ANSWER = "not resumed"
 NOT_RESUMED = "Not resumed. These plans need a person first:"
-STARTED = ("Started. The download and the scan run in the background; a new "
-           "plan, if any, appears here by itself.")
+STARTED = "Started. Progress and the result appear at the top of the dashboard."
+# The lines after STARTED (dashboard_words.rs CHECK_STARTED_MORE, then the
+# waiting line of pezate check), in place of the lines per unit.
+STARTED_MORE = "You can keep using the dashboard or close it."
 RATE_LIMITED = "Not started: this runs at most once in 10 minutes. Try again later."
 T_ALL_PLANS = "All plans ({n})"
 FILTER_ALL = "State: all but superseded and expired (f chooses a state)"
@@ -292,7 +295,7 @@ class Base(unittest.TestCase):
     def choose(self, p, entry):
         """In the Menu: Home, then Down until <entry> has the mark."""
         td.key(p, b"g")
-        for _ in range(14):
+        for _ in range(20):
             td.settle(p, 0.3)
             if ("> " + entry) in inner_rows(p.screen()):
                 return
@@ -375,10 +378,15 @@ class Menu(Base):
         self.assertIsNotNone(head, rows)
         self.assertIn(head.group(1), waiting)
         self.assertEqual(head.group(2), "pending")
-        self.assertEqual(rows[1:], [
+        entries = [
             "> " + READ_IN_FULL, "  " + REJECT, "  " + PLANNER, SERVER_HEAD,
-            "  " + PAUSE, "  " + CHECK, "  " + ALL_PLANS, "  " + INTEGRITY,
-            "  " + AUDIT, "", SETUP_LINE])
+            "  " + DETAILS, "  " + PAUSE, "  " + CHECK, "  " + ALL_PLANS,
+            "  " + INTEGRITY, "  " + AUDIT, "", SETUP_LINE]
+        self.assertEqual(rows[1:1 + len(entries)], entries)
+        # Under it, the line with the chosen entry's command, then its
+        # description (dashboard_menu.rs about_line).
+        self.assertTrue(rows[1 + len(entries)].startswith("---"), rows)
+        self.assertTrue(rows[1 + len(entries)].endswith(" pezate show <id> ---"), rows)
         self.assertIn(T_MENU, p.screen().lines()[0])
         # Down, End, Up, Home move the mark only.
         td.key(p, b"G")
@@ -753,8 +761,10 @@ class Menu(Base):
         if CHECK_WAIT:
             got = " ".join(rows)
             self.assertTrue(" ".join(got.split()).startswith(" ".join(STARTED.split())), rows)
-            at = next(i for i, r in enumerate(rows) if r.endswith("by itself."))
-            self.assert_rows_are_lines(rows[at + 1:], cli_out.splitlines(), "check")
+            self.assertIn(" ".join(STARTED_MORE.split()), " ".join(got.split()), rows)
+            wait = [l for l in cli_out.splitlines() if l.startswith("This usually takes")]
+            self.assertTrue(wait and " ".join(wait[0].split()) in " ".join(got.split()), rows)
+            self.assertNotIn("Asked systemd to start", got, rows)
             time.sleep(3)
             menu_started = mark.new_lines()
             self.assert_check_lines(menu_started, cli_started)
@@ -797,7 +807,7 @@ class Texts(unittest.TestCase):
 
     def test_the_menu_texts_are_those_of_the_source(self):
         src = self.source("pezate-cli", "src", "dashboard_menu.rs")
-        for text in (T_MENU, SERVER_HEAD, READ_IN_FULL, REJECT, PLANNER, PAUSE, RESUME,
+        for text in (T_MENU, SERVER_HEAD, READ_IN_FULL, REJECT, PLANNER, PAUSE, DETAILS, RESUME,
                      CHECK, ALL_PLANS, INTEGRITY, AUDIT, SETUP_LINE, KEYS_MENU, KEYS_LIST,
                      PAUSE_ABOUT, PAUSE_ASK.replace(" [y/N] ", ""), NOT_PAUSED, PAUSED_BY,
                      RESUME_ASK.replace(" [y/N] ", ""), NOT_RESUMED_ANSWER, NOT_RESUMED,
@@ -808,6 +818,8 @@ class Texts(unittest.TestCase):
         for code, label in AUDIT_LABELS.items():
             self.assertIn('%d => "%s"' % (code, label), src)
         self.assertIn('format!("    sudo pezate audit --planner {}"', src)
+        words = self.source("pezate-cli", "src", "dashboard_words.rs")
+        self.assertIn('"' + STARTED_MORE + '"', words)
         dash = self.source("pezate-cli", "src", "dashboard.rs")
         self.assertIn('"' + OPEN_KEYS + '"', dash)
 

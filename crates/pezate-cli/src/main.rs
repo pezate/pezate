@@ -1902,6 +1902,22 @@ impl pezate_cli::dashboard::Source for DashboardSource {
     fn name_of(&self, uid: u32) -> Option<String> {
         status::who::name_of(std::path::Path::new(status::who::PASSWD), uid)
     }
+
+    /// What `pezate status` reads besides the screen's reads: the
+    /// executor's unit as [`service_state`] asks it, the notifier's
+    /// status file and the scanner's integrity file. No request to the
+    /// executor.
+    fn status_more(&mut self, error: Option<&str>) -> pezate_cli::dashboard::StatusMore {
+        let reached: Result<(), String> = match error {
+            Some(e) => Err(e.to_string()),
+            None => Ok(()),
+        };
+        pezate_cli::dashboard::StatusMore {
+            service: service_state(&self.socket, &reached),
+            notifier: status::notifier::load(),
+            integrity: Some(pezate_cli::integrity::load()),
+        }
+    }
 }
 
 /// `pezate dashboard` ([`pezate_cli::dashboard`]): the full screen on a
@@ -2130,6 +2146,47 @@ mod tests {
     #[test]
     fn install_message_is_hidden() {
         assert!(!super::USAGE.contains("install-message"));
+    }
+
+    /// Every command of the usage is in the dashboard help's list of
+    /// commands, with its options taken away, but `pezate dashboard`
+    /// (the screen the help is in) and the `--json` forms (the line
+    /// under the list says they are for the command line).
+    #[test]
+    fn every_command_of_the_usage_is_in_the_dashboards_help() {
+        let listed: Vec<&str> = pezate_cli::dashboard::words::COMMANDS
+            .iter()
+            .flat_map(|(c, _, _)| c.split(", "))
+            .collect();
+        let mut seen = 0;
+        for line in super::USAGE
+            .lines()
+            .filter_map(|l| l.strip_prefix("  pezate "))
+        {
+            for form in line.split(" | ") {
+                let words: Vec<&str> = form
+                    .split(' ')
+                    .take_while(|w| {
+                        !w.starts_with('[')
+                            && (!w.starts_with("--")
+                                || matches!(*w, "--dangerous" | "--planner" | "--version"))
+                    })
+                    .map(|w| if w.starts_with('<') { "<id>" } else { w })
+                    .collect();
+                let command = format!("pezate {}", words.join(" "));
+                if command == "pezate dashboard"
+                    || (form.ends_with("--json") && listed.contains(&command.as_str()))
+                {
+                    continue;
+                }
+                assert!(
+                    listed.contains(&command.as_str()),
+                    "{command} (from {form})"
+                );
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 18);
     }
 
     #[test]

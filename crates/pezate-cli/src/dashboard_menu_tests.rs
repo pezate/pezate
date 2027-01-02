@@ -280,6 +280,7 @@ fn the_whole_menu_fits_80x24_in_english_and_japanese() {
         "  Reject".into(),
         "  Show the planner's record".into(),
         "This server".into(),
+        "  Details".into(),
         "  Pause new plans".into(),
         "  Look for updates now".into(),
         "  All plans".into(),
@@ -294,6 +295,7 @@ fn the_whole_menu_fits_80x24_in_english_and_japanese() {
         "  \u{5374}\u{4e0b}\u{3059}\u{308b}".into(),
         "  \u{5206}\u{6790}\u{5f79}\u{306e}\u{8a18}\u{9332}\u{3092}\u{898b}\u{308b}".into(),
         "\u{3053}\u{306e}\u{30b5}\u{30fc}\u{30d0}\u{30fc}".into(),
+        "  \u{8a73}\u{3057}\u{3044}\u{72b6}\u{614b}".into(),
         "  \u{65b0}\u{3057}\u{3044}\u{8a08}\u{753b}\u{3092}\u{6b62}\u{3081}\u{308b}".into(),
         "  \u{4eca}\u{3059}\u{3050}\u{66f4}\u{65b0}\u{3092}\u{63a2}\u{3059}".into(),
         "  \u{3059}\u{3079}\u{3066}\u{306e}\u{8a08}\u{753b}".into(),
@@ -344,7 +346,20 @@ fn the_whole_menu_fits_80x24_in_english_and_japanese() {
         );
         let body = pane_rows(&rows, title);
         assert_eq!(body[..want.len()], want[..], "{lang:?}");
-        assert!(body[want.len()..].iter().all(String::is_empty));
+        // Under the setup line: the line with the chosen entry's command,
+        // and its description, all three rows.
+        let mut about = vec![menu::about_line(76, Some("pezate show <id>"))];
+        about.extend(
+            [
+                crate::dashboard::words::ABOUT_READ_IN_FULL_1,
+                crate::dashboard::words::ABOUT_READ_IN_FULL_2,
+                crate::dashboard::words::ABOUT_READ_IN_FULL_3,
+            ]
+            .iter()
+            .map(|r| crate::dashboard::words::t(lang, r).to_string()),
+        );
+        assert_eq!(body[want.len()..want.len() + 4], about[..], "{lang:?}");
+        assert!(body[want.len() + 4..].iter().all(String::is_empty));
         assert_eq!(rows[23].as_str(), format!(" {keys}"));
         // The cursor is on the chosen entry.
         assert_eq!(cursor, Some((2, 2)));
@@ -370,6 +385,7 @@ fn the_entries_follow_the_plan_and_the_pause() {
             Item::ReadInFull,
             Item::Reject,
             Item::Planner,
+            Item::Details,
             Item::Pause,
             Item::Check,
             Item::AllPlans,
@@ -398,6 +414,7 @@ fn the_entries_follow_the_plan_and_the_pause() {
     assert_eq!(
         got,
         [
+            Item::Details,
             Item::Resume,
             Item::Check,
             Item::AllPlans,
@@ -424,7 +441,7 @@ fn the_entries_follow_the_plan_and_the_pause() {
     // Without the commands.
     let (mut app, _) = app_after(vec![Ok(two_plans())], Local::default());
     app.open_menu();
-    assert_eq!(items(&app).1, [Item::AllPlans]);
+    assert_eq!(items(&app).1, [Item::Details, Item::AllPlans]);
 }
 
 /// When a new read takes away the chosen entry, the choice falls on
@@ -452,6 +469,8 @@ fn a_gone_entry_leaves_the_choice_on_all_plans() {
     // Pause chosen; paused elsewhere: Resume is offered in its place,
     // and is not chosen.
     let mut m = menu::Menu::new(None, menu::items(None, Some(false), true));
+    assert_eq!(m.chosen(), Some(Item::Details));
+    m.step(true);
     assert_eq!(m.chosen(), Some(Item::Pause));
     m.refresh(None, menu::items(None, Some(true), true));
     assert_eq!(m.chosen(), Some(Item::AllPlans));
@@ -464,6 +483,7 @@ fn a_gone_entry_leaves_the_choice_on_all_plans() {
     let mut m = menu::Menu::new(Some(v.clone()), menu::items(Some(&v), Some(false), true));
     m.step(true);
     m.step(true);
+    m.step(true);
     assert_eq!(m.chosen(), Some(Item::Pause));
     m.refresh(None, menu::items(None, Some(false), true));
     assert_eq!(m.chosen(), Some(Item::Pause));
@@ -472,6 +492,7 @@ fn a_gone_entry_leaves_the_choice_on_all_plans() {
     let mut app = menu_app(two_plans(), Lang::En);
     app.key(Key::BackTab);
     app.open_menu();
+    app.key(Key::Down);
     let Screen::Menu(m) = &app.screen else {
         panic!("no menu")
     };
@@ -509,8 +530,8 @@ fn no_single_key_changes_anything() {
 #[test]
 fn the_menu_and_its_pages_send_nothing_by_themselves() {
     let mut steps = script(&[b"m", DOWN, DOWN, DOWN, b"q", b"m"]);
-    // Down to All plans (the sixth entry), open it, back, back.
-    for _ in 0..5 {
+    // Down to All plans (the seventh entry), open it, back, back.
+    for _ in 0..6 {
         steps.extend(key(DOWN));
     }
     steps.extend(script(&[ENTER, b"f", b"q", b"q", b"q"]));
@@ -526,7 +547,7 @@ fn the_menu_and_its_pages_send_nothing_by_themselves() {
 /// Go to Pause in the Menu (from the Flow pane, where it is first),
 /// answer `answer`; the output and the commands run.
 fn pause_with(answer: [Step; 2]) -> (String, Vec<String>) {
-    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
     steps.extend(answer);
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -570,7 +591,7 @@ fn pause_is_sent_once_and_only_after_a_yes() {
 /// chose the entry or right behind it, is not its answer.
 #[test]
 fn a_yes_typed_ahead_does_not_pause() {
-    let mut steps = script(&[BACK_TAB, b"m"]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN]);
     steps.extend(key(b"\ry\n"));
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -578,7 +599,7 @@ fn a_yes_typed_ahead_does_not_pause() {
     let mut cmds = Cmds::new();
     go_with(&tty, &mut Fake::one(two_plans()), &mut cmds, Lang::En);
     assert!(cmds.calls.is_empty(), "{:?}", cmds.calls);
-    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
     steps.push(Step::Input(b"y\n".to_vec()));
     steps.extend(key(b"q"));
     let tty = Tty::new(BIG, steps);
@@ -590,7 +611,7 @@ fn a_yes_typed_ahead_does_not_pause() {
 /// A failed pause shows the command's line.
 #[test]
 fn a_refused_pause_says_the_commands_line() {
-    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
     steps.extend(typed(b"y\n"));
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -614,7 +635,7 @@ fn paused(reason: Option<&str>, uid: Option<u32>) -> ExecStatus {
 /// Resume from the Flow pane of a paused executor, answering `answer`,
 /// then the keys `more`.
 fn resume_with(s: ExecStatus, cmds: &mut Cmds, answer: &[u8], more: &[&[u8]]) -> Tty {
-    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
     steps.extend(typed(answer));
     steps.extend(typed(b"\n"));
     steps.extend(script(more));
@@ -709,9 +730,9 @@ fn a_blocked_resume_lists_the_plans_to_open() {
     );
 }
 
-/// Check from the Flow pane (its second entry), answering `answer`.
+/// Check from the Flow pane (its third entry), answering `answer`.
 fn check_with(cmds: &mut Cmds, answer: &[u8], lang: Lang) -> Tty {
-    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, DOWN, ENTER]);
     steps.extend(typed(answer));
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -745,7 +766,17 @@ fn check_is_sent_once_and_only_after_a_yes() {
     let at = all.find(ask).unwrap();
     assert!(all[at..].contains(&folded(menu::STARTED)), "{all}");
     assert!(
-        all[at..].contains("Asked systemd to start pezate-fetch.service.\n"),
+        all[at..].contains(&folded(crate::dashboard::words::CHECK_STARTED_MORE)),
+        "{all}"
+    );
+    assert!(
+        all[at..].contains(&folded(pezate_ipc::check::CHECK_WAIT)),
+        "{all}"
+    );
+    // The lines per unit of `pezate check` point to `pezate status`:
+    // the screen shows where the progress is instead.
+    assert!(
+        !all[at..].contains("Asked systemd to start pezate-fetch.service."),
         "{all}"
     );
     let mut cmds = Cmds::new();
@@ -781,10 +812,72 @@ fn check_is_sent_once_and_only_after_a_yes() {
     );
 }
 
+/// While a search for updates goes on (here the timer's), choosing
+/// `Look for updates now` asks nothing and sends nothing: the entry says
+/// it runs, and the screen says so and where its progress is.
+#[test]
+fn check_while_a_search_goes_on_sends_nothing() {
+    let mut fake = Fake::one(two_plans());
+    fake.base.units = crate::status::units::Units {
+        fetch: Some(crate::status::units::UnitLast {
+            active_state: "activating",
+            result: "success",
+            started: Some(T0 - 60),
+            exited: None,
+            left_inactive: Some(T0 - 60),
+        }),
+        scan: None,
+        collect: Some(crate::status::units::UnitLast {
+            active_state: "inactive",
+            result: "success",
+            started: Some(T0 - 900),
+            exited: Some(T0 - 890),
+            left_inactive: Some(T0 - 900),
+        }),
+        plan: Some(crate::status::units::UnitLast {
+            active_state: "inactive",
+            result: "success",
+            started: Some(T0 - 900),
+            exited: Some(T0 - 890),
+            left_inactive: Some(T0 - 900),
+        }),
+        ..Default::default()
+    };
+    let mut app = App::new(Model::new());
+    app.model.update(read(&mut fake), &fake);
+    assert!(app.model.search_since(None).is_some());
+    let lines = menu::already_lines(T0 - 60, Some(T0), Lang::En);
+    assert_eq!(
+        lines,
+        [
+            "Already looking for updates, since 07:59Z. Nothing new was started.",
+            crate::dashboard::words::ABOUT_CHECK_3,
+        ]
+    );
+    // Through the screen: m, the entry, Enter, then Enter to go back.
+    let mut cmds = Cmds::new();
+    let tty = Tty::new(BIG, check_running_steps());
+    go_with(&tty, &mut fake, &mut cmds, Lang::En);
+    assert!(cmds.calls.is_empty(), "{:?}", cmds.calls);
+    assert!(not_reads(&fake).is_empty(), "{:?}", fake.requests);
+    let all = out(&tty);
+    assert!(all.contains("Look for updates now (running)"), "{all}");
+    assert!(all.contains("Already looking for updates, since "), "{all}");
+    assert!(!all.contains("[y/N]"), "{all}");
+}
+
+/// From the Flow pane: the Menu, Details, Pause, then the check (running).
+fn check_running_steps() -> Vec<Step> {
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, DOWN, ENTER]);
+    steps.extend(key(b"q"));
+    steps.extend(key(b"q"));
+    steps
+}
+
 /// A yes typed before the question of check is not its answer.
 #[test]
 fn a_yes_typed_ahead_does_not_check() {
-    let mut steps = script(&[BACK_TAB, b"m", DOWN]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, DOWN]);
     steps.extend(key(b"\ry\n"));
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -798,7 +891,7 @@ fn a_yes_typed_ahead_does_not_check() {
 /// display language; the command line's words stay as they are.
 #[test]
 fn paused_and_resumed_are_in_the_display_language() {
-    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
     steps.extend(typed(b"y\n"));
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -816,7 +909,7 @@ fn paused_and_resumed_are_in_the_display_language() {
     assert_eq!(menu::t(Lang::En, menu::PAUSED), "Paused.");
     assert_eq!(menu::t(Lang::En, menu::RESUMED), "Resumed.");
     // Another line of the command is shown as it came.
-    let mut steps = script(&[BACK_TAB, b"m", ENTER]);
+    let mut steps = script(&[BACK_TAB, b"m", DOWN, ENTER]);
     steps.extend(typed(b"y\n"));
     steps.extend(typed(b"\n"));
     steps.extend(key(b"q"));
@@ -905,7 +998,9 @@ fn programs_found_by_the_scan_keep_their_second_line() {
     cmds.integrity = Ok(text);
     let tty = Tty::new(
         BIG,
-        script(&[BACK_TAB, b"m", DOWN, DOWN, DOWN, ENTER, b"G", b"q", b"q"]),
+        script(&[
+            BACK_TAB, b"m", DOWN, DOWN, DOWN, DOWN, ENTER, b"G", b"q", b"q",
+        ]),
     );
     go_with(&tty, &mut Fake::one(two_plans()), &mut cmds, Lang::En);
     assert_eq!(cmds.calls, ["integrity"]);
@@ -935,7 +1030,9 @@ fn the_audit_runs_only_when_chosen() {
         cmds.audit = ("Chain is internally consistent.".into(), code);
         let tty = Tty::new(
             BIG,
-            script(&[BACK_TAB, b"m", DOWN, DOWN, DOWN, DOWN, ENTER, b"q", b"q"]),
+            script(&[
+                BACK_TAB, b"m", DOWN, DOWN, DOWN, DOWN, DOWN, ENTER, b"q", b"q",
+            ]),
         );
         go_with(&tty, &mut Fake::one(two_plans()), &mut cmds, Lang::En);
         assert_eq!(cmds.calls, ["audit"]);
@@ -1047,6 +1144,7 @@ fn the_menu_texts_are_in_the_tables() {
         crate::dashboard::approve::KEYED,
         crate::dashboard::signed::KEYED,
         crate::dashboard::write_out::KEYED,
+        crate::dashboard::words::KEYED,
         crate::dashboard::KEYED,
         crate::dashboard::HELP_LINES,
         crate::dashboard::HELP_APPROVE,
@@ -1082,7 +1180,7 @@ fn the_menu_texts_are_in_the_tables() {
         ),
         (
             menu::STARTED,
-            "\u{59cb}\u{3081}\u{307e}\u{3057}\u{305f}\u{3002}\u{30c0}\u{30a6}\u{30f3}\u{30ed}\u{30fc}\u{30c9}\u{3068}\u{8d70}\u{67fb}\u{306f}\u{88cf}\u{3067}\u{52d5}\u{304d}\u{307e}\u{3059}\u{3002}\u{65b0}\u{3057}\u{3044}\u{8a08}\u{753b}\u{304c}\u{3067}\u{304d}\u{308c}\u{3070}\u{3001}\u{3053}\u{306e}\u{753b}\u{9762}\u{306b}\u{51fa}\u{307e}\u{3059}\u{3002}",
+            "\u{59cb}\u{3081}\u{307e}\u{3057}\u{305f}\u{3002}\u{9032}\u{307f}\u{3068}\u{7d50}\u{679c}\u{306f}\u{3001}\u{30c0}\u{30c3}\u{30b7}\u{30e5}\u{30dc}\u{30fc}\u{30c9}\u{306e}\u{3044}\u{3061}\u{3070}\u{3093}\u{4e0a}\u{306e}\u{884c}\u{306b}\u{51fa}\u{307e}\u{3059}\u{3002}",
         ),
         (
             menu::RATE_LIMITED,
@@ -1103,7 +1201,7 @@ fn the_menu_texts_are_in_the_tables() {
     );
     assert_eq!(
         menu::STARTED,
-        "Started. The download and the scan run in the background; a new plan, if any, appears here by itself."
+        "Started. Progress and the result appear at the top of the dashboard."
     );
     assert_eq!(
         menu::RATE_LIMITED,
@@ -1432,7 +1530,7 @@ fn write_out_is_offered_only_for_a_stored_hand_off() {
     // Without the commands, not offered.
     let (mut app, _) = app_after(vec![Ok(with_hand_offs(false))], Local::default());
     app.open_menu();
-    assert_eq!(items(&app), [Item::AllPlans]);
+    assert_eq!(items(&app), [Item::Details, Item::AllPlans]);
     // No state of a plan gives it.
     for state in [
         State::Pending,
@@ -1586,9 +1684,24 @@ fn reject_is_offered_only_for_a_stored_hand_off() {
     let got = menu::items_with(Some(&chosen(false)), Some(false), true, true);
     assert_eq!(got[0], Item::Planner);
     assert!(!got.contains(&Item::Reject));
+    // It sends what pezate reject sends: that command is over its
+    // description, and pezate status (which lists the hand-offs) over the
+    // list's.
+    let (rows, command) = Item::Reject.about(Some(&chosen(true)), false);
+    assert_eq!(rows[0], crate::dashboard::words::ABOUT_REJECT_HAND_OFF_1);
+    assert_eq!(command, Some("pezate reject <id>"));
+    assert_eq!(
+        menu::about_line(40, command),
+        format!("{} pezate reject <id> ---", "-".repeat(17))
+    );
+    assert_eq!(Item::HandOffs.about(None, false).1, Some("pezate status"));
+    assert_eq!(
+        menu::about_line(40, Some("pezate status")),
+        format!("{} pezate status ---", "-".repeat(22))
+    );
     // Without the commands, nothing about it.
     let got = menu::items_with(Some(&chosen(true)), Some(false), false, true);
-    assert_eq!(got, [Item::AllPlans]);
+    assert_eq!(got, [Item::Details, Item::AllPlans]);
     // From the list: Enter on Reject is the hand-off's rejection.
     let mut app = menu_app(with_hand_offs(false), Lang::En);
     app.open_menu();

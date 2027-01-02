@@ -610,15 +610,11 @@ fn tab_moves_between_the_panes() {
     app.key(Key::BackTab);
     assert_eq!(app.focus(), Pane::Flow);
     // No key of the list changes anything but the view.
-    for k in [
-        Key::Char('a'),
-        Key::Char('x'),
-        Key::Char('y'),
-        Key::Enter,
-        Key::Esc,
-    ] {
+    for k in [Key::Char('a'), Key::Char('x'), Key::Char('y'), Key::Esc] {
         assert_eq!(app.key(k), Action::None, "{k:?}");
     }
+    // Enter on Server or Flow opens the Details page.
+    assert_eq!(app.key(Key::Enter), Action::Details);
     assert_eq!(app.key(Key::Char('r')), Action::Refresh);
     for k in [
         Key::Char('q'),
@@ -670,11 +666,11 @@ fn the_values_are_those_of_status_and_list() {
     // The executor of this version gives no restore method.
     assert!(!server.iter().any(|l| l.contains("Restore")));
     // The codes only, then where to read them in full.
-    assert!(server.iter().any(|l| l == "  STOP polkit_rules_outdated"));
-    assert_eq!(
-        server.last().unwrap(),
-        "Details: quit and run pezate status"
-    );
+    assert!(server
+        .iter()
+        .any(|l| l == "  STOP polkit rules are out of date"));
+    assert!(server.iter().any(|l| l == "       (polkit_rules_outdated)"));
+    assert_eq!(server.last().unwrap(), "More: m, then Details");
     let flow: Vec<String> = m
         .flow_lines()
         .iter()
@@ -1147,7 +1143,8 @@ fn pane_rows(rows: &[Text], title: &str) -> Vec<String> {
 
 /// The right half of the Server and Flow rows: the Flow pane.
 fn flow_rows(rows: &[Text]) -> Vec<String> {
-    rows[1..9]
+    let top = usize::from(!rows[0].as_str().starts_with('+'));
+    rows[1 + top..9 + top]
         .iter()
         .map(|r| {
             let r = r.as_str();
@@ -1159,7 +1156,8 @@ fn flow_rows(rows: &[Text]) -> Vec<String> {
 
 /// The left half of the Server and Flow rows: the Server pane.
 fn server_rows(rows: &[Text]) -> Vec<String> {
-    rows[1..9]
+    let top = usize::from(!rows[0].as_str().starts_with('+'));
+    rows[1 + top..9 + top]
         .iter()
         .map(|r| {
             let r = r.as_str();
@@ -1284,18 +1282,20 @@ fn a_quiet_flow_shows_every_part_and_names_the_notes() {
         flow,
         [
             "Collector -> Planner -> Executor",
-            "OK Collector  07:01Z success",
+            "OK Collector  07:01Z done",
             "OK Planner  newest 07:00Z",
             "OK Executor  Waiting: 1 Applying: 1",
-            "OK Scanner  05:01Z success",
+            "OK Scanner  05:01Z done",
             "Next: fetch 08:30Z  scan 09:00Z",
             "Notes: network not narrowed; data",
-            "goes to an AI (see pezate status)",
+            "goes to an AI (see m, Details)",
         ],
         "{all}"
     );
-    assert!(rows[0].as_str().contains("- Flow ---"), "{all}");
-    assert!(!rows[0].as_str().contains("(more)"), "{all}");
+    // Under the line at the top (the plan being applied).
+    assert_eq!(rows[0].as_str(), format!(" {}", words::TOP_RUN_APPLY));
+    assert!(rows[1].as_str().contains("- Flow ---"), "{all}");
+    assert!(!rows[1].as_str().contains("(more)"), "{all}");
     assert!(!flow.iter().any(|r| r.contains("WARN")), "{all}");
     // Another warning of the planner is a WARN under it, not a note.
     let mut local = quiet_local();
@@ -1307,7 +1307,8 @@ fn a_quiet_flow_shows_every_part_and_names_the_notes() {
     let (rows, _) = app.render(BIG, Some(T0));
     let flow = flow_rows(&rows);
     assert_eq!(flow[2], "WARN Planner  newest 07:00Z");
-    assert_eq!(flow[3], "WARN ai_key_refused");
+    assert_eq!(flow[3], "WARN AI API key cannot be used");
+    assert_eq!(flow[4], "(ai_key_refused)");
     let m = &app.model;
     let lines: Vec<String> = m
         .flow_lines()
@@ -1317,11 +1318,11 @@ fn a_quiet_flow_shows_every_part_and_names_the_notes() {
     assert_eq!(
         &lines[lines.len() - 2..],
         [
-            "Details: quit and run pezate status",
-            "Notes: network not narrowed; data goes to an AI (see pezate status)",
+            "More: m, then Details",
+            "Notes: network not narrowed; data goes to an AI (see m, Details)",
         ]
     );
-    assert!(rows[0].as_str().contains("Flow (more)"));
+    assert!(rows[1].as_str().contains("Flow (more)"));
     // Only the warnings given are named; none, no line.
     let mut local = quiet_local();
     local.planner.retain(|w| w.code == planner::SENDING);
@@ -1334,7 +1335,7 @@ fn a_quiet_flow_shows_every_part_and_names_the_notes() {
         .collect();
     assert_eq!(
         lines.last().unwrap(),
-        "Notes: data goes to an AI (see pezate status)"
+        "Notes: data goes to an AI (see m, Details)"
     );
     let mut local = quiet_local();
     local.planner.clear();
@@ -1463,10 +1464,13 @@ fn warnings_are_codes_stop_first_with_where_to_read_them() {
         &server[at..],
         [
             "STOP Warnings: 3",
-            "  STOP polkit_rules_outdated",
-            "  WARN host_id_cloned",
-            "  WARN running_kernel_older",
-            "Details: quit and run pezate status",
+            "  STOP polkit rules are out of date",
+            "       (polkit_rules_outdated)",
+            "  WARN Machine ID has changed",
+            "       (host_id_cloned)",
+            "  WARN Reboot for the new kernel",
+            "       (running_kernel_older)",
+            "More: m, then Details",
         ]
     );
     // Only WARN ones: the count is WARN; none: OK and no Details.
@@ -1510,9 +1514,14 @@ fn warnings_are_codes_stop_first_with_where_to_read_them() {
         .iter()
         .map(|t| t.as_str().to_string())
         .collect();
-    assert_eq!(lines[1], "WARN Collector  07:01Z success");
-    assert_eq!(lines[2], "  WARN feed_first_fill_in_progress");
-    assert!(lines.contains(&"Details: quit and run pezate status".to_string()));
+    assert_eq!(lines[1], "WARN Collector  07:01Z done");
+    let first_fill = crate::status::collector::FEED_FIRST_FILL;
+    assert_eq!(
+        lines[2],
+        format!("  WARN {}", words::warning(Lang::En, first_fill).unwrap())
+    );
+    assert_eq!(lines[3], format!("       ({first_fill})"));
+    assert!(lines.contains(&"More: m, then Details".to_string()));
     // While the first fill runs, the empty list says how long it takes.
     let (rows, _) = app.render(BIG, Some(T0));
     let pane = pane_rows(&rows, "Waiting for approval (0)")
@@ -1831,3 +1840,6 @@ mod ja_tests;
 
 #[path = "dashboard_look_tests.rs"]
 mod look_tests;
+
+#[path = "dashboard_search_tests.rs"]
+mod search_tests;

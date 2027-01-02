@@ -4864,6 +4864,8 @@ mod tests {
             scan: None,
             audit_path: None,
             fetch_idle: None,
+            collect: None,
+            plan: None,
             next_fetch: None,
             next_scan: None,
         };

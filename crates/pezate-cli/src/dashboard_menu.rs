@@ -27,7 +27,13 @@
 //! - `Look for updates now`: [`CHECK_ASK`] in the same way; on a yes,
 //!   what `pezate check` sends (it only brings forward what the timers
 //!   do), once, and its result; any other answer sends nothing
-//!   ([`NOT_STARTED`]).
+//!   ([`NOT_STARTED`]). While a search for updates goes on (the
+//!   fetcher's, the collector's or the planner's unit is active,
+//!   whoever started it), nothing is asked and nothing is sent: the
+//!   entry is marked [`CHECK_RUNNING`], and choosing it, or a yes given
+//!   while one began, shows that it goes on ([`already_lines`]).
+//! - `Details`: what `pezate status` prints, with the warnings first,
+//!   from the last read; no request.
 //! - `All plans`: the text of `pezate list` for the same `list` answer
 //!   the panes were drawn from ([`all_plans`]); no request.
 //! - `Programs found by the scan`, `Check the audit log`, `Show the
@@ -54,9 +60,18 @@
 //! when the last `status` lists one), has `Write it out as files`
 //! ([`super::write_out`]) and `Reject`
 //! ([`super::approve::reject_hand_off`]) while it is `stored`, then
-//! `Show the planner's record`, under what `status` says of it. The Menu ends with [`SETUP_LINE`]: the screen
-//! never raises its rights. When a new read takes away the chosen
-//! entry, the choice falls on `All plans`, which sends nothing.
+//! `Show the planner's record`, under what `status` says of it. The
+//! entries are followed by [`SETUP_LINE`]: the screen never raises its
+//! rights. When a new read takes away the chosen entry, the choice
+//! falls on `All plans`, which sends nothing.
+//!
+//! Below [`SETUP_LINE`], never above it, a line with the command of
+//! the chosen entry at its right end, and the entry's description
+//! under that line, one to three rows ([`super::words::ABOUT`], [`Menu::lines_in`]). When
+//! they do not all fit, the line and the first row only (the first two
+//! for `Check the audit log`, whose second row must not be left out);
+//! when that does not fit either, nothing: the entries are never pushed
+//! out.
 //!
 //! Every value shown (plan ids, states, codes, user names, the texts of
 //! the commands) has been escaped by the command line's functions, and
@@ -107,6 +122,10 @@ pub const ALL_PLANS: &str = "All plans";
 pub const INTEGRITY: &str = "Programs found by the scan";
 /// `pezate audit`.
 pub const AUDIT: &str = "Check the audit log";
+/// `pezate status`, with the warnings first: the Details page.
+pub const DETAILS: &str = "Details";
+/// [`CHECK`] while a search for updates goes on.
+pub const CHECK_RUNNING: &str = "Look for updates now (running)";
 /// The last line of the Menu.
 pub const SETUP_LINE: &str = "To change the settings, leave this screen and type: pezate setup";
 /// The line in place of the entries of a plan being rolled back.
@@ -140,7 +159,7 @@ pub const PAUSED: &str = "Paused.";
 /// The line of `pezate resume` once the executor resumed.
 pub const RESUMED: &str = "Resumed.";
 /// The start of the fetcher and the scanner was asked for.
-pub const STARTED: &str = "Started. The download and the scan run in the background; a new plan, if any, appears here by itself.";
+pub const STARTED: &str = "Started. Progress and the result appear at the top of the dashboard.";
 /// `check_rate_limited`.
 pub const RATE_LIMITED: &str =
     "Not started: this runs at most once in 10 minutes. Try again later.";
@@ -175,6 +194,8 @@ pub const KEYED: &[(&str, &str)] = &[
     ("dash.menu_all_plans", ALL_PLANS),
     ("dash.menu_integrity", INTEGRITY),
     ("dash.menu_audit", AUDIT),
+    ("dash.menu_details", DETAILS),
+    ("dash.menu_check_running", CHECK_RUNNING),
     ("dash.menu_setup", SETUP_LINE),
     ("dash.menu_rolling_back", ROLLING_BACK),
     ("dash.keys_menu", KEYS_MENU),
@@ -287,6 +308,8 @@ pub enum Item {
     Integrity,
     /// `pezate audit`.
     Audit,
+    /// The Details page (`pezate status`).
+    Details,
 }
 
 impl Item {
@@ -307,6 +330,61 @@ impl Item {
             Item::AllPlans => ALL_PLANS,
             Item::Integrity => INTEGRITY,
             Item::Audit => AUDIT,
+            Item::Details => DETAILS,
+        }
+    }
+
+    /// The entry's text while a search for updates goes on or not.
+    pub fn text_now(self, running: bool) -> &'static str {
+        match self {
+            Item::Check if running => CHECK_RUNNING,
+            i => i.text(),
+        }
+    }
+
+    /// The entry's description in [`super::words::ABOUT`] and the
+    /// command it stands for (`<id>` for the plan's id), for `plan`, and
+    /// while a search goes on or not.
+    pub fn about(
+        self,
+        plan: Option<&Chosen>,
+        running: bool,
+    ) -> (&'static [&'static str], Option<&'static str>) {
+        let hand_off = plan.is_some_and(|p| p.hand_off.is_some());
+        let (name, command) = match self {
+            Item::ReadInFull => ("read_in_full", Some("pezate show <id>")),
+            Item::Reject if hand_off => ("reject_hand_off", Some("pezate reject <id>")),
+            Item::Reject => ("reject", Some("pezate reject <id>")),
+            Item::Second => ("second", Some("pezate approve --dangerous <id>")),
+            Item::Rollback => ("rollback", Some("pezate rollback <id>")),
+            Item::Keep => ("keep", Some("pezate keep <id>")),
+            Item::Planner => ("planner", Some("pezate audit --planner <id>")),
+            Item::WriteOut => ("write_out", Some("pezate hand-off <id>")),
+            Item::HandOffs => ("hand_offs", Some("pezate status")),
+            Item::Pause => ("pause", Some("pezate pause")),
+            Item::Resume => ("resume", Some("pezate resume")),
+            Item::Check if running => ("check_running", Some("pezate check")),
+            Item::Check => ("check", Some("pezate check")),
+            Item::AllPlans => ("all_plans", Some("pezate list")),
+            Item::Integrity => ("integrity", Some("pezate integrity")),
+            Item::Audit => ("audit", Some("pezate audit")),
+            Item::Details => ("details", Some("pezate status")),
+        };
+        let rows = super::words::ABOUT
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(&[][..], |(_, r)| *r);
+        (rows, command)
+    }
+
+    /// How many rows of its description are shown at least, when not
+    /// all fit: the first, and for [`Item::Audit`] the first two (the
+    /// second says what the check cannot prove).
+    fn about_min(self) -> usize {
+        if self == Item::Audit {
+            2
+        } else {
+            1
         }
     }
 
@@ -375,7 +453,7 @@ pub struct Menu {
 
 /// The entries for `plan` and a server whose executor is `paused`
 /// (`None` before a good read): with `commands`, those that run a
-/// command; without, only `All plans`.
+/// command; without, only `Details` and `All plans`.
 pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec<Item> {
     items_with(plan, paused, commands, false)
 }
@@ -383,7 +461,9 @@ pub fn items(plan: Option<&Chosen>, paused: Option<bool>, commands: bool) -> Vec
 /// [`items`], with [`Item::HandOffs`] when `hand_offs` (the last read
 /// lists a stored hand-off) and the commands are offered. For a chosen
 /// hand-off, its entries only: `Write it out as files` and `Reject`
-/// (while it is `stored`), then the planner's record.
+/// (while it is `stored`), then the planner's record. The entries of
+/// the server begin with `Details`, offered also before a good read and
+/// without the commands: it sends nothing.
 pub fn items_with(
     plan: Option<&Chosen>,
     paused: Option<bool>,
@@ -411,6 +491,7 @@ pub fn items_with(
         }
         out.push(Item::Planner);
     }
+    out.push(Item::Details);
     if commands {
         match paused {
             Some(false) => out.push(Item::Pause),
@@ -468,6 +549,42 @@ impl Menu {
     /// The Menu's lines in `lang`, folded at `width` columns, and the
     /// line of the chosen entry.
     pub fn lines(&self, lang: Lang, width: usize) -> (Vec<Text>, usize) {
+        self.lines_with(lang, width, false)
+    }
+
+    /// [`Menu::lines`] on a page of `height` rows, while a search for
+    /// updates goes on (`running`) or not, with the line of the chosen
+    /// entry's command and its description below [`SETUP_LINE`], as
+    /// many of its rows as fit (see the module).
+    pub fn lines_in(
+        &self,
+        lang: Lang,
+        width: usize,
+        height: usize,
+        running: bool,
+    ) -> (Vec<Text>, usize) {
+        let (mut out, chosen) = self.lines_with(lang, width, running);
+        let Some(item) = self.chosen() else {
+            return (out, chosen);
+        };
+        let (rows, command) = item.about(self.plan.as_ref(), running);
+        let rows: Vec<Vec<Text>> = rows
+            .iter()
+            .map(|r| Text::own(super::words::t(lang, r)).wrap(width.max(1)))
+            .collect();
+        let room = height.saturating_sub(out.len());
+        for n in [rows.len(), item.about_min().min(rows.len())] {
+            let need = 1 + rows[..n].iter().map(Vec::len).sum::<usize>();
+            if n > 0 && need <= room {
+                out.push(Text::own(&about_line(width, command)));
+                out.extend(rows[..n].iter().flatten().cloned());
+                break;
+            }
+        }
+        (out, chosen)
+    }
+
+    fn lines_with(&self, lang: Lang, width: usize, running: bool) -> (Vec<Text>, usize) {
         let mut out = Vec::new();
         let mut chosen = 0;
         let said = |out: &mut Vec<Text>, line: &str| {
@@ -489,7 +606,7 @@ impl Menu {
                     chosen = out.len();
                 }
             }
-            for (n, l) in Text::own(&format!("{mark}{}", t(lang, item.text())))
+            for (n, l) in Text::own(&format!("{mark}{}", t(lang, item.text_now(running))))
                 .wrap(width.max(3))
                 .into_iter()
                 .enumerate()
@@ -536,6 +653,47 @@ impl Menu {
         out.extend(Text::own(t(lang, SETUP_LINE)).wrap(width.max(1)));
         (out, chosen)
     }
+}
+
+/// The line over the description of the chosen entry, `width` columns
+/// of `-`, with ` <command> ---` at its right end when there is one and
+/// it fits.
+pub fn about_line(width: usize, command: Option<&str>) -> String {
+    match command {
+        Some(c) if pezate_i18n::width(c) + 8 <= width => {
+            let tail = format!(" {c} ---");
+            format!("{}{tail}", "-".repeat(width - pezate_i18n::width(&tail)))
+        }
+        _ => "-".repeat(width),
+    }
+}
+
+/// How a check from the Menu ended ([`check`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checked {
+    /// The answer was not a yes: nothing was sent.
+    No,
+    /// A search for updates went on, since this time, when the yes was
+    /// given: nothing was sent.
+    Running(i64),
+    /// Sent, and the executor started the units.
+    Started,
+    /// Sent, and refused, or it failed.
+    Refused,
+}
+
+/// The two lines of a choice of `Look for updates now` while a search
+/// goes on since `since` (seconds since 1970, at `now`): that nothing
+/// new was started, and where the progress and the result are.
+pub fn already_lines(since: i64, now: Option<i64>, lang: Lang) -> Vec<String> {
+    let w = |e| super::words::t(lang, e);
+    vec![
+        pezate_i18n::subst(
+            w(super::words::CHECK_ALREADY),
+            &[("time", &super::short_time(since, now))],
+        ),
+        w(super::words::ABOUT_CHECK_3).to_string(),
+    ]
 }
 
 /// What the line form of a command ended with.
@@ -591,23 +749,39 @@ fn done_line<'a>(line: &'a str, known: &'static str, lang: Lang) -> &'a str {
 }
 
 /// Check (see the module): the terminal given back, then [`CHECK_ASK`];
-/// on a yes, one [`Commands::check`] and its lines ([`check_lines`]);
-/// any other answer, [`NOT_STARTED`] and nothing sent. The texts in
-/// `lang`.
+/// on a yes, `running` is asked once more (it reads the units again:
+/// the start of a search, of the screen or of a timer, in the seconds
+/// the question waited) and, when a search goes on, its
+/// [`already_lines`] and nothing sent; else one [`Commands::check`] and
+/// its lines ([`check_lines`]). Any other answer, [`NOT_STARTED`] and
+/// nothing sent. The texts in `lang`.
 pub fn check<D: Device, C: Commands>(
     term: Term<D>,
     cmd: &mut C,
     lang: Lang,
-) -> io::Result<Term<D>> {
+    running: &mut dyn FnMut() -> (Option<i64>, Option<i64>),
+) -> io::Result<(Term<D>, Checked)> {
     let mut lent = term.hand_back()?;
-    if !lent.confirm(t(lang, CHECK_ASK)) {
+    let checked = if !lent.confirm(t(lang, CHECK_ASK)) {
         write_folded(&mut lent, t(lang, NOT_STARTED))?;
-    } else {
-        for l in check_lines(&cmd.check(lang), lang) {
+        Checked::No
+    } else if let (Some(since), now) = running() {
+        for l in already_lines(since, now, lang) {
             write_folded(&mut lent, &l)?;
         }
-    }
-    super::approve::finish(lent, lang)
+        Checked::Running(since)
+    } else {
+        let result = cmd.check(lang);
+        for l in check_lines(&result, lang) {
+            write_folded(&mut lent, &l)?;
+        }
+        if result.is_ok() {
+            Checked::Started
+        } else {
+            Checked::Refused
+        }
+    };
+    Ok((super::approve::finish(lent, lang)?, checked))
 }
 
 /// The lines before the question of a resume, from the last `status`
@@ -692,15 +866,24 @@ pub fn blocked_plans(e: &str) -> Option<Vec<String>> {
     )
 }
 
-/// The lines of the result of `check`: [`STARTED`] and the text of
-/// `pezate check`; for `check_rate_limited`, [`RATE_LIMITED`] and the
-/// refusal line; any other refusal as `pezate check` says it.
+/// The lines of the result of `check`: [`STARTED`], where the progress
+/// and the result are and that the screen may be used or closed
+/// ([`super::words::CHECK_STARTED_MORE`]), then the waiting line of
+/// `pezate check` (not its lines per unit, which point to `pezate
+/// status`); for `check_rate_limited`, [`RATE_LIMITED`] and the refusal
+/// line; any other refusal as `pezate check` says it. An answer of the
+/// executor that a unit still runs after its start (`check_running` in
+/// the audit log) is a start: the units were started.
 pub fn check_lines(result: &Result<String, String>, lang: Lang) -> Vec<String> {
     let mut out = Vec::new();
     match result {
-        Ok(text) => {
+        Ok(_) => {
             out.push(t(lang, STARTED).to_string());
-            out.extend(text.lines().map(str::to_string));
+            out.push(super::words::t(lang, super::words::CHECK_STARTED_MORE).to_string());
+            out.push(
+                pezate_i18n::tr_en(lang, crate::check_now::KEYED, pezate_ipc::check::CHECK_WAIT)
+                    .to_string(),
+            );
         }
         Err(e) => {
             let limited = format!(

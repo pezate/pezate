@@ -384,8 +384,8 @@ const NOT_READ: &str = "The executor could not be read:";
 const LAST_GOOD: &str = "Last good read: {time}";
 const NEVER_GOOD: &str = "Last good read: none";
 const FROM_THAT_READ: &str = "Values from that read:";
-const DETAILS: &str = "Details: quit and run pezate status";
-const NOTES: &str = "Notes: {names} (see pezate status)";
+const DETAILS: &str = "More: m, then Details";
+const NOTES: &str = "Notes: {names} (see m, Details)";
 const NOTE_NOT_NARROWED: &str = "network not narrowed";
 const NOTE_SENDING: &str = "data goes to an AI";
 const NO_DATA: &str = "- no data";
@@ -470,7 +470,7 @@ pub const HELP_LINES: &[(&str, &str)] = &[
     ),
     (
         "dash.help_labels",
-        "Labels: OK  WARN  STOP  - no data (no value read yet)",
+        "Status: OK fine  WARN look at it  STOP a person must check  - no value yet",
     ),
     ("dash.help_mark", "The pane in use has > before its title."),
     ("dash.help_utc", "Times are in UTC (Z)."),
@@ -643,6 +643,28 @@ pub trait Source {
     fn local(&mut self) -> Local;
     /// A uid's user name.
     fn name_of(&self, uid: u32) -> Option<String>;
+    /// The reads of `pezate status` that the screen does not make at each
+    /// read, for the Details page: the executor's unit when the executor
+    /// could not be reached (`error`, the error of the last read), the
+    /// notifier's warnings and the integrity line. Only files and
+    /// systemd's view of the unit, read only; never a request to the
+    /// executor. The default reads nothing.
+    fn status_more(&mut self, error: Option<&str>) -> StatusMore {
+        let _ = error;
+        StatusMore::default()
+    }
+}
+
+/// What [`Source::status_more`] read.
+#[derive(Debug, Clone, Default)]
+pub struct StatusMore {
+    /// The executor's unit, when it was asked.
+    pub service: Option<st::service::ServiceState>,
+    /// The notifier's warnings.
+    pub notifier: Vec<st::notifier::Warning>,
+    /// The integrity part; `None` when not read (then as a missing
+    /// status file).
+    pub integrity: Option<crate::integrity::Integrity>,
 }
 
 /// One read.
@@ -717,6 +739,94 @@ pub struct Model {
     seen_active: BTreeSet<String>,
     names: BTreeMap<u32, Option<String>>,
     lang: Lang,
+    search: Option<Search>,
+    /// The result of the last search, the time it was seen to end.
+    result: Option<(String, i64)>,
+    /// A search was asked for from this screen at this time, with the
+    /// plans listed then, and not seen to begin yet.
+    watch: Option<(i64, BTreeSet<String>)>,
+}
+
+/// How long the result of a search for updates stays on the top line,
+/// in seconds, unless a new search begins.
+pub const RESULT_KEPT: i64 = 600;
+
+/// How long, in seconds, a search is still taken as going on after the
+/// last read that saw one of its units active, when none is active now
+/// and its end was not seen: each unit starts the next one, and a read
+/// may fall between them.
+pub const SEARCH_GAP: i64 = 120;
+
+/// The step a search for updates is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// The fetcher downloads.
+    Fetch,
+    /// The fetcher downloads, in the first fill.
+    FirstFill,
+    /// The collector reads the data.
+    Collect,
+    /// The planner plans.
+    Plan,
+}
+
+/// A search for updates this screen saw: the fetcher's, the
+/// collector's and the planner's units, one after the other.
+#[derive(Debug, Clone)]
+struct Search {
+    /// When it began, seconds since 1970.
+    since: i64,
+    /// The plans and hand-offs listed when it began.
+    known: BTreeSet<String>,
+    step: Step,
+    /// The last read that saw one of its units active.
+    seen_active: i64,
+    /// Asked for from this screen, or chosen there while it went on:
+    /// its result is shown whatever it is, a planner that did not run
+    /// too. Else only a new plan or a failure is.
+    watched: bool,
+}
+
+/// The step of the search that the units `u` show active now, if one
+/// is; `first_fill` when the collector's first fill goes on.
+fn active_step(u: &units::Units, first_fill: bool) -> Option<Step> {
+    let on = |x: &Option<units::UnitLast>| x.as_ref().is_some_and(units::UnitLast::running);
+    if on(&u.plan) {
+        Some(Step::Plan)
+    } else if on(&u.collect) {
+        Some(Step::Collect)
+    } else if on(&u.fetch) {
+        Some(if first_fill {
+            Step::FirstFill
+        } else {
+            Step::Fetch
+        })
+    } else {
+        None
+    }
+}
+
+/// When the active unit of `u` started (the fetcher's whole series of
+/// runs in a first fill), if one is active and it is known.
+fn active_since(u: &units::Units) -> Option<i64> {
+    [&u.fetch, &u.collect, &u.plan]
+        .into_iter()
+        .flatten()
+        .filter(|x| x.running())
+        .filter_map(|x| x.left_inactive.or(x.started))
+        .min()
+}
+
+/// Whether the units `u` show the end of a search begun at `since`: the
+/// planner ended after it, or the collector failed after it.
+fn search_ended(u: &units::Units, since: i64) -> bool {
+    fn after(x: &Option<units::UnitLast>, since: i64) -> Option<&units::UnitLast> {
+        x.as_ref()
+            .filter(|x| !x.running())
+            .filter(|x| x.exited.is_some_and(|e| e >= since))
+    }
+    after(&u.plan, since).is_some()
+        || after(&u.collect, since).is_some_and(|c| c.result != units::SUCCESS)
 }
 
 /// Whether a procedure in `s` is applied or rolled back now, or stopped
@@ -789,17 +899,24 @@ fn short_time(t: i64, now: Option<i64>) -> String {
 }
 
 /// A unit's last run in the Flow pane, from the words of `pezate
-/// status`'s `Last fetch:` and `Last scan:` lines with [`short_time`]:
-/// `-` when it never ran, `STOP` when its result is not `success`
-/// (also when it never ran: systemd refused its start), `OK` otherwise.
+/// status`'s `Last fetch:` and `Last scan:` lines with [`short_time`],
+/// each result in words ([`words::VALUE_WORDS`]): `-` when it never ran,
+/// `STOP` when its result is not `success` (also when it never ran:
+/// systemd refused its start), `WARN` when the fetcher waits to retry a
+/// source that failed (`backing_off`, with the words of the failure and
+/// its code on the rows after it), `OK` otherwise.
 fn unit_value(
     u: Option<&units::UnitLast>,
     idle: Option<&units::FetchIdle>,
     now: Option<i64>,
     lang: Lang,
-) -> (Label, String) {
+) -> (Label, String, Vec<String>) {
     let Some(u) = u else {
-        return (Label::None, t(lang, h::UNIT_UNKNOWN).to_string());
+        return (
+            Label::None,
+            t(lang, h::UNIT_UNKNOWN).to_string(),
+            Vec::new(),
+        );
     };
     if u.running() {
         let since = u
@@ -808,13 +925,19 @@ fn unit_value(
         return (
             Label::Ok,
             format!("{} {since}", t(lang, h::UNIT_RUNNING_SINCE)),
+            Vec::new(),
         );
     }
+    let word = |code: &str| words::value(lang, code).map_or_else(|| ident(code), str::to_string);
     let result = ident(u.result);
     let ok = u.result == units::SUCCESS;
     let Some(exited) = u.exited else {
         return if ok {
-            (Label::None, t(lang, h::UNIT_NEVER_RAN).to_string())
+            (
+                Label::None,
+                t(lang, h::UNIT_NEVER_RAN).to_string(),
+                Vec::new(),
+            )
         } else {
             (
                 Label::Stop,
@@ -823,24 +946,82 @@ fn unit_value(
                     t(lang, h::UNIT_NEVER_RAN),
                     t(lang, h::UNIT_NOW)
                 ),
+                Vec::new(),
             )
         };
     };
     let at = short_time(exited, now);
+    let mut more = Vec::new();
     let text = match (idle, ok) {
-        (Some(units::FetchIdle::NothingDue), _) => format!("{at} {}", h::UNIT_NOTHING_DUE),
-        (Some(units::FetchIdle::BackingOff(Some(code))), _) => {
-            format!("{at} {} ({})", h::UNIT_BACKING_OFF, ident(code))
+        (Some(units::FetchIdle::NothingDue), _) => format!("{at} {}", word(h::UNIT_NOTHING_DUE)),
+        (Some(units::FetchIdle::BackingOff(code)), _) => {
+            if let Some(code) = code {
+                if let Some(w) = words::value(lang, code) {
+                    more.push(format!("{VALUE_PAD}{w}"));
+                }
+                more.push(format!("{VALUE_PAD}({})", ident(code)));
+            }
+            format!("{at} {}", word(h::UNIT_BACKING_OFF))
         }
-        (Some(units::FetchIdle::BackingOff(None)), _) => format!("{at} {}", h::UNIT_BACKING_OFF),
-        (None, true) => format!("{at} {result}"),
+        (None, true) => format!("{at} {}", word(units::SUCCESS)),
         (None, false) if u.result == units::START_LIMIT_HIT => {
             format!("{at}; {}: {result}", t(lang, h::UNIT_NOW))
         }
         (None, false) => format!("{at} {} ({result})", t(lang, h::UNIT_FAILED)),
     };
-    (if ok { Label::Ok } else { Label::Stop }, text)
+    let label = match (ok, idle) {
+        (false, _) => Label::Stop,
+        (true, Some(units::FetchIdle::BackingOff(_))) => Label::Warn,
+        (true, _) => Label::Ok,
+    };
+    (label, text, more)
 }
+
+/// The indent of the rows under a part's line in the Flow pane, and
+/// of a warning's code under its words: after `  WARN `.
+const VALUE_PAD: &str = "       ";
+
+/// The rows of one warning: its label and its words, then its code in
+/// brackets under them (with `x<count>` when it is given `count` times,
+/// once for each source), each after `indent`; a code without words is
+/// shown alone, as it is.
+fn warning_rows(lang: Lang, label: Label, code: &str, count: usize, indent: &str) -> Vec<Text> {
+    let times = if count > 1 {
+        format!(" x{count}")
+    } else {
+        String::new()
+    };
+    match words::warning(lang, code) {
+        Some(w) => vec![
+            Text::own(&format!("{indent}  {} {w}", label.text())),
+            Text::own(&format!("{indent}{VALUE_PAD}({}){times}", ident(code))),
+        ],
+        None => vec![Text::own(&format!(
+            "{indent}  {} {}{times}",
+            label.text(),
+            ident(code)
+        ))],
+    }
+}
+
+/// `codes` once each, in the order they come, with how many times each
+/// does; `fetch_resolve_failing` (the cause, when it is known) first.
+fn counted<'a>(codes: impl Iterator<Item = &'a str>) -> Vec<(&'a str, usize)> {
+    let mut out: Vec<(&str, usize)> = Vec::new();
+    for c in codes {
+        match out.iter_mut().find(|(x, _)| *x == c) {
+            Some((_, n)) => *n += 1,
+            None => out.push((c, 1)),
+        }
+    }
+    out.sort_by_key(|(c, _)| *c != crate::status::collector::FETCH_RESOLVE_FAILING);
+    out
+}
+
+/// The executor's warnings the dashboard shows as a note, not a `WARN`:
+/// it only says how files are opened, and a person has nothing to do
+/// (`pezate status` and its JSON keep it as a warning).
+pub const NOTE_SERVER_WARNINGS: &[&str] = &[pezate_ipc::warning::OPENAT2_FALLBACK];
 
 impl Default for Model {
     fn default() -> Model {
@@ -860,6 +1041,9 @@ impl Model {
             seen_active: BTreeSet::new(),
             names: BTreeMap::new(),
             lang: Lang::En,
+            search: None,
+            result: None,
+            watch: None,
         }
     }
 
@@ -909,6 +1093,223 @@ impl Model {
                 self.failure = Some(e);
             }
         }
+        self.follow_search();
+    }
+
+    /// The plans and the hand-offs of the last good read, by id.
+    fn listed_ids(&self) -> BTreeSet<String> {
+        self.plans()
+            .iter()
+            .map(|p| p.plan_id.clone())
+            .chain(self.hand_offs().iter().map(|x| x.plan_id.clone()))
+            .collect()
+    }
+
+    /// Follow the search for updates with the units of the last read: it
+    /// begins when one of its units is active, and ends when the planner
+    /// ended after it began, the collector failed, or none of its units
+    /// was active for [`SEARCH_GAP`]; then its result is kept for the top
+    /// line ([`Model::top_line`]). A unit not read changes nothing.
+    fn follow_search(&mut self) {
+        let Some(now) = self.local.now else {
+            return;
+        };
+        let u = self.local.units.clone();
+        if u.fetch.is_none() || u.collect.is_none() || u.plan.is_none() {
+            return;
+        }
+        let step = active_step(&u, self.first_fill());
+        if let Some(step) = step {
+            if let Some(s) = &mut self.search {
+                s.step = step;
+                s.seen_active = now;
+                return;
+            }
+            let (watched, known) = match self.watch.take() {
+                Some((_, known)) => (true, known),
+                None => (false, self.listed_ids()),
+            };
+            self.search = Some(Search {
+                since: active_since(&u).unwrap_or(now),
+                known,
+                step,
+                seen_active: now,
+                watched,
+            });
+            self.result = None;
+            return;
+        }
+        // Asked for here, and already over before a read saw it run.
+        let pending = self.watch.as_ref().map(|(at, _)| *at);
+        if let (None, Some(at)) = (&self.search, pending) {
+            if search_ended(&u, at) {
+                let known = self.watch.take().map(|(_, k)| k).unwrap_or_default();
+                self.search = Some(Search {
+                    since: at,
+                    known,
+                    step: Step::Plan,
+                    seen_active: now,
+                    watched: true,
+                });
+            }
+        }
+        let Some(s) = &self.search else {
+            return;
+        };
+        if search_ended(&u, s.since) || now - s.seen_active >= SEARCH_GAP {
+            if let Some(s) = self.search.take() {
+                self.end_search(&s, now);
+            }
+        }
+    }
+
+    /// The result of the search `s` that ended, seen at `now`: kept for
+    /// the top line when `s` was watched, or it made a new plan, or
+    /// something failed.
+    fn end_search(&mut self, s: &Search, now: i64) {
+        let u = &self.local.units;
+        let after = |x: &Option<units::UnitLast>| {
+            x.as_ref()
+                .filter(|x| x.exited.is_some_and(|e| e >= s.since))
+                .copied()
+        };
+        let (fetch, collect, plan) = (after(&u.fetch), after(&u.collect), after(&u.plan));
+        let failed = |x: &Option<units::UnitLast>| x.is_some_and(|x| x.result != units::SUCCESS);
+        let at = [collect, plan]
+            .iter()
+            .flatten()
+            .filter_map(|x| x.exited)
+            .max()
+            .unwrap_or(now);
+        let new = self.listed_ids().difference(&s.known).count();
+        // The reason of the fetcher's failure, when every source failed
+        // with it (one source fetched, or failing otherwise, is not it).
+        let all_failed_by = |code: &str| {
+            self.local
+                .collector
+                .as_ref()
+                .and_then(|c| c.status.as_ref())
+                .is_some_and(|c| {
+                    !c.sources.is_empty()
+                        && c.sources
+                            .iter()
+                            .all(|x| x.fetch_last_failure.as_deref() == Some(code))
+                })
+        };
+        // Its result is shown to a person (asked for here, or chosen here
+        // while it went on), it ended as no unit was active for
+        // SEARCH_GAP, and the planner did not end after it began (systemd
+        // skipped it, say). A timer's search nobody chose says nothing.
+        let not_run = s.watched && plan.is_none();
+        let warned = self
+            .local
+            .collector
+            .as_ref()
+            .is_some_and(|c| !c.warnings.is_empty())
+            || self
+                .local
+                .planner
+                .iter()
+                .any(|w| !NOTE_WARNINGS.iter().any(|(c, _)| *c == w.code));
+        use words::*;
+        let (text, failure) = if failed(&collect) {
+            (TOP_END_COLLECT_FAILED, true)
+        } else if failed(&plan) {
+            (TOP_END_PLAN_FAILED, true)
+        } else if new > 0 {
+            (TOP_END_NEW, false)
+        } else if matches!(u.fetch_idle, Some(units::FetchIdle::BackingOff(_))) {
+            (TOP_END_BACKING_OFF, true)
+        } else if not_run && !failed(&fetch) {
+            (TOP_END_PLAN_NOT_RUN, true)
+        } else if matches!(u.fetch_idle, Some(units::FetchIdle::NothingDue)) {
+            (TOP_END_RECENT, false)
+        } else if failed(&fetch) {
+            let text = if all_failed_by(pezate_plan_model::collect_status::FETCH_RESOLVE_FAILED) {
+                TOP_END_RESOLVE
+            } else if all_failed_by("fetch_connect_failed") {
+                TOP_END_CONNECT
+            } else {
+                TOP_END_FETCH_FAILED
+            };
+            (text, true)
+        } else if warned {
+            (TOP_END_NONE_WARN, false)
+        } else {
+            (TOP_END_NONE, false)
+        };
+        if s.watched || new > 0 || failure {
+            let line = fill(
+                words::t(self.lang, text),
+                &[
+                    ("time", &short_time(at, Some(now))),
+                    ("n", &new.to_string()),
+                ],
+            );
+            self.push(Some(now), None, line.clone());
+            self.result = Some((line, now));
+        }
+    }
+
+    /// Watch the search for updates asked for from this screen at `at`
+    /// (or chosen there while one goes on): its result is shown whatever
+    /// it is.
+    pub fn watch_search(&mut self, at: Option<i64>) {
+        if let Some(s) = &mut self.search {
+            s.watched = true;
+            return;
+        }
+        let at = at.or(self.local.now).unwrap_or(0);
+        self.watch = Some((at, self.listed_ids()));
+        self.result = None;
+    }
+
+    /// When the search for updates that goes on began, if one does: from
+    /// the units `fresh`, read just now, when given (an active unit, or
+    /// the search this screen follows when they do not show its end), else
+    /// from the last read.
+    pub fn search_since(&self, fresh: Option<&units::Units>) -> Option<i64> {
+        let followed = self.search.as_ref().map(|s| s.since);
+        let Some(u) = fresh else {
+            return followed;
+        };
+        if active_step(u, false).is_some() {
+            return active_since(u).or(followed).or(self.local.now);
+        }
+        followed.filter(|since| !search_ended(u, *since))
+    }
+
+    /// The line at the top of the screen, if there is one: a plan being
+    /// rolled back or applied, else the search for updates that goes on
+    /// and its step, else the result of the last one for
+    /// [`RESULT_KEPT`] seconds.
+    pub fn top_line(&self) -> Option<String> {
+        let now = self.local.now;
+        let states: Vec<State> = self
+            .plans()
+            .iter()
+            .map(|p| st::shown_state(p, now))
+            .collect();
+        let w = |e| words::t(self.lang, e);
+        if states.contains(&State::RollingBack) {
+            return Some(w(words::TOP_RUN_ROLLBACK).to_string());
+        }
+        // Only while its steps run: the health check after them
+        // (`verifying`) is in the Apply pane alone.
+        if states.contains(&State::Running) {
+            return Some(w(words::TOP_RUN_APPLY).to_string());
+        }
+        if let Some(s) = &self.search {
+            let text = match s.step {
+                Step::Fetch => words::TOP_RUN_FETCH,
+                Step::FirstFill => words::TOP_RUN_FIRST_FILL,
+                Step::Collect => words::TOP_RUN_COLLECT,
+                Step::Plan => words::TOP_RUN_PLAN,
+            };
+            return Some(fill(w(text), &[("time", &short_time(s.since, now))]));
+        }
+        let (line, at) = self.result.as_ref()?;
+        (now.is_some_and(|n| n - at < RESULT_KEPT)).then(|| line.clone())
     }
 
     fn push(&mut self, at: Option<i64>, plan: Option<&str>, text: String) {
@@ -1068,14 +1469,27 @@ impl Model {
             return out;
         };
         let names = |uid: u32| self.names.get(&uid).cloned().flatten();
+        let running = format!("{}: running", h::EXECUTOR);
         for l in st::head_lines(s, &names).lines() {
             // The values (times, user names, codes, state names) are
-            // copied as they are.
-            let l = pezate_i18n::tr_line_flat(self.lang, KEYED, l);
+            // copied as they are; the executor's mode `running` is said
+            // in words.
+            let l = if l == running {
+                fill(
+                    self.t(HEAD_EXECUTOR),
+                    &[("mode", words::t(self.lang, words::V_RUNNING))],
+                )
+            } else {
+                pezate_i18n::tr_line_flat(self.lang, KEYED, l)
+            };
             out.push(Text::own(&format!("{indent}{l}")));
         }
-        let mut codes: Vec<(Label, &String)> =
-            s.warnings.iter().map(|w| (server_label(w), w)).collect();
+        let mut codes: Vec<(Label, &String)> = s
+            .warnings
+            .iter()
+            .filter(|w| !NOTE_SERVER_WARNINGS.contains(&w.as_str()))
+            .map(|w| (server_label(w), w))
+            .collect();
         // STOP first; the order of `status` otherwise.
         codes.sort_by_key(|(l, _)| *l != Label::Stop);
         let label = codes.first().map_or(Label::Ok, |(l, _)| *l);
@@ -1085,10 +1499,21 @@ impl Model {
             fill(self.t(WARNINGS), &[("n", &codes.len().to_string())])
         )));
         for (l, w) in codes.iter().take(3) {
-            out.push(Text::own(&format!("{indent}  {} {}", l.text(), ident(w))));
+            out.extend(warning_rows(self.lang, *l, w, 1, indent));
         }
         if !codes.is_empty() {
             out.push(Text::own(&format!("{indent}{}", self.t(DETAILS))));
+        }
+        let notes: Vec<&str> = NOTE_SERVER_WARNINGS
+            .iter()
+            .filter(|c| s.warnings.iter().any(|w| w == *c))
+            .filter_map(|c| words::warning(self.lang, c))
+            .collect();
+        if !notes.is_empty() {
+            out.push(Text::own(&format!(
+                "{indent}{}",
+                fill(self.t(NOTES), &[("names", &notes.join("; "))])
+            )));
         }
         out
     }
@@ -1109,7 +1534,7 @@ impl Model {
             .collector
             .as_ref()
             .map_or(&[][..], |c| c.warnings.as_slice());
-        let (label, value) = unit_value(
+        let (label, value, more) = unit_value(
             local.units.fetch.as_ref(),
             local.units.fetch_idle.as_ref(),
             now,
@@ -1125,13 +1550,10 @@ impl Model {
             label.text(),
             self.t(COLLECTOR)
         )));
-        for w in cw {
+        out.extend(more.iter().map(|m| Text::own(m)));
+        for (code, n) in counted(cw.iter().map(|w| w.code)) {
             codes = true;
-            out.push(Text::own(&format!(
-                "  {} {}",
-                Label::Warn.text(),
-                ident(w.code)
-            )));
+            out.extend(warning_rows(self.lang, Label::Warn, code, n, ""));
         }
         // The planner: the newest procedure, then its warnings but those
         // of the notes.
@@ -1165,13 +1587,26 @@ impl Model {
             label.text(),
             self.t(PLANNER)
         )));
-        for w in pw {
+        for (code, n) in counted(pw.iter().map(|w| w.code)) {
             codes = true;
-            out.push(Text::own(&format!(
-                "  {} {}",
-                Label::Warn.text(),
-                ident(w.code)
-            )));
+            out.extend(warning_rows(self.lang, Label::Warn, code, n, ""));
+        }
+        // The collector's and the planner's units, when their last run
+        // failed.
+        for (unit, u) in [
+            (units::COLLECT_UNIT, local.units.collect.as_ref()),
+            (units::PLAN_UNIT, local.units.plan.as_ref()),
+        ] {
+            if let Some(u) = u.filter(|u| !u.running() && u.exited.is_some()) {
+                if u.result != units::SUCCESS {
+                    out.push(Text::own(&format!(
+                        "  {} {unit} {} ({})",
+                        Label::Stop.text(),
+                        t(self.lang, h::UNIT_FAILED),
+                        ident(u.result)
+                    )));
+                }
+            }
         }
         // The executor: no numbers before a good read.
         let label = match (&self.failure, &self.good) {
@@ -1198,7 +1633,7 @@ impl Model {
             self.t(EXECUTOR)
         )));
         // The scanner, and when the timers start the next runs.
-        let (label, value) = unit_value(local.units.scan.as_ref(), None, now, self.lang);
+        let (label, value, _) = unit_value(local.units.scan.as_ref(), None, now, self.lang);
         out.push(Text::own(&format!(
             "{} {}  {value}",
             label.text(),
@@ -1382,6 +1817,120 @@ impl Model {
                 }
             })
             .collect()
+    }
+
+    /// The error of the last read, if it failed.
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    /// The warnings now, each with its label, code and how many times it
+    /// is given: the executor's (but [`NOTE_SERVER_WARNINGS`]), `STOP`
+    /// first, then the collector's, the planner's (but
+    /// [`NOTE_WARNINGS`]) and the notifier's `notifier`, each `WARN`.
+    fn warnings_now<'a>(
+        &'a self,
+        notifier: &'a [st::notifier::Warning],
+    ) -> Vec<(Label, &'a str, usize)> {
+        let mut out: Vec<(Label, &str, usize)> = Vec::new();
+        if let (Some((s, _)), None) = (&self.good, &self.failure) {
+            let mut codes: Vec<(Label, &str, usize)> = s
+                .warnings
+                .iter()
+                .filter(|w| !NOTE_SERVER_WARNINGS.contains(&w.as_str()))
+                .map(|w| (server_label(w), w.as_str(), 1))
+                .collect();
+            codes.sort_by_key(|(l, _, _)| *l != Label::Stop);
+            out.extend(codes);
+        }
+        let cw = self
+            .local
+            .collector
+            .as_ref()
+            .map_or(&[][..], |c| c.warnings.as_slice());
+        let rest = counted(
+            cw.iter()
+                .map(|w| w.code)
+                .chain(
+                    self.local
+                        .planner
+                        .iter()
+                        .filter(|w| !NOTE_WARNINGS.iter().any(|(c, _)| *c == w.code))
+                        .map(|w| w.code),
+                )
+                .chain(notifier.iter().map(|w| w.code)),
+        );
+        out.extend(rest.into_iter().map(|(c, n)| (Label::Warn, c, n)));
+        out
+    }
+
+    /// The Details page, from the last read and `more`: its first line
+    /// (when it was read, and that `r` reads again), then the warnings
+    /// now in the display language, each with its code, and the text of
+    /// `pezate status` as that command prints it.
+    pub fn details_lines(&self, more: &StatusMore) -> (String, Vec<String>) {
+        let lang = self.lang;
+        let w = |e| words::t(lang, e);
+        let now = self.local.now;
+        let at = now.map_or_else(|| "-".to_string(), |t| short_time(t, now));
+        let first = fill(w(words::DETAILS_READ_AT), &[("time", &at)]);
+        let warnings = self.warnings_now(&more.notifier);
+        let mut out = vec![fill(
+            w(words::DETAILS_WARNINGS),
+            &[("n", &warnings.len().to_string())],
+        )];
+        if warnings.is_empty() {
+            out.push(w(words::DETAILS_NONE).to_string());
+        }
+        for (label, code, n) in &warnings {
+            let times = if *n > 1 {
+                format!(" x{n}")
+            } else {
+                String::new()
+            };
+            out.push(match words::warning(lang, code) {
+                Some(words) => format!("  {} {words} ({}){times}", label.text(), ident(code)),
+                None => format!("  {} {}{times}", label.text(), ident(code)),
+            });
+        }
+        out.push(String::new());
+        out.push(w(words::DETAILS_BELOW).to_string());
+        let exec = match &self.failure {
+            Some(_) => None,
+            None => self.good.as_ref().map(|(s, _)| s),
+        };
+        let busy = self.failure.as_deref().is_some_and(|e| {
+            e.starts_with(&format!(
+                "executor refused: {} (",
+                pezate_ipc::EXECUTOR_BUSY
+            ))
+        });
+        let collector = self.local.collector.clone().unwrap_or(Collector {
+            status: None,
+            warnings: Vec::new(),
+            now,
+        });
+        let integrity = more
+            .integrity
+            .clone()
+            .unwrap_or(crate::integrity::Integrity {
+                status: None,
+                problem: None,
+                reason: None,
+                now,
+            });
+        let text = st::human_status_with(
+            exec,
+            busy,
+            &collector,
+            more.service.as_ref(),
+            &self.local.units,
+            &self.local.planner,
+            &more.notifier,
+            &integrity,
+        );
+        out.extend(text.lines().map(str::to_string));
+        (first, out)
     }
 
     /// What opening `id` shows: [`PACKAGES`] with the SUMMARY of the
@@ -1573,6 +2122,12 @@ enum ViewKind {
     /// The stored hand-offs, each to be chosen for the Menu; made again
     /// at each read.
     HandOffs,
+    /// What `pezate status` prints, with the warnings first; made again
+    /// only when `r` is pressed on it, never by the reads of the panes.
+    Details,
+    /// Lines that say why nothing was done; Enter or `q` goes back to
+    /// the panes.
+    Said,
 }
 
 /// A page the Menu opened: its title, the lines that stay at its top,
@@ -1684,6 +2239,10 @@ pub enum Action {
     Audit,
     /// Show the planner's record of this procedure.
     Planner(String),
+    /// Open the Details page, from the last read.
+    Details,
+    /// Read again now, then make the Details page again.
+    ReadDetails,
     /// Write this stored hand-off out as files
     /// ([`write_out::write_out`]).
     WriteOut(String),
@@ -2017,6 +2576,37 @@ impl App {
         self.screen = Screen::Main;
     }
 
+    /// Open the Details page from the last read and `more`; with
+    /// `again`, when it is open, make it again with its place kept.
+    pub fn show_details(&mut self, more: &StatusMore, again: bool) {
+        let (first, lines) = self.model.details_lines(more);
+        let title = menu::t(self.lang, menu::DETAILS);
+        let mut v = View::text(title, &[first], 1);
+        v.kind = ViewKind::Details;
+        v.lines = lines.iter().map(|l| Text::own(l)).collect();
+        if again {
+            match &self.screen {
+                Screen::View(old) if old.kind == ViewKind::Details => v.top = old.top,
+                _ => return,
+            }
+        }
+        self.screen = Screen::View(v);
+    }
+
+    /// Whether the Details page is open.
+    pub fn details_open(&self) -> bool {
+        matches!(&self.screen, Screen::View(v) if v.kind == ViewKind::Details)
+    }
+
+    /// Say that a search for updates goes on since `since`, in place of
+    /// the question of `Look for updates now`: nothing is sent.
+    pub fn show_already(&mut self, since: i64, now: Option<i64>) {
+        let lines = menu::already_lines(since, now, self.lang);
+        let mut v = View::text(menu::t(self.lang, menu::CHECK), &lines, 0);
+        v.kind = ViewKind::Said;
+        self.screen = Screen::View(v);
+    }
+
     /// Show a page of lines the Menu opened, the first `pinned` of them
     /// kept at its top.
     pub fn show_text(&mut self, title: &str, lines: &[String], pinned: usize) {
@@ -2325,6 +2915,7 @@ impl App {
                     (menu::Item::Check, _) => Action::Check,
                     (menu::Item::Integrity, _) => Action::Integrity,
                     (menu::Item::Audit, _) => Action::Audit,
+                    (menu::Item::Details, _) => Action::Details,
                     (menu::Item::AllPlans, _) => {
                         self.show_all_plans(None, id);
                         Action::None
@@ -2344,6 +2935,15 @@ impl App {
             return Action::None;
         };
         let picks = v.picks.iter().any(Option::is_some);
+        match (&v.kind, k) {
+            (ViewKind::Details, Key::Char('r')) => return Action::ReadDetails,
+            (ViewKind::Details, Key::Char('q') | Key::Esc | Key::Backspace)
+            | (ViewKind::Said, Key::Char('q') | Key::Esc | Key::Backspace | Key::Enter) => {
+                self.screen = Screen::Main;
+                return Action::None;
+            }
+            _ => {}
+        }
         match k {
             Key::Char('q') | Key::Esc | Key::Backspace => self.open_menu(),
             Key::Char('?') => self.screen = Screen::Help { top: 0 },
@@ -2380,6 +2980,9 @@ impl App {
             Key::Char('m') => self.open_menu(),
             Key::Tab => self.focus = PANES[(i + 1) % PANES.len()],
             Key::BackTab => self.focus = PANES[(i + PANES.len() - 1) % PANES.len()],
+            Key::Enter if matches!(self.focus, Pane::Server | Pane::Flow) => {
+                return Action::Details;
+            }
             Key::Enter if self.focus == Pane::Waiting => {
                 if let Some(id) = self.selected() {
                     return Action::Open(id);
@@ -2521,8 +3124,9 @@ impl App {
             }
             Screen::Menu(m) => {
                 let lang = self.lang;
-                let (lines, at) = m.lines(lang, cols - 4);
                 let h = rows - 3;
+                let running = self.model.search_since(None).is_some();
+                let (lines, at) = m.lines_in(lang, cols - 4, h, running);
                 let top = at.saturating_sub(h.saturating_sub(1));
                 let title = menu::t(lang, menu::T_MENU);
                 let keys = menu::t(lang, menu::KEYS_MENU);
@@ -2547,7 +3151,7 @@ impl App {
         let pinned = wrapped(&v.pinned, w);
         let h = (rows - 3).saturating_sub(pinned.len()).max(1);
         self.open_height = h;
-        let marks = v.kind != ViewKind::Text;
+        let marks = !matches!(v.kind, ViewKind::Text | ViewKind::Details | ViewKind::Said);
         let at = v.at();
         let mut content = Vec::new();
         let mut first_of_at = None;
@@ -2594,7 +3198,8 @@ impl App {
         }
         out.push(Text::own(&format!("+{}+", "-".repeat(cols - 2))));
         let keys = match v.kind {
-            ViewKind::Text => t(self.lang, KEYS_BACK),
+            ViewKind::Text | ViewKind::Said => t(self.lang, KEYS_BACK),
+            ViewKind::Details => words::t(self.lang, words::KEYS_DETAILS),
             ViewKind::AllPlans(_) => menu::t(self.lang, menu::KEYS_LIST),
             ViewKind::Pick | ViewKind::HandOffs => menu::t(self.lang, menu::KEYS_MENU),
         };
@@ -2603,18 +3208,30 @@ impl App {
         (out, cursor)
     }
 
-    /// The lines of the help: with approvals offered, the line that says
-    /// this screen only reads gives way to the lines on `a` and `x`.
-    fn help_lines(&self) -> Vec<&'static str> {
+    /// The lines of the help: the line `pezate --version` prints and
+    /// where the commands are, then the keys and the other lines (with
+    /// approvals offered, the line that says this screen only reads gives
+    /// way to the lines on `a` and `x`), then the commands and where each
+    /// is on this screen ([`help_commands`]), and where all are.
+    fn help_lines(&self) -> Vec<String> {
         let lang = self.lang;
-        let mut out = Vec::with_capacity(HELP_LINES.len() + HELP_APPROVE.len());
-        for (_, l) in HELP_LINES {
+        let w = |e| words::t(lang, e).to_string();
+        let mut out = vec![crate::version(), w(words::HELP_COMMANDS_AT), String::new()];
+        for (key, l) in HELP_LINES {
             if *l == HELP_READ_ONLY && self.approvals {
-                out.extend(HELP_APPROVE.iter().map(|(_, a)| t(lang, a)));
+                out.extend(HELP_APPROVE.iter().map(|(_, a)| t(lang, a).to_string()));
             } else {
-                out.push(t(lang, l));
+                out.push(t(lang, l).to_string());
+            }
+            if *key == "dash.help_enter" {
+                out.push(w(words::HELP_ENTER_DETAILS));
             }
         }
+        out.push(String::new());
+        out.push(w(words::HELP_COMMANDS_HEAD));
+        out.extend(help_commands(lang, self.approvals));
+        out.push(w(words::HELP_JSON));
+        out.push(w(words::HELP_ALL_COMMANDS));
         out
     }
 
@@ -2697,6 +3314,10 @@ impl App {
         updated: Option<i64>,
     ) -> (Vec<Text>, Option<(u16, u16)>) {
         let [sf, wh, ah, eh] = Self::heights_for(rows);
+        // The line at the top, when there is one, takes a row of Waiting
+        // for approval.
+        let top_line = self.model.top_line();
+        let wh = wh - usize::from(top_line.is_some());
         let full = cols - 4;
         let left = (cols - 7) / 2;
         let right = cols - 7 - left;
@@ -2720,6 +3341,14 @@ impl App {
         let mut out = Vec::new();
         let mut cursor = None;
         let mut marks = Vec::new();
+        if let Some(line) = &top_line {
+            let row = Text::own(&format!(" {line}"))
+                .wrap(cols)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| Text::own(""));
+            out.push(row);
+        }
 
         // Server and Flow, side by side.
         let server = wrapped(&self.model.server_lines(), left);
@@ -2935,6 +3564,46 @@ impl App {
     }
 }
 
+/// The help's list of commands in `lang`: for each command, where it is
+/// on this screen, from the names of the Menu's entries; with
+/// `approvals` false, a command not offered on this screen is to be
+/// typed after leaving it. The command's column is 33 columns wide (32
+/// in Japanese), after two spaces. A command in more places has one more
+/// row for each, under its own, with approvals offered
+/// ([`words::COMMANDS_ALSO`]).
+pub fn help_commands(lang: Lang, approvals: bool) -> Vec<String> {
+    let col: usize = if lang == Lang::Ja { 32 } else { 33 };
+    let place_of = |place: &'static str, item: &'static str| {
+        fill(words::t(lang, place), &[("item", menu::t(lang, item))])
+    };
+    words::COMMANDS
+        .iter()
+        .flat_map(|(command, place, item)| {
+            let here = approvals
+                || [words::HELP_AT_HELP, words::HELP_AT_NOT_HERE].contains(place)
+                || [menu::DETAILS, menu::ALL_PLANS].contains(item);
+            let text = if here {
+                place_of(place, item)
+            } else {
+                words::t(lang, words::HELP_AT_NOT_HERE).to_string()
+            };
+            let pad = col.saturating_sub(pezate_i18n::width(command)).max(1);
+            let mut rows = vec![format!("  {command}{}{text}", " ".repeat(pad))];
+            if approvals {
+                rows.extend(
+                    words::COMMANDS_ALSO
+                        .iter()
+                        .filter(|(c, _, _)| c == command)
+                        .map(|(_, place, item)| {
+                            format!("  {}{}", " ".repeat(col), place_of(place, item))
+                        }),
+                );
+            }
+            rows
+        })
+        .collect()
+}
+
 /// Move `top` by the key `k` in `n` rows shown `h` at a time.
 fn scroll(top: &mut usize, k: Key, n: usize, h: usize) {
     let last = n.saturating_sub(h);
@@ -3057,6 +3726,7 @@ pub fn run_full<
         let left = next.saturating_duration_since(now());
         let mut read_now = left.is_zero();
         let mut open = None;
+        let mut details_again = false;
         if !read_now {
             match term.next_event(Some(left))? {
                 Event::Timeout | Event::Paste(_) => {}
@@ -3170,11 +3840,39 @@ pub fn run_full<
                         read_now = true;
                     }
                     Action::Check => {
-                        if let Some(d) = dec.as_deref_mut() {
-                            term = menu::check(term, d, lang)?;
+                        // The units are read again now (a search may have
+                        // begun since the last read), and again after the
+                        // yes, before anything is sent.
+                        let fresh = src.local();
+                        if let Some(since) = app.model.search_since(Some(&fresh.units)) {
+                            app.model.watch_search(fresh.now);
+                            app.show_already(since, fresh.now);
+                        } else if let Some(d) = dec.as_deref_mut() {
+                            let mut at = fresh.now;
+                            let model = &app.model;
+                            let mut running = || {
+                                let f = src.local();
+                                at = f.now;
+                                (model.search_since(Some(&f.units)), f.now)
+                            };
+                            let (t, checked) = menu::check(term, d, lang, &mut running)?;
+                            term = t;
                             app.back_to_main();
+                            match checked {
+                                menu::Checked::Started => app.model.watch_search(at),
+                                menu::Checked::Running(_) => app.model.watch_search(at),
+                                menu::Checked::No | menu::Checked::Refused => {}
+                            }
                         }
                         read_now = true;
+                    }
+                    Action::Details => {
+                        let more = src.status_more(app.model.failure());
+                        app.show_details(&more, false);
+                    }
+                    Action::ReadDetails => {
+                        read_now = now().duration_since(last_read) >= REFRESH_MIN;
+                        details_again = true;
                     }
                     Action::Integrity => {
                         if let Some(d) = dec.as_deref_mut() {
@@ -3229,6 +3927,10 @@ pub fn run_full<
         if let Some(id) = open {
             app.open(id);
         }
+        if details_again {
+            let more = src.status_more(app.model.failure());
+            app.show_details(&more, true);
+        }
         paint(&mut term, &mut app)?;
     }
     Ok(term.hand_back()?.into_device())
@@ -3262,6 +3964,9 @@ pub mod second;
 
 #[path = "dashboard_write_out.rs"]
 pub mod write_out;
+
+#[path = "dashboard_words.rs"]
+pub mod words;
 
 #[cfg(test)]
 #[path = "dashboard_tests.rs"]

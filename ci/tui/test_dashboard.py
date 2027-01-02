@@ -104,7 +104,7 @@ FROM_THAT_READ = "Values from that read:"
 NOT_READ = "STOP The executor could not be read:"
 NEVER_GOOD = "Last good read: none"
 NO_DATA = "- no data"
-DETAILS = "Details: quit and run pezate status"
+DETAILS = "More: m, then Details"
 # The help on a terminal, where the first approval and the rejection of
 # an open plan are offered: its first line on them takes the place of
 # the line that says the screen only reads.
@@ -857,7 +857,7 @@ class Dashboard(unittest.TestCase):
         if not names:
             self.assertEqual(notes, [], flow)
             return
-        self.assertEqual(notes, ["Notes: %s (see pezate status)" % "; ".join(names)], flow)
+        self.assertEqual(notes, ["Notes: %s (see m, Details)" % "; ".join(names)], flow)
         # The two notices are no WARN line of their own.
         for code, _ in NOTE_NAMES:
             self.assertFalse(any(l.endswith(" " + code) for l in flow), flow)
@@ -996,11 +996,15 @@ class Dashboard(unittest.TestCase):
         head = server[at[0]].split()
         self.assertEqual(head[0], "STOP", server)
         self.assertIn(int(head[2]), (len(WARNINGS_GIVEN), len(WARNINGS_GIVEN) + 1), server)
-        codes = server[at[0] + 1:at[0] + 4]
-        self.assertEqual(codes[:2], ["  STOP polkit_rules_outdated",
-                                     "  STOP state_inside_snapshot"], server)
-        self.assertTrue(codes[2].startswith("  WARN "), server)
-        self.assertEqual(server[at[0] + 4], DETAILS, server)
+        # Each warning: its label and words, then its code on the next row.
+        codes = server[at[0] + 1:at[0] + 7]
+        self.assertTrue(codes[0].startswith("  STOP ") and codes[2].startswith("  STOP "),
+                        server)
+        self.assertEqual([codes[1], codes[3]], ["       (polkit_rules_outdated)",
+                                                "       (state_inside_snapshot)"], server)
+        self.assertTrue(codes[4].startswith("  WARN "), server)
+        self.assertTrue(re.match(r"^       \([a-z0-9_]+\)$", codes[5]), server)
+        self.assertEqual(server[at[0] + 7], DETAILS, server)
         # Only WARN ones: the count is WARN; none: OK and no Details line.
         self.relay.rewrite = answers_with([], ["host_id_cloned"])
         server = self.tall_pane("Server")

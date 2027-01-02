@@ -5,7 +5,11 @@
 //! ([`FETCH_UNIT`], [`SCAN_UNIT`]), so a person sees when fetching does
 //! not run (for example after systemd's start limit, `start-limit-hit`),
 //! and when the fetcher's and the scanner's timers ([`FETCH_TIMER`],
-//! [`SCAN_TIMER`]) next start them.
+//! [`SCAN_TIMER`]) next start them. The same run also reads the
+//! collector's and the planner's units ([`COLLECT_UNIT`],
+//! [`PLAN_UNIT`]), which the fetcher's unit starts one after the other:
+//! `pezate status` prints nothing of them, and `pezate dashboard` tells
+//! from them when a search for updates has ended.
 //!
 //! Written from systemctl(1) (`show`, `-p`, `--timestamp=`), busctl(1)
 //! (`get-property`), systemd.exec(5) (the `$SERVICE_RESULT` values),
@@ -48,7 +52,7 @@
 //! (`OnCalendar=`); the scanner's random delay (`RandomizedDelaySec=`) is
 //! already in it.
 //!
-//! The answer is parsed strictly ([`parse`]): two blocks separated by one
+//! The answer is parsed strictly ([`parse`]): four blocks separated by one
 //! empty line, one per unit, told apart by `Id`, each with exactly `Id`,
 //! `ActiveState`, `Result`, `ExecMainStartTimestamp` and
 //! `ExecMainExitTimestamp`, once each, and at most once
@@ -109,6 +113,14 @@ use super::service::{run_systemctl, SYSTEMCTL};
 pub const FETCH_UNIT: &str = "pezate-fetch.service";
 /// The scanner's unit.
 pub const SCAN_UNIT: &str = "pezate-scan.service";
+/// The collector's unit, started by the fetcher's unit when it ends
+/// (`OnSuccess=` and `OnFailure=`).
+pub const COLLECT_UNIT: &str = "pezated-collect.service";
+/// The planner's unit, started by the collector's unit after a
+/// successful run (`OnSuccess=`).
+pub const PLAN_UNIT: &str = "pezated-plan.service";
+/// The units of [`UNITS_ARGS`], in its order.
+pub const UNITS: [&str; 4] = [FETCH_UNIT, SCAN_UNIT, COLLECT_UNIT, PLAN_UNIT];
 /// The fetcher's timer.
 pub const FETCH_TIMER: &str = "pezate-fetch.timer";
 /// The scanner's timer.
@@ -158,6 +170,8 @@ pub const UNITS_ARGS: &[&str] = &[
     "InactiveExitTimestamp",
     FETCH_UNIT,
     SCAN_UNIT,
+    COLLECT_UNIT,
+    PLAN_UNIT,
 ];
 /// The most bytes of the answer read; more is unknown.
 pub const UNITS_MAX_OUTPUT: usize = 4096;
@@ -240,14 +254,18 @@ impl UnitLast {
     }
 }
 
-/// Both units, and the auditor's path unit; `None` for a unit that could
-/// not be read.
+/// The four units, and the auditor's path unit; `None` for a unit that
+/// could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Units {
     /// [`FETCH_UNIT`].
     pub fetch: Option<UnitLast>,
     /// [`SCAN_UNIT`].
     pub scan: Option<UnitLast>,
+    /// [`COLLECT_UNIT`].
+    pub collect: Option<UnitLast>,
+    /// [`PLAN_UNIT`].
+    pub plan: Option<UnitLast>,
     /// [`super::audit_path::UNIT`], asked by its own run
     /// ([`super::audit_path::query`]).
     pub audit_path: Option<super::audit_path::PathState>,
@@ -301,7 +319,7 @@ pub fn fetch_idle(
     })
 }
 
-/// Asks systemd about both units in one run of `systemctl`, then about
+/// Asks systemd about the four units in one run of `systemctl`, then about
 /// the auditor's path unit, and about each timer's next start in one run
 /// of `busctl`, read only. Each unit is `None` when `systemctl` is
 /// missing, fails, takes too long or answers anything unexpected; each
@@ -413,7 +431,7 @@ fn block(text: &str) -> Option<(&str, UnitLast)> {
         let (key, value) = line.split_once('=')?;
         let fresh = match key {
             "Id" => {
-                let v = [FETCH_UNIT, SCAN_UNIT].into_iter().find(|u| *u == value)?;
+                let v = UNITS.into_iter().find(|u| *u == value)?;
                 id.replace(v).is_none()
             }
             "ActiveState" => active
@@ -441,8 +459,8 @@ fn block(text: &str) -> Option<(&str, UnitLast)> {
     ))
 }
 
-/// Both units from `systemctl show`'s answer to [`UNITS_ARGS`], or
-/// `None` unless it is exactly two blocks as the module says, one for
+/// The four units from `systemctl show`'s answer to [`UNITS_ARGS`], or
+/// `None` unless it is exactly four blocks as the module says, one for
 /// each unit.
 pub fn parse(out: &[u8]) -> Option<Units> {
     if out.len() > UNITS_MAX_OUTPUT {
@@ -450,22 +468,24 @@ pub fn parse(out: &[u8]) -> Option<Units> {
     }
     let text = std::str::from_utf8(out).ok()?;
     let body = text.strip_suffix('\n')?;
-    let mut blocks = body.split("\n\n");
-    let (a, b) = (blocks.next()?, blocks.next()?);
-    if blocks.next().is_some() {
+    let blocks: Vec<&str> = body.split("\n\n").collect();
+    if blocks.len() != UNITS.len() {
         return None;
     }
     let (mut units, mut seen) = (Units::default(), Vec::new());
-    for (id, u) in [block(a)?, block(b)?] {
+    for b in blocks {
+        let (id, u) = block(b)?;
         if seen.contains(&id) {
             return None;
         }
         seen.push(id);
-        if id == FETCH_UNIT {
-            units.fetch = Some(u);
-        } else {
-            units.scan = Some(u);
-        }
+        let slot = match id {
+            FETCH_UNIT => &mut units.fetch,
+            SCAN_UNIT => &mut units.scan,
+            COLLECT_UNIT => &mut units.collect,
+            _ => &mut units.plan,
+        };
+        *slot = Some(u);
     }
     Some(units)
 }
@@ -637,10 +657,21 @@ mod tests {
     const OK: &[u8] = b"Id=pezate-fetch.service\nActiveState=inactive\nResult=success\n\
 ExecMainStartTimestamp=@1795880400\nExecMainExitTimestamp=@1795880522\n\n\
 Result=success\nExecMainExitTimestamp=@1795880600\nId=pezate-scan.service\n\
-ExecMainStartTimestamp=@1795880590\nActiveState=inactive\n";
+ExecMainStartTimestamp=@1795880590\nActiveState=inactive\n\n\
+Id=pezated-collect.service\nActiveState=inactive\nResult=success\n\
+ExecMainStartTimestamp=@1795880523\nExecMainExitTimestamp=@1795880530\n\n\
+Id=pezated-plan.service\nActiveState=inactive\nResult=success\n\
+ExecMainStartTimestamp=@1795880531\nExecMainExitTimestamp=@1795880540\n";
+
+    /// The collector's and the planner's blocks of [`with`].
+    const REST: &str = "Id=pezated-collect.service\nActiveState=inactive\nResult=success\n\
+ExecMainStartTimestamp=\nExecMainExitTimestamp=\n\n\
+Id=pezated-plan.service\nActiveState=inactive\nResult=success\n\
+ExecMainStartTimestamp=\nExecMainExitTimestamp=\n";
 
     fn with(fetch: &str, scan: &str) -> Vec<u8> {
-        format!("Id=pezate-fetch.service\n{fetch}\n\nId=pezate-scan.service\n{scan}\n").into_bytes()
+        format!("Id=pezate-fetch.service\n{fetch}\n\nId=pezate-scan.service\n{scan}\n\n{REST}")
+            .into_bytes()
     }
 
     /// `query_with` through the runner fake; the runs asked for.
@@ -684,7 +715,9 @@ ExecMainStartTimestamp=@1795880590\nActiveState=inactive\n";
                 "-p",
                 "InactiveExitTimestamp",
                 "pezate-fetch.service",
-                "pezate-scan.service"
+                "pezate-scan.service",
+                "pezated-collect.service",
+                "pezated-plan.service"
             ]
         );
         for w in ["start", "restart", "reset-failed", "stop", "kill", "enable"] {
@@ -739,6 +772,33 @@ ExecMainExitTimestamp=\n{bad}"
         let f = u.fetch.unwrap();
         assert_eq!(f.started, Some(1_795_880_400));
         assert_eq!(f.exited, Some(1_795_880_522));
+    }
+
+    /// The collector's and the planner's units are read in the same run,
+    /// each once; `status` prints and gives in its JSON nothing of them.
+    #[test]
+    fn the_collector_and_the_planner_are_read_but_not_printed() {
+        let (u, _) = ask(Ok(OK.to_vec()));
+        let c = u.collect.unwrap();
+        assert_eq!(
+            (c.started, c.exited),
+            (Some(1_795_880_523), Some(1_795_880_530))
+        );
+        let p = u.plan.unwrap();
+        assert_eq!(
+            (p.started, p.exited),
+            (Some(1_795_880_531), Some(1_795_880_540))
+        );
+        assert!(!human(&u).contains("pezated-"), "{}", human(&u));
+        assert!(!json(&u).to_string().contains("pezated-"));
+        let ok = std::str::from_utf8(OK).unwrap();
+        for bad in [
+            ok.replace("pezated-plan.service", "pezated-collect.service"),
+            ok.replace("pezated-plan.service", "pezated-exec.service"),
+            ok.split("\n\nId=pezated-plan").next().unwrap().to_string() + "\n",
+        ] {
+            assert_eq!(parse(bad.as_bytes()), None, "{bad:?}");
+        }
     }
 
     fn last_run(started: &str, due: u32) -> pezate_plan_model::collect_status::FetchLastRun {

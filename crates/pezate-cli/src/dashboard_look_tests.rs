@@ -291,7 +291,10 @@ fn the_time_of_the_last_read_has_its_date_in_utc_and_fits_80_columns() {
         );
         // The help says that times are in UTC.
         let help = app.help_lines();
-        assert!(help.contains(&t(lang, "Times are in UTC (Z).")), "{help:?}");
+        assert!(
+            help.iter().any(|l| l == t(lang, "Times are in UTC (Z).")),
+            "{help:?}"
+        );
     }
     assert_eq!(
         t(Lang::Ja, "Times are in UTC (Z)."),

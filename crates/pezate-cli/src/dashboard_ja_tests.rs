@@ -19,6 +19,7 @@ fn all_keyed() -> Vec<(&'static str, &'static str)> {
         menu::KEYED,
         signed::KEYED,
         write_out::KEYED,
+        words::KEYED,
     ]
     .concat()
 }
@@ -194,7 +195,7 @@ fn the_main_screen_in_japanese_has_no_english_text_and_fits_80x24() {
     let panes = panes.join("\n");
     let left = english_left(&panes);
     assert!(left.is_empty(), "{left:#?}\n{panes}");
-    assert!(panes.contains("STOP polkit_rules_outdated"), "{panes}");
+    assert!(panes.contains("(polkit_rules_outdated)"), "{panes}");
 }
 
 #[test]
@@ -252,7 +253,7 @@ fn the_help_an_open_plan_and_the_menu_are_japanese_and_fit() {
         let left = english_left(&shown);
         assert!(left.is_empty(), "{left:#?}\n{shown}");
         for l in app.help_lines() {
-            not_cut(&[Text::own(l)], 76);
+            not_cut(&[Text::own(&l)], 76);
             // Each line is shown: its first characters start a row.
             let head: String = l.trim_start().chars().take(4).collect();
             assert!(shown.contains(&head), "{head}\n{shown}");
@@ -362,7 +363,12 @@ fn the_new_texts_are_in_the_tables() {
     .concat();
     let errors = pezate_i18n::check_keyed("dash.", &keyed, &verbatim);
     assert!(errors.is_empty(), "{errors:#?}");
-    for (key, english) in KEYED.iter().chain(HELP_LINES).chain(HELP_APPROVE) {
+    for (key, english) in KEYED
+        .iter()
+        .chain(HELP_LINES)
+        .chain(HELP_APPROVE)
+        .chain(words::KEYED)
+    {
         let ja = pezate_i18n::tr(Lang::Ja, key, "");
         assert!(!ja.is_empty() && ja != *english, "{key}");
     }
