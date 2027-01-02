@@ -45,7 +45,9 @@ case here writes to the real home. Where the page comes, the cases press
 Esc on it (nothing is saved) and then check the screens as before; each
 case checks that the language file, its temporary name and the two
 directories are as they were before it. In a locale that is not UTF-8
-the page is not shown and the screens are in English (C02).
+the page is not shown and the screens are in English (C02); the first
+set of LC_ALL, LC_MESSAGES and LANG decides. Spellings of UTF-8 other
+than ".UTF-8" and ".utf8" are recorded as an expected failure of C02.
 
 The forms of the terminal sequences are those of ECMA-48 and the xterm
 control sequences document; the request and answer lines are those of
@@ -760,6 +762,70 @@ class FakeDashboard(unittest.TestCase):
         rest = strip_sequences(page)
         odd = sorted({b for b in rest if not (0x20 <= b <= 0x7e or b in (0x0d, 0x0a))})
         self.assertEqual(odd, [], rest[-300:])
+
+    def page_can_come(self):
+        """The language page can come only for a person (not root) with
+        no language file below the home in /etc/passwd."""
+        places = language_places()
+        return bool(places) and os.geteuid() != 0 and not os.path.lexists(places[2])
+
+    def page_shown(self, env):
+        """Start with <env>; whether the language page came before the
+        main screen (Esc on it: nothing is saved), and the output up to
+        the main screen."""
+        p = self.start(env=env)
+        shown = False
+        while b"q Quit" not in p.out:
+            if not shown and KEYS_LANGUAGE in p.screen().text():
+                shown = True
+                self.settle(p, 0.3)
+                p.write(b"\x1b")
+            p._pump(0.02)
+            p._check_time("the language page or the main screen")
+        self.settle(p, 0.3)
+        out = p.out
+        p.write(b"q")
+        self.given_back(p)
+        return shown, out
+
+    def test_c02_the_first_set_of_lc_all_lc_messages_lang_decides(self):
+        # The value that decides is the first of LC_ALL, LC_MESSAGES and
+        # LANG that is set and not empty (POSIX Base Definitions 8.2):
+        # the page comes only when that value is UTF-8; otherwise every
+        # byte up to the main screen is ASCII.
+        u8, iso = "en_US.UTF-8", "en_US.ISO-8859-1"
+        for env, page in (({"LC_ALL": u8, "LC_MESSAGES": None, "LANG": iso}, True),
+                          ({"LC_ALL": None, "LC_MESSAGES": u8, "LANG": iso}, True),
+                          ({"LC_ALL": iso, "LC_MESSAGES": None, "LANG": u8}, False),
+                          ({"LC_ALL": None, "LC_MESSAGES": iso, "LANG": u8}, False),
+                          ({"LC_ALL": "", "LC_MESSAGES": None, "LANG": iso}, False)):
+            with self.subTest(env=env):
+                if page and not self.page_can_come():
+                    continue
+                shown, out = self.page_shown(env)
+                self.assertEqual(shown, page, env)
+                if not page:
+                    rest = strip_sequences(out)
+                    odd = sorted({b for b in rest
+                                  if not (0x20 <= b <= 0x7e or b in (0x0d, 0x0a))})
+                    self.assertEqual(odd, [], rest[-300:])
+
+    @unittest.expectedFailure
+    def test_c02_other_spellings_of_utf8_show_the_page(self):
+        # The TUI specification (4.4) counts as UTF-8 any name after the
+        # dot and before an @modifier that is "utf8" when case and
+        # hyphens are ignored, as the C library does. The change of
+        # 2027-01 takes only ".UTF-8" and ".utf8": these spellings get no
+        # page and English (seen in a test VM, product code not changed
+        # here). Expected to fail until they are taken; an unexpected
+        # success then makes the run fail, so that this mark is removed.
+        if not self.page_can_come():
+            raise unittest.SkipTest("no language page here (a language file, or root)")
+        for value in ("C.UTF8", "en_US.utf-8", "en_US.UTF-8@euro"):
+            with self.subTest(value=value):
+                shown, _ = self.page_shown({"LC_ALL": None, "LC_MESSAGES": None,
+                                            "LANG": value})
+                self.assertTrue(shown, value)
 
     # ------------------------------------------------ S: connections
 
