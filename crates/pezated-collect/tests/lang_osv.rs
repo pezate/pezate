@@ -423,6 +423,9 @@ fn the_ubuntu_feed_and_the_exit_status_are_unchanged() {
         last_written: Some(NOW.to_string()),
         records: Some(2),
         generated_at: Some(CRATES_SUCCESS.to_string()),
+        // The fetcher's row of crates-io-osv: no failure.
+        fetch_failures: Some(0),
+        fetch_last_failure: None,
     };
     assert_eq!(lang_status(&d), Some(written.clone()));
     assert_eq!(
@@ -509,6 +512,8 @@ fn a_first_refusal_is_in_the_status_with_nulls() {
             last_written: None,
             records: None,
             generated_at: None,
+            fetch_failures: Some(0),
+            fetch_last_failure: None,
         })
     );
 }

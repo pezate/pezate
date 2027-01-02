@@ -2572,8 +2572,13 @@ or the code),
 .B records
 and
 .B generated_at
-(the last three null when no index was ever written); the key is left
-out when there is no line.
+(the last three null when no index was ever written), and, when the
+fetcher's state was read, its consecutive failures for
+.B crates\-io\-osv
+.RB ( fetch_failures )
+and, while it is failing, the code of the last one
+.RB ( fetch_last_failure );
+the key is left out when there is no line.
 It may also have
 .BR fetch_last_run :
 an object with
@@ -5799,9 +5804,10 @@ nobody chose here does not show it),
 .BI "WARN Search ended " time ": no download, name not found. Check the DNS."
 and
 .BI "WARN Search ended " time ": no download, no connection. Check the network."
-(only when every source failed for that reason; when one source was
-fetched, or failed for another reason, the result is the one below),
-.BI "WARN Search finished at " time " with older data: the download failed." ,
+(only when every input the fetcher fetched, the crates.io index
+included when the fetcher has a row for it, failed for that reason; when one was fetched, or failed for
+another reason, or no reason is known, the result is the one below),
+.BI "WARN Search ended " time ": a download failed, so results may be out of date." ,
 .BI "STOP Search stopped at " time ": reading the data failed. See Flow."
 and
 .BI "STOP Search stopped at " time ": the planner failed. See Flow."

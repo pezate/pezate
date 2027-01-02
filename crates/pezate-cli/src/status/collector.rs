@@ -1910,6 +1910,8 @@ pub(crate) mod tests {
             last_written: g.map(|_| s.written.clone()),
             records: g.map(|_| 42),
             generated_at: g.map(str::to_string),
+            fetch_failures: None,
+            fetch_last_failure: None,
         });
         s
     }

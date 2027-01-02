@@ -31,7 +31,11 @@
 //! missing or unusable (it is read strictly, [`crate::fetch_files`]) or
 //! has no row for the source, and the code is left out after a success.
 //! They are never carried from the previous status file: they say what
-//! the fetcher holds now.
+//! the fetcher holds now. The row is that of the input the feed was read
+//! from, or, when the fetcher has none for it (or the run failed before
+//! choosing one), of the first of the feed's inputs that has one. The
+//! `lang_osv_index` entry carries the same two keys for `crates-io-osv`,
+//! which has no source entry.
 //!
 //! The feed `ubuntu-usn` also carries what this run found of its OSV
 //! input ([`OsvNote`], from [`crate::collect::Ran::osv_note`]):
@@ -96,13 +100,13 @@ use std::path::Path;
 use pezate_plan_model::collect_status::{
     is_fetch_failure, is_osv_fallback_reason, is_result, is_time, CollectStatus, DebianCounts,
     FetchLastRun, FirstFill, LangOsvIndexStatus, LastImport, SourceStatus, COLLECT_STATUS_FILE,
-    COLLECT_STATUS_SCHEMA, DEBIAN_FEED, MAX_COLLECT_STATUS_BYTES, MAX_FETCH_DUE,
+    COLLECT_STATUS_SCHEMA, DEBIAN_FEED, LANG_OSV_INPUT, MAX_COLLECT_STATUS_BYTES, MAX_FETCH_DUE,
     MAX_STATUS_RECORDS, OSV_FEED, UPSTREAM_OLD, WRITTEN,
 };
 use pezate_plan_model::os_support::OsSupport;
 
 use crate::collect::{LangOsvIndex, Outcome};
-use crate::fetch_files::State;
+use crate::fetch_files::{SourceState, State};
 use crate::freshness::{Fresh, FETCH_NO_SUCCESS, FETCH_TIME_FUTURE};
 
 /// Default status directory.
@@ -220,9 +224,13 @@ pub struct OsvNote {
 /// is the one of the input the feed was written from in this run (such
 /// as `ubuntu-osv`), or the one of the input a refusal is about (with
 /// the USN database off, the OSV input's), or else the one of the
-/// source's own name.
+/// source's own name; when that input has no row, the one of the first
+/// of the feed's other inputs that has one ([`fetch_row`]).
 ///
-/// `lang_osv_index` is from `osv.lang_index` ([`lang_osv_index`]).
+/// `lang_osv_index` is from `osv.lang_index` ([`lang_osv_index`]), with
+/// `fetch_failures` and `fetch_last_failure` from the row of
+/// `crates-io-osv` in `fetch` in the same way (neither when there is no
+/// row, and never from `previous`).
 ///
 /// The feed `debian-tracker` has `debian_counts` from `osv.debian` when
 /// its feed was written in this run, and else from its entry in
@@ -306,7 +314,7 @@ pub fn next(
     for s in &mut sources {
         // The fetcher's row of the input the feed was written from (an
         // OSV input has its own name), or else of the feed's own name.
-        let input = outcomes
+        let used = outcomes
             .iter()
             .find_map(|o| match o {
                 Outcome::Written { source, input, .. } | Outcome::Refused { source, input, .. }
@@ -317,6 +325,7 @@ pub fn next(
                 _ => None,
             })
             .unwrap_or(s.source.as_str());
+        let row = fetch.and_then(|f| fetch_row(f, &s.source, used));
         s.last_import = last_import(previous, now, outcomes, &s.source);
         if s.source == DEBIAN_FEED {
             // Of the feed in place: this run's when it wrote it, else
@@ -332,14 +341,8 @@ pub fn next(
                     .and_then(|p| p.debian_counts)
             };
         }
-        if let Some(row) = fetch.and_then(|f| f.sources.get(input)) {
-            s.fetch_failures = Some(row.failures);
-            // The reader has checked the code; checked again so that the
-            // file written is always valid.
-            s.fetch_last_failure = row
-                .last_failure
-                .clone()
-                .filter(|c| row.failures > 0 && is_fetch_failure(c));
+        if let Some(row) = row {
+            (s.fetch_failures, s.fetch_last_failure) = fetch_view(row);
         }
         if s.source == OSV_FEED {
             s.osv_upstream_old = osv
@@ -364,14 +367,50 @@ pub fn next(
             });
         }
     }
+    // The language index has no source entry: the fetcher's view of its
+    // input is on its own entry, from this run's state only (never the
+    // previous file's).
+    let lang_osv_index = lang_osv_index(previous, now, osv.lang_index.as_ref()).map(|mut l| {
+        (l.fetch_failures, l.fetch_last_failure) = fetch
+            .and_then(|f| f.sources.get(LANG_OSV_INPUT))
+            .map_or((None, None), fetch_view);
+        l
+    });
     CollectStatus {
         schema: COLLECT_STATUS_SCHEMA.to_string(),
         written: now.to_string(),
         sources,
         os_support: fact.cloned(),
-        lang_osv_index: lang_osv_index(previous, now, osv.lang_index.as_ref()),
+        lang_osv_index,
         fetch_last_run: fetch_last_run(fetch, now),
     }
+}
+
+/// The fetcher's row in `fetch` for the feed `feed` whose run used the
+/// input `used` ([`next`]): the row of `used`, or, when it has none, of
+/// the first of the feed's inputs ([`crate::collect::INPUTS`]) that has
+/// one. A feed read from an input the fetcher does not fetch (a USN
+/// database put there by hand, say) so still shows why fetching the
+/// feed's other input fails. `None` when no input of the feed has a row.
+fn fetch_row<'a>(fetch: &'a State, feed: &str, used: &str) -> Option<&'a SourceState> {
+    fetch.sources.get(used).or_else(|| {
+        crate::collect::INPUTS
+            .iter()
+            .filter(|(f, ..)| *f == feed)
+            .find_map(|(_, input, ..)| fetch.sources.get(*input))
+    })
+}
+
+/// `fetch_failures` and `fetch_last_failure` from a fetcher's row: the
+/// code only while failing. The reader has checked the code; checked
+/// again so that the file written is always valid.
+fn fetch_view(row: &SourceState) -> (Option<u32>, Option<String>) {
+    (
+        Some(row.failures),
+        row.last_failure
+            .clone()
+            .filter(|c| row.failures > 0 && is_fetch_failure(c)),
+    )
 }
 
 /// The `fetch_last_run` of a run at `now`: the fetcher's `last_run` from
@@ -426,6 +465,8 @@ pub fn lang_osv_index(
         last_written: before.and_then(|b| b.last_written.clone()),
         records: before.and_then(|b| b.records),
         generated_at: before.and_then(|b| b.generated_at.clone()),
+        fetch_failures: None,
+        fetch_last_failure: None,
     };
     let Some(ran) = ran else {
         return before.cloned();
@@ -448,6 +489,8 @@ pub fn lang_osv_index(
                 records: Some((*lines).min(MAX_STATUS_RECORDS)),
                 // A time a little ahead is taken as now (freshness).
                 generated_at: Some(generated_at.as_str().min(now).to_string()),
+                fetch_failures: None,
+                fetch_last_failure: None,
             })
         }
         LangOsvIndex::Refused { code } => Some(carried(code)),

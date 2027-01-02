@@ -1182,18 +1182,28 @@ impl Model {
             .max()
             .unwrap_or(now);
         let new = self.listed_ids().difference(&s.known).count();
-        // The reason of the fetcher's failure, when every source failed
-        // with it (one source fetched, or failing otherwise, is not it).
+        // The reason of the fetcher's failure, when every input fetched
+        // failed with it (one fetched, or failing otherwise, is not it):
+        // each source, and the crates.io index when the fetcher has a row
+        // for it (it has no source entry).
         let all_failed_by = |code: &str| {
             self.local
                 .collector
                 .as_ref()
                 .and_then(|c| c.status.as_ref())
                 .is_some_and(|c| {
-                    !c.sources.is_empty()
-                        && c.sources
-                            .iter()
-                            .all(|x| x.fetch_last_failure.as_deref() == Some(code))
+                    let lang = c
+                        .lang_osv_index
+                        .iter()
+                        .filter(|l| l.fetch_failures.is_some())
+                        .map(|l| l.fetch_last_failure.as_deref());
+                    let mut reasons = c
+                        .sources
+                        .iter()
+                        .map(|x| x.fetch_last_failure.as_deref())
+                        .chain(lang)
+                        .peekable();
+                    reasons.peek().is_some() && reasons.all(|r| r == Some(code))
                 })
         };
         // Its result is shown to a person (asked for here, or chosen here

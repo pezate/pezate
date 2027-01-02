@@ -90,7 +90,11 @@
 //! scanner ages the index by (the fetcher's last success of the source).
 //! It is left out while the collector has never found that input (no
 //! `crates-io-osv/` or no manifest), and carried as it was from the
-//! previous file in a run that does not find it.
+//! previous file in a run that does not find it. Like a source it may
+//! have `fetch_failures` and `fetch_last_failure`, the fetcher's view of
+//! `crates-io-osv` when the collector ran, left out in the same way (and
+//! never carried from the previous file): the language index has no
+//! source entry, and these say why fetching it fails.
 //!
 //! One more top-level key, `fetch_last_run` ([`FetchLastRun`]), is left
 //! out in the same way: the fetcher's last run as its state file held it
@@ -352,6 +356,16 @@ pub struct LangOsvIndexStatus {
     /// The `generated_at` of the last index written (the fetcher's last
     /// success of the source); `null` if never.
     pub generated_at: Option<String>,
+    /// The fetcher's failures in a row for [`LANG_OSV_INPUT`] (0 after a
+    /// success) when the collector ran; left out when not known. As
+    /// [`SourceStatus::fetch_failures`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch_failures: Option<u32>,
+    /// The code of the fetcher's last failure of [`LANG_OSV_INPUT`]
+    /// ([`is_fetch_failure`]), while it is failing; left out after a
+    /// success or when not known. As [`SourceStatus::fetch_last_failure`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch_last_failure: Option<String>,
 }
 
 impl LangOsvIndexStatus {
@@ -376,6 +390,12 @@ impl LangOsvIndexStatus {
         }
         if !is_result(&self.last_result) {
             return fail("bad_collect_status_result");
+        }
+        // A last failure is a known code and comes with failures.
+        if let Some(c) = &self.fetch_last_failure {
+            if !is_fetch_failure(c) || self.fetch_failures.unwrap_or(0) == 0 {
+                return fail("bad_collect_status_fetch");
+            }
         }
         match (&self.last_written, self.records, &self.generated_at) {
             (None, None, None) if self.last_result != WRITTEN => Ok(()),
@@ -1723,6 +1743,41 @@ mod tests {
             last_written: last.map(str::to_string),
             records: last.map(|_| 12),
             generated_at: last.map(|_| "2026-11-23T03:00:00Z".to_string()),
+            fetch_failures: None,
+            fetch_last_failure: None,
+        }
+    }
+
+    #[test]
+    fn lang_osv_index_fetch_keys_round_trip_and_must_fit() {
+        let with = |n: Option<u32>, c: Option<&str>| CollectStatus {
+            lang_osv_index: Some(LangOsvIndexStatus {
+                fetch_failures: n,
+                fetch_last_failure: c.map(str::to_string),
+                ..lang("fetch_no_success", None)
+            }),
+            ..status()
+        };
+        let s = with(Some(2), Some(FETCH_RESOLVE_FAILED));
+        let bytes = s.encode().unwrap();
+        assert!(
+            std::str::from_utf8(&bytes).unwrap().contains(concat!(
+                r#"{"lang_osv_index":{"fetch_failures":2,"#,
+                r#""fetch_last_failure":"fetch_resolve_failed","generated_at":null,"#
+            )),
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert_eq!(CollectStatus::parse(&bytes).unwrap(), s);
+        let ok = with(Some(0), None);
+        assert_eq!(CollectStatus::parse(&ok.encode().unwrap()).unwrap(), ok);
+        // A code needs failures, and must be one of the fetcher's.
+        for bad in [
+            with(Some(0), Some(FETCH_RESOLVE_FAILED)),
+            with(None, Some(FETCH_RESOLVE_FAILED)),
+            with(Some(1), Some("Name or service not known")),
+        ] {
+            assert_eq!(bad.check().unwrap_err().code, "bad_collect_status_fetch");
         }
     }
 

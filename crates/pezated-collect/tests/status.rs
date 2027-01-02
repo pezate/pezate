@@ -664,3 +664,126 @@ fn a_fetch_last_run_that_does_not_fit_is_left_out() {
     );
     assert_eq!(fetch_last_run(Some(&failing(65, None)), now), None);
 }
+
+/// Every fetcher input failing to resolve its name, as on a host with no
+/// DNS: the feed `ubuntu-usn` read again from a USN database the fetcher
+/// does not fetch (so it has no row), or not written at all, and the
+/// crates.io index refused. The reason still reaches the status file:
+/// on the feed from its OSV input's row, and on the language index from
+/// `crates-io-osv`'s row.
+#[test]
+fn the_fetch_reason_reaches_the_status_when_every_input_fails() {
+    use pezated_collect::collect::{LangOsvIndex, Outcome};
+    use pezated_collect::fetch_files::{SourceState, State};
+    use pezated_collect::freshness::{Stale, FETCH_NO_SUCCESS};
+    use pezated_collect::status::{next, OsvNote};
+    let now = "2027-01-02T12:15:26Z";
+    let failing = || SourceState {
+        last_attempt: Some(1_798_805_711),
+        failures: 1,
+        last_failure: Some("fetch_resolve_failed".to_string()),
+        ..SourceState::default()
+    };
+    let mut fetch = State::default();
+    fetch.sources.insert("ubuntu-osv".to_string(), failing());
+    fetch.sources.insert("crates-io-osv".to_string(), failing());
+    let osv = OsvNote {
+        fallback: Some("osv_release_empty"),
+        lang_index: Some(LangOsvIndex::Refused {
+            code: FETCH_NO_SUCCESS,
+        }),
+        ..OsvNote::default()
+    };
+    let written = Outcome::Written {
+        source: "ubuntu-usn",
+        input: "ubuntu-usn",
+        input_sha256: format!("sha256:{}", "a".repeat(64)),
+        feed_sha256: format!("sha256:{}", "b".repeat(64)),
+        records: 0,
+        newest_published: Default::default(),
+        skipped: Default::default(),
+        too_large: Default::default(),
+    };
+    let fresh = [(
+        "ubuntu-usn",
+        Err(Stale {
+            code: FETCH_NO_SUCCESS,
+            detail: None,
+        }),
+    )];
+    let failed = Outcome::Failed {
+        source: "ubuntu-usn",
+        code: "write_failed",
+    };
+    for (outcome, result) in [(written, FETCH_NO_SUCCESS), (failed, "write_failed")] {
+        let st = next(
+            None,
+            now,
+            std::slice::from_ref(&outcome),
+            &fresh,
+            None,
+            Some(&fetch),
+            &osv,
+        );
+        let e = st.source("ubuntu-usn").unwrap();
+        assert_eq!(e.last_result, result);
+        assert_eq!(
+            (e.fetch_failures, e.fetch_last_failure.as_deref()),
+            (Some(1), Some("fetch_resolve_failed")),
+            "{outcome:?}"
+        );
+        let l = st.lang_osv_index.as_ref().unwrap();
+        assert_eq!(l.last_result, FETCH_NO_SUCCESS);
+        assert_eq!(
+            (l.fetch_failures, l.fetch_last_failure.as_deref()),
+            (Some(1), Some("fetch_resolve_failed"))
+        );
+        // The file written holds them and reads back the same.
+        assert_eq!(CollectStatus::parse(&st.encode().unwrap()).unwrap(), st);
+    }
+    // The row of the input the feed was read from comes first: a USN
+    // database the fetcher fetches, and got, says no failure.
+    let mut got = fetch.clone();
+    got.sources
+        .insert("ubuntu-usn".to_string(), SourceState::default());
+    let st = next(
+        None,
+        now,
+        &[Outcome::Failed {
+            source: "ubuntu-usn",
+            code: "write_failed",
+        }],
+        &[],
+        None,
+        Some(&got),
+        &osv,
+    );
+    let e = st.source("ubuntu-usn").unwrap();
+    assert_eq!(
+        (e.fetch_failures, e.fetch_last_failure.as_deref()),
+        (Some(0), None)
+    );
+    // No state file: neither, on the feed or the index, even with a
+    // previous file that had them.
+    let before = next(None, now, &[], &[], None, Some(&fetch), &osv);
+    assert!(before
+        .lang_osv_index
+        .as_ref()
+        .unwrap()
+        .fetch_failures
+        .is_some());
+    let st = next(
+        Some(&before),
+        now,
+        &[],
+        &[],
+        None,
+        None,
+        &OsvNote::default(),
+    );
+    let l = st.lang_osv_index.as_ref().unwrap();
+    assert_eq!(
+        (l.fetch_failures, l.fetch_last_failure.as_deref()),
+        (None, None)
+    );
+}

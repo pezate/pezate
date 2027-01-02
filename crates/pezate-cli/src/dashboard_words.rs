@@ -45,7 +45,7 @@ pub const TOP_END_CONNECT: &str =
     "WARN Search ended {time}: no download, no connection. Check the network.";
 /// The top line: end fetch failed.
 pub const TOP_END_FETCH_FAILED: &str =
-    "WARN Search finished at {time} with older data: the download failed.";
+    "WARN Search ended {time}: a download failed, so results may be out of date.";
 /// The top line: end collect failed.
 pub const TOP_END_COLLECT_FAILED: &str =
     "STOP Search stopped at {time}: reading the data failed. See Flow.";

@@ -345,19 +345,21 @@ fn name_not_found_is_said_only_when_every_source_failed_so() {
         "WARN Search ended 08:01Z: no download, no connection. Check the network."
     );
     // One source fetched, or failing otherwise: the download failed.
-    let failed = "WARN Search finished at 08:01Z with older data: the download failed.";
+    let failed = "WARN Search ended 08:01Z: a download failed, so results may be out of date.";
     assert_eq!(with([resolve, None]), failed);
     assert_eq!(with([None, connect]), failed);
     assert_eq!(with([resolve, connect]), failed);
     assert_eq!(with([None, None]), failed);
 }
 
-/// The collector's status as a real install wrote it after a fetch in
-/// which both of the fetcher's inputs failed to resolve their names
+/// The collector's status as a real install wrote it, before the
+/// collector took the reason from the feed's other input, after a fetch
+/// in which both of the fetcher's inputs failed to resolve their names
 /// (`ubuntu-osv` and `crates-io-osv`): the one feed (`ubuntu-usn`) was
-/// not written, and the fetcher has no row of that name, so no source
-/// carries `fetch_failures` or `fetch_last_failure`; the language index
-/// is not a source; `fetch_last_run` has no failing source skipped.
+/// read again from a USN database the fetcher has no row for, so no
+/// source carries `fetch_failures` or `fetch_last_failure`; the language
+/// index is not a source; `fetch_last_run` has no failing source
+/// skipped.
 const BOTH_INPUTS_UNRESOLVED: &str = r#"{
   "fetch_last_run": {"due": 2, "failing": 0, "started": "2027-01-02T12:15:11Z"},
   "lang_osv_index": {
@@ -420,7 +422,7 @@ fn a_real_status_without_a_fetch_reason_is_the_download_failed() {
     for by in [By::Asked, By::Chosen, By::Timer] {
         assert_eq!(
             ended_with(reads.clone(), Some(real.clone()), by).as_deref(),
-            Some("WARN Search finished at 08:01Z with older data: the download failed.")
+            Some("WARN Search ended 08:01Z: a download failed, so results may be out of date.")
         );
     }
     let mut told = real;
@@ -430,6 +432,84 @@ fn a_real_status_without_a_fetch_reason_is_the_download_failed() {
         ended_with(reads, Some(told), By::Chosen).as_deref(),
         Some("WARN Search ended 08:01Z: no download, name not found. Check the DNS.")
     );
+}
+
+/// The same fetch as the collector now writes it: the feed carries the
+/// row of its OSV input, and the language index that of `crates-io-osv`.
+/// Every input failed to resolve its name, so that is said; the index's
+/// input failing otherwise, or fetched, makes it the download failed.
+#[test]
+fn every_input_unresolved_in_the_status_is_name_not_found() {
+    use pezate_plan_model::collect_status::{CollectStatus, FETCH_RESOLVE_FAILED};
+    let now = BOTH_INPUTS_UNRESOLVED
+        .replace(
+            r#""last_attempt": "2027-01-02T12:15:26Z",
+      "last_import""#,
+            r#""fetch_failures": 1,
+      "fetch_last_failure": "fetch_resolve_failed",
+      "last_attempt": "2027-01-02T12:15:26Z",
+      "last_import""#,
+        )
+        .replace(
+            r#""generated_at": null,"#,
+            r#""fetch_failures": 1,
+    "fetch_last_failure": "fetch_resolve_failed",
+    "generated_at": null,"#,
+        );
+    let status = CollectStatus::parse(
+        &pezate_plan_model::canonical_of(&serde_json::from_str::<CollectStatus>(&now).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        status.sources[0].fetch_last_failure.as_deref(),
+        Some(FETCH_RESOLVE_FAILED)
+    );
+    let lang = status.lang_osv_index.clone().unwrap();
+    assert_eq!(
+        lang.fetch_last_failure.as_deref(),
+        Some(FETCH_RESOLVE_FAILED)
+    );
+    let mut fetching = at_rest();
+    fetching.fetch = Some(unit("activating", units::SUCCESS, T0, None));
+    let mut done = at_rest();
+    done.fetch = Some(unit("failed", "exit-code", T0, Some(T0 + 60)));
+    done.collect = Some(idle(T0 + 70));
+    let reads = vec![
+        (fetching, T0 + 5),
+        (done.clone(), T0 + 90),
+        (done, T0 + 5 + SEARCH_GAP),
+    ];
+    let end = |c: CollectStatus| ended_with(reads.clone(), Some(c), By::Chosen).unwrap();
+    assert_eq!(
+        end(status.clone()),
+        "WARN Search ended 08:01Z: no download, name not found. Check the DNS."
+    );
+    let failed = "WARN Search ended 08:01Z: a download failed, so results may be out of date.";
+    let with_lang = |n: Option<u32>, c: Option<&str>| {
+        let mut s = status.clone();
+        if let Some(l) = s.lang_osv_index.as_mut() {
+            l.fetch_failures = n;
+            l.fetch_last_failure = c.map(str::to_string);
+        }
+        s
+    };
+    // The index's input failing otherwise, or fetched: not all of them.
+    assert_eq!(
+        end(with_lang(Some(1), Some("fetch_connect_failed"))),
+        failed
+    );
+    assert_eq!(end(with_lang(Some(0), None)), failed);
+    // No row for it (the fetcher does not fetch it): the sources decide.
+    assert_eq!(
+        end(with_lang(None, None)),
+        "WARN Search ended 08:01Z: no download, name not found. Check the DNS."
+    );
+    // The feed's reason unknown: the download failed.
+    let mut unknown = status;
+    unknown.sources[0].fetch_failures = None;
+    unknown.sources[0].fetch_last_failure = None;
+    assert_eq!(end(unknown), failed);
 }
 
 #[test]
