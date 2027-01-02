@@ -43,6 +43,18 @@ def rust_str_const(src, name):
         i += 1
 
 
+def rust_str_list_const(src, name):
+    """The texts of `pub const <name>: &[&str] = &[ "...", ... ];` in the
+    Rust source <src> (str), each plain ASCII text with the escapes
+    \\" and \\\\ only."""
+    m = re.search(r"pub const " + re.escape(name) + r": &\[&str\] = &\[(.*?)\];", src, re.S)
+    if m is None:
+        raise KeyError(name)
+    body = m.group(1)
+    items = re.findall(r'"((?:[^"\\]|\\.)*)"', body)
+    return [x.replace('\\"', '"').replace("\\\\", "\\") for x in items]
+
+
 class FixedTexts(unittest.TestCase):
     def test_parser(self):
         src = ('pub const A: &str =\n    "x \\"y\\" \\\n     z";\n'
@@ -63,8 +75,32 @@ class FixedTexts(unittest.TestCase):
                                  "%s differs from %s %s: change lib/fixed_texts.py"
                                  % (name, rel, const))
 
+    def test_list_parser(self):
+        src = 'pub const L: &[&str] = &[\n    "One",\n    "Two (t)",\n];\n'
+        self.assertEqual(rust_str_list_const(src, "L"), ["One", "Two (t)"])
+        with self.assertRaises(KeyError):
+            rust_str_list_const(src, "M")
+
+    def test_each_list_is_its_rust_constant(self):
+        for name, sources in fixed_texts.LIST_SOURCES.items():
+            texts = getattr(fixed_texts, name)
+            for text in texts:
+                self.assertTrue(text.isascii(), name)
+            for rel, const in sources:
+                with open(os.path.join(ROOT, "crates", rel), encoding="utf-8") as f:
+                    src = f.read()
+                self.assertEqual(rust_str_list_const(src, const), texts,
+                                 "%s differs from %s %s: change lib/fixed_texts.py"
+                                 % (name, rel, const))
+
     def test_no_other_copy_in_ci(self):
         texts = {n: getattr(fixed_texts, n).strip() for n in fixed_texts.SOURCES}
+        # The entries of a list that are not a plain word (a word such as
+        # English is in many files for other reasons).
+        for n in fixed_texts.LIST_SOURCES:
+            for i, t in enumerate(getattr(fixed_texts, n)):
+                if " (" in t:
+                    texts["%s[%d]" % (n, i)] = t
         mine = os.path.join(HERE, "fixed_texts.py")
         for top, dirs, files in os.walk(os.path.join(ROOT, "ci")):
             dirs[:] = [x for x in dirs if x != "__pycache__"]

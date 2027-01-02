@@ -9,7 +9,8 @@ copy is the text of its Rust constant (SOURCES), and that no other file
 in ci/ holds a copy of it.
 
 Users: lib/setup_entry_drive.py (the setup's proposal screen and the
-pause before ssh-keygen), lib/guest.sh (phase not-planned, what
+pause before ssh-keygen), lib/setup_notutf8_marks.py (the language
+menu in a locale that is not UTF-8), lib/guest.sh (phase not-planned, what
 pezate show prints) and lib/verdict.py (an entry "@fixed_texts.<NAME>"
 of approve_screen_contains or approve_screen_absent in expect.json).
 Standard library only. The users run with python3 -I, which does not
@@ -31,6 +32,17 @@ KEY_READY_PROMPT = ("Do not type the passphrase yet. After you press Enter, ssh-
                     "it. Nothing appears while you type, not even *; ssh-keygen works that "
                     "way, and it does receive what you type. Press Enter to start "
                     "ssh-keygen > ")
+
+# The names of the setup's language menu in a locale that is not UTF-8
+# (pezate-cli setup.rs, LANG_NAMES_ASCII): 1 to 8, in that order.
+LANG_NAMES_ASCII = ["English", "Chinese (zh)", "French (fr)", "German (de)",
+                    "Spanish (es)", "Japanese (ja)", "Korean (ko)", "Other"]
+
+# Each list of texts above: the Rust constants (relative to crates/,
+# `pub const <NAME>: &[&str] = &[...];`) whose texts it holds.
+LIST_SOURCES = {
+    "LANG_NAMES_ASCII": [("pezate-cli/src/setup.rs", "LANG_NAMES_ASCII")],
+}
 
 # Each name above: the Rust constants (relative to crates/) whose text
 # it is.

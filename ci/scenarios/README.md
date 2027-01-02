@@ -4893,6 +4893,25 @@ is written in `ci/`. The markers are listed at the top of
 |---|---|
 | `k72-ub24-setup-language` | Before the setup `pezate help` is English. After round A the language file is a regular file `pzt-through:pzt-through 0600` holding `ja` and a line feed, in a `0700` directory, and root's home has none. `pezate help` as the person (no sudo) is Japanese; `LC_ALL=C` or `LC_ALL=POSIX` make it English; `LC_ALL=C.UTF-8`, `LC_MESSAGES=C` and `LANG=fr_FR.UTF-8` do not win over the file; as root, with `SUDO_UID` of the person, it is English. `pezate setup` again as the person (`TERM=dumb`, the line menu): the menu, exit 6, the already-done line in the language chosen, the file replaced (`1`: `en`, then `6`: `ja`). `sudo pezate setup`, `pezate setup` as root, and with the real uid root and the effective uid of the person: exit 6 and the English line, no menu as root, the menu and `language_real_uid_root` on the terminal for the real uid root; the file unchanged, nothing in root's home. Passed over (English, exit 0, nothing on standard error): a link at the name, owner root or nobody, modes `0664`, `0606`, `0660`, `0602`, contents with a carriage return, capitals, `jp`, `ja_JP`, two line feeds, a leading space, `other`, empty, 18 bytes, binary, a FIFO, a directory, `~/.config/pezate` a link or group-writable. Read: modes `0644` and `0640`, and `ja` without a line feed. `pezate setup` again replaces a link at the name with a file and leaves its target as it was, and refuses a linked or group-writable `~/.config/pezate` with `language_dir_untrusted`. No file changed in `/root`, `/tmp`, `/var/tmp` or the home outside `~/.config/pezate`, and no audit record names the language |
 
+### The setup in a locale that is not UTF-8 (k74)
+
+k74 runs round A of k65 (6, Japanese, the setup finished with the
+stand-in) with `LANG=en_US.ISO-8859-1`, so start the runner through
+`lib/standin_run.sh` as for k65, then `pezate setup` again as the
+person under several locale variables. A locale is not UTF-8 when the
+first set, non-empty value of `LC_ALL`, `LC_MESSAGES` and `LANG` is
+neither `C` nor `POSIX` and its codeset is not `utf8` or `utf-8` in any
+case. The ASCII names of the menu are read from `lib/fixed_texts.py`
+(`LANG_NAMES_ASCII`, checked against the Rust constant by
+`lib/test_fixed_texts.py`); the Japanese already-done line from
+`lib/i18n-ja.txt`. The screens after sudo (the root side) are only
+recorded here. The markers are listed at the top of
+`lib/setup_notutf8_guest.sh`.
+
+| case | expected now |
+|---|---|
+| `k74-ub24-setup-not-utf8` | Round A as in k65 (exit 0, the configuration written, no key anywhere) with the menu `1) English` to `8) Other` in the ASCII names, the notice in English before sudo's question, no byte above 0x7f and no line about the locale before sudo's question, and `ja` saved in the person's language file. `pezate setup` again (line form, `6`): with `LANG` of ISO-8859-1, eucJP or no codeset, `LC_MESSAGES` or `LC_ALL` not UTF-8 over a UTF-8 `LANG`, or an empty `LC_ALL` over an ISO-8859-1 `LANG`: the ASCII menu, the English already-done line, every byte ASCII, `ja` saved. With `UTF-8`, `utf8`, `UTF8`, `utf-8`, `UTF-8@euro`, `LC_ALL` UTF-8 over an ISO-8859-1 `LANG`, no value, an empty `LANG`, `LANG=C`, `LC_ALL=C` or `LC_ALL=POSIX`: the names in their own scripts and the Japanese line, as before. On an 80x24 xterm the language page is the same (Down 5 times and Enter) |
+
 ### A synthetic security pocket (k48)
 
 `lib/secrepo_guest.sh` is a library for scenarios about updates from

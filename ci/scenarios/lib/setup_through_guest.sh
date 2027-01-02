@@ -746,7 +746,8 @@ PY
 
 # st_canary_all strict | quiet: st_canary_try for every round in
 # $SE_KEYS, each taken off the list as its look starts (the key file is
-# left out for through-A, ja-A and full-Y, the rounds that write it).
+# left out for through-A, ja-A, full-Y and nu-A (k74), the rounds that
+# write it).
 # strict: a look that cannot be made is infra (the EXIT trap then
 # records that round as not checked, through $ST_CANARY_AT, and looks
 # for the rest); quiet (from
@@ -755,7 +756,7 @@ st_canary_all() {
     for kv in $SE_KEYS; do
         cr=${kv%%=*}
         cs=-
-        case $cr in through-A | ja-A | full-Y) cs=$ST_KEYFILE ;; esac
+        case $cr in through-A | ja-A | full-Y | nu-A) cs=$ST_KEYFILE ;; esac
         ST_CANARY_AT=$cr
         SE_KEYS=${SE_KEYS#" $kv"}
         if ! st_canary_try "$cr" "${kv#*=}" "$cs"; then

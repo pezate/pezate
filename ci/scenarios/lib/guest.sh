@@ -68,6 +68,7 @@
 #   setup-ja (k65) comes after prepare with CONFIG_APPLY=skip
 #   setup-full (k73) comes after prepare with CONFIG_APPLY=skip
 #   setup-lang (k72) comes after prepare with CONFIG_APPLY=skip
+#   setup-ascii-menu (k74) comes after prepare with CONFIG_APPLY=skip
 #   setup-key (k47) comes after prepare with CONFIG_APPLY=skip
 #   setup-key-pass (k60) comes after prepare with CONFIG_APPLY=skip
 #   setup-pass (k61) comes after prepare with CONFIG_APPLY=skip, then
@@ -16476,6 +16477,8 @@ print("kept-json:approval-id=" + ("hex32" if isinstance(a, str) and re.fullmatch
 . "$LIB/setup_through_guest.sh"
 # The display language kept after the setup (k72).
 . "$LIB/setup_lang_guest.sh"
+# The setup in a locale that is not UTF-8 (k74).
+. "$LIB/setup_notutf8_guest.sh"
 # The approval key step of the setup with key places it must not use (k47).
 . "$LIB/setup_key_guest.sh"
 # The approval key's passphrase in the setup (k60, k61).
@@ -16737,6 +16740,7 @@ case $phase in
     setup-ja) phase_setup_ja ;;
     setup-full) phase_setup_full ;;
     setup-lang) phase_setup_lang ;;
+    setup-ascii-menu) phase_setup_notutf8 ;;
     setup-key) phase_setup_key ;;
     setup-key-pass) phase_setup_key_pass ;;
     setup-pass) phase_setup_pass ;;
