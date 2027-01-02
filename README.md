@@ -68,7 +68,7 @@ These notes refer to parts of pezate described in [How pezate works inside](#how
 
 ## Install and first steps
 
-> These steps work on Ubuntu 24.04 LTS (amd64) on a machine prepared as described in [Preparing Ubuntu Server for pezate](docs/prepare-btrfs-ubuntu.md). Try them on a throwaway virtual machine first.
+> These steps work on Ubuntu 24.04 LTS (amd64) on a machine prepared as described in [Preparing Ubuntu Server for pezate](docs/prepare-btrfs-ubuntu.md). Try them on a throwaway virtual machine first. To build one on your own computer, [contrib/try-vm/](contrib/try-vm/README.md) has a script that makes a local virtual machine laid out this way from Canonical's Ubuntu 24.04 cloud image, which it downloads and checks on your machine; read its README first.
 
 ### Install
 

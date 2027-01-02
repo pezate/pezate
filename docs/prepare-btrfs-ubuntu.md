@@ -5,6 +5,8 @@
 
 This page shows how to lay out Ubuntu 24.04 Server on btrfs so that pezate can roll back a change. It is for **new installs**. An existing server whose `/` is ext4 cannot be converted by following this page. On such a server, with the default restore method (snapper), pezate still investigates and writes procedures for you to review, but it does not apply changes. On a host declared Protect-0 (a disposable machine you can rebuild from scratch), the experimental diff backup (`[snapshot] backend = "diff-backup"`) can be chosen instead: it does not need btrfs, and a rollback puts back only the upgraded packages and their configuration files (see [Before you start](getting-started.md#before-you-start)).
 
+To try pezate in a local virtual machine instead, [contrib/try-vm/](../contrib/try-vm/README.md) has a script that builds this layout from Canonical's cloud image on your own computer.
+
 The checks pezate makes, and the codes it reports when they fail, are listed in [Getting started](getting-started.md). This page does not repeat them; it links to them.
 
 ## The layout

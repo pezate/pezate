@@ -20,7 +20,7 @@ You need:
 - **An SSH key** for each person who will approve procedures. Approvals are signed with it. The guided setup creates one for the person who runs it; other approvers make their own (see [2. Allow yourself to approve](#2-allow-yourself-to-approve)).
 - **Root access** for installation and configuration.
 
-If you are trying pezate for the first time, use a throwaway virtual machine, not a server you depend on.
+If you are trying pezate for the first time, use a throwaway virtual machine, not a server you depend on. [contrib/try-vm/](../contrib/try-vm/README.md) has a script that builds one on your own computer, laid out as pezate needs; read its README first.
 
 ## The executor's state and audit log
 
