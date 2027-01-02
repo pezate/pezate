@@ -17,7 +17,7 @@ use crate::real;
 
 /// The decided text, written out (no line end; the trailing space stays).
 const TYPED: &str = "ssh-keygen has not started yet, so what you typed was discarded (it was \
-     not shown). Press Enter alone first, then type the passphrase when ssh-keygen asks: ";
+     not shown). Type the passphrase only after ssh-keygen asks for it. Now press Enter alone > ";
 
 /// A synthetic passphrase (never a real one), typed at the pause by
 /// mistake.
@@ -156,7 +156,7 @@ impl RawTerm for FakeTerm {
 #[test]
 fn the_texts_are_the_decided_ones() {
     assert_eq!(approver::KEY_READY_TYPED_PROMPT, TYPED);
-    assert!(TYPED.ends_with(": "));
+    assert!(TYPED.ends_with(" > "));
     assert!(TYPED.bytes().all(|b| (0x20..0x7f).contains(&b)));
     assert_eq!(approver::KEY_READY_TRIES, 3);
     assert_eq!(KEY_READY_TOO_MANY, "too_many_tries");
@@ -353,7 +353,7 @@ fn a_line_that_is_not_empty_is_asked_again_as_enter_alone() {
             "{screen}"
         );
         assert!(
-            screen.contains("\n\nPress Enter to start ssh-keygen: \n\n"),
+            screen.contains("\n\nPress Enter to start ssh-keygen > \n\n"),
             "{screen}"
         );
     }

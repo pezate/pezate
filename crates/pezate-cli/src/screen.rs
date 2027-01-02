@@ -729,8 +729,10 @@ fn stage1_view(
         let _ = writeln!(o);
         let _ = writeln!(o, "== {} ==", h::AI_EXPLANATION);
         // Once, before the first line of the AI's text: what the prefix
-        // of every one of its lines means.
+        // of every one of its lines means, and that pezate checks only
+        // their form.
         let _ = writeln!(o, "{}", pezate_render::ai::AI_LINES_NOTE);
+        let _ = writeln!(o, "{}", pezate_render::ai::AI_NOT_CHECKED_NOTE);
         o.push_str(&explanation_lines(text, view.width));
         // A blank line ends the explanation, before what is printed next.
         let _ = writeln!(o);
@@ -1596,6 +1598,10 @@ pub fn rollback_json(c: &crate::check::CheckedRollback) -> serde_json::Value {
 pub const KEYED: &[(&str, &str)] = &[
     ("show.to_replaced", h::TO_REPLACED),
     ("show.ai_lines_note", pezate_render::ai::AI_LINES_NOTE),
+    (
+        "show.ai_not_checked",
+        pezate_render::ai::AI_NOT_CHECKED_NOTE,
+    ),
 ];
 
 /// The ASCII words each translation of [`KEYED`] keeps as they are.
@@ -1824,6 +1830,7 @@ mod tests {
         assert_eq!(s.matches(h::AI_EXPLANATION).count(), 1);
         // The note on the prefix: once, right under the label.
         assert_eq!(s.matches(pezate_render::ai::AI_LINES_NOTE).count(), 1);
+        assert_eq!(s.matches(pezate_render::ai::AI_NOT_CHECKED_NOTE).count(), 1);
         assert!(s[ai..].contains("SAFE_TO_APPROVE"));
         // Each line of the explanation starts with the prefix, and a blank
         // line ends it.
@@ -1831,11 +1838,13 @@ mod tests {
             s.ends_with(&format!(
                 "\n== {} ==\n\
                  {}\n\
+                 {}\n\
                  AI> == What will change (facts computed by pezate) ==\n\
                  AI> No step needs second-stage approval.\n\
                  AI> SAFE_TO_APPROVE\n\n",
                 h::AI_EXPLANATION,
-                pezate_render::ai::AI_LINES_NOTE
+                pezate_render::ai::AI_LINES_NOTE,
+                pezate_render::ai::AI_NOT_CHECKED_NOTE
             )),
             "{s}"
         );
@@ -1883,6 +1892,7 @@ mod tests {
             h::AUDITOR_HEAVY,
             h::AI_EXPLANATION,
             pezate_render::ai::AI_LINES_NOTE,
+            pezate_render::ai::AI_NOT_CHECKED_NOTE,
         ] {
             assert!(!s.contains(absent), "unexpected {absent}\n{s}");
         }
@@ -2735,7 +2745,11 @@ mod tests {
         // The note on the prefix is pezate's line, right under the label.
         let body = &reference[label.len()..];
         let body = body
-            .strip_prefix(&format!("{}\n", pezate_render::ai::AI_LINES_NOTE))
+            .strip_prefix(&format!(
+                "{}\n{}\n",
+                pezate_render::ai::AI_LINES_NOTE,
+                pezate_render::ai::AI_NOT_CHECKED_NOTE
+            ))
             .unwrap();
         let lines: Vec<&str> = body.lines().take_while(|l| !l.is_empty()).collect();
         for l in &lines {
@@ -2810,9 +2824,10 @@ mod tests {
         let s = stage1(&p, None, &marks, None, &[], &[], &|_| None);
         // The label and the note on the prefix, then the AI's lines.
         let label = format!(
-            "\n== {} ==\n{}\n",
+            "\n== {} ==\n{}\n{}\n",
             h::AI_EXPLANATION,
-            pezate_render::ai::AI_LINES_NOTE
+            pezate_render::ai::AI_LINES_NOTE,
+            pezate_render::ai::AI_NOT_CHECKED_NOTE
         );
         let at = s.find(&label).unwrap() + label.len();
         let block_lines: Vec<&str> = s[at..].split('\n').collect();
@@ -2857,9 +2872,10 @@ mod tests {
             };
             let s = stage1_view(&p, None, &marks, None, &[], &[], &|_| None, &view);
             let label = format!(
-                "\n== {} ==\n{}\n",
+                "\n== {} ==\n{}\n{}\n",
                 h::AI_EXPLANATION,
-                pezate_render::ai::AI_LINES_NOTE
+                pezate_render::ai::AI_LINES_NOTE,
+                pezate_render::ai::AI_NOT_CHECKED_NOTE
             );
             let at = s.find(&label).unwrap();
             let ai: Vec<&str> = s[at + label.len()..]

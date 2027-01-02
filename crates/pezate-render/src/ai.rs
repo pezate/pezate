@@ -16,9 +16,15 @@ pub const AI_LINE_PREFIX: &str = "AI> ";
 /// shows the same sentence before the AI's proposal, and `pezate show`,
 /// `pezate approve` and the approval screen of `pezate dashboard` under
 /// the heading of the planner's explanation. It does not start with the
-/// prefix itself.
+/// prefix itself. Right below it, always, [`AI_NOT_CHECKED_NOTE`].
 pub const AI_LINES_NOTE: &str =
-    "Lines that start with AI> were written by the AI; pezate has not checked them.";
+    "Information from the AI is shown with \"AI>\" at the start of each line.";
+
+/// The fixed line shown right below [`AI_LINES_NOTE`], wherever that
+/// line is shown: pezate checks the form of the AI's lines, not what
+/// they say. It does not start with the prefix either.
+pub const AI_NOT_CHECKED_NOTE: &str =
+    "pezate checks only the form of these lines, not whether they are right.";
 
 /// The width the AI's text is wrapped to when the terminal does not tell
 /// its own.
@@ -102,10 +108,13 @@ mod tests {
     #[test]
     fn the_note_is_a_plain_line_of_pezate() {
         assert!(!AI_LINES_NOTE.starts_with(AI_LINE_PREFIX));
-        assert!(AI_LINES_NOTE.contains("AI> "));
-        assert_eq!(crate::line(AI_LINES_NOTE), AI_LINES_NOTE);
-        assert!(AI_LINES_NOTE.is_ascii());
-        assert!(AI_LINES_NOTE.len() <= *FRAME_WIDTH_RANGE.end());
+        assert!(AI_LINES_NOTE.contains("\"AI>\""));
+        for note in [AI_LINES_NOTE, AI_NOT_CHECKED_NOTE] {
+            assert!(!note.starts_with(AI_LINE_PREFIX));
+            assert_eq!(crate::line(note), note);
+            assert!(note.is_ascii());
+            assert!(note.len() <= FRAME_WIDTH_DEFAULT);
+        }
     }
 
     /// Every line starts with the prefix and fits the width; the words

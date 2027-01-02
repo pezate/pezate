@@ -186,6 +186,8 @@ fn screen_text(ai: &[&str]) -> String {
     );
     s.push_str(pezate_render::ai::AI_LINES_NOTE);
     s.push('\n');
+    s.push_str(pezate_render::ai::AI_NOT_CHECKED_NOTE);
+    s.push('\n');
     for l in ai {
         s.push_str(&pezate_render::ai::ai_lines_text(l, 76));
         s.push('\n');
@@ -483,7 +485,11 @@ fn every_line_of_the_ai_text_on_the_screen_starts_with_the_prefix() {
     // The note is pezate's line (wrapped at 76 columns, with the mark of
     // a wrapped line of pezate's, not the prefix).
     assert!(
-        out.contains("| Lines that start with AI> were written by the AI;"),
+        out.contains("| Information from the AI is shown with \"AI>\""),
+        "{out}"
+    );
+    assert!(
+        out.contains("| pezate checks only the form of these lines,"),
         "{out}"
     );
     let rows: Vec<&str> = out

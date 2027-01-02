@@ -495,10 +495,8 @@ fn split_question_cuts_before_the_last_sentence() {
                 continue;
             };
             let (head, tail) = split_question(text).unwrap_or_else(|| panic!("{lang:?} {key}"));
-            assert!(
-                tail.ends_with(": ") || tail.ends_with("\u{ff1a} "),
-                "{lang:?} {key}: {tail}"
-            );
+            // A question answered by Enter alone ends with " > ".
+            assert!(tail.ends_with(" > "), "{lang:?} {key}: {tail}");
             assert!(tail.len() < head.len(), "{lang:?} {key}: {tail}");
             assert_eq!(
                 format!("{head}{tail}").replace(' ', ""),

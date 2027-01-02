@@ -1060,7 +1060,7 @@ fn marks_come_from_table_a_and_enter_takes_every_change() {
     );
     let screen = format!(
         "\n== Proposed changes ==\n\n\
-         {}\nAI> Allow the web server and give it longer to settle.\n\n{legend}\n\n\
+         {}\n{}\nAI> Allow the web server and give it longer to settle.\n\n{legend}\n\n\
          Change 1 of 4: [WIDEN] allow.units\n  now:      (none)\n  proposed: nginx.service\n\
          AI> The web server runs here.\n\nApply this change? [Y/n]: \n\n\
          Change 2 of 4: healthcheck.settle\n  now:      {}\n  proposed: 120\n\
@@ -1068,10 +1068,12 @@ fn marks_come_from_table_a_and_enter_takes_every_change() {
          Change 3 of 4: [LOWER] rollback.mode\n  now:      auto\n  proposed: manual\n\
          AI> Roll back by hand.\n\nApply this change? [Y/n]: \n",
         w(t::AI_LINES_NOTE),
+        w(t::AI_NOT_CHECKED_NOTE),
         pezate_config::SETTLE_DEFAULT_SECS
     );
     assert!(out.contains(&screen), "{out}");
     assert_eq!(out.matches(&w(t::AI_LINES_NOTE)).count(), 1);
+    assert_eq!(out.matches(&w(t::AI_NOT_CHECKED_NOTE)).count(), 1);
     assert_eq!(out.matches(&w(t::SELECT_PROMPT)).count(), 3);
     lines_hold(out, 3);
     // Enter on each: every change is taken, marked or not.
@@ -1722,8 +1724,9 @@ fn no_legend_without_a_mark() {
     bundle_of(&o);
     assert!(!term.out.contains(t::MARK_LEGEND[0]), "{}", term.out);
     assert!(term.out.contains(&format!(
-        "{}\nAI> One change.\n\nChange 1 of 1: healthcheck.settle\n",
-        w(t::AI_LINES_NOTE)
+        "{}\n{}\nAI> One change.\n\nChange 1 of 1: healthcheck.settle\n",
+        w(t::AI_LINES_NOTE),
+        w(t::AI_NOT_CHECKED_NOTE)
     )));
 
     // With pezate's own change, which carries [WIDEN], the legend is
@@ -4708,19 +4711,33 @@ mod pages {
         let r = run_with(Language::En, SMALLEST, ai, script);
         bundle_of(&r.outcome);
         assert!(!r.term.borrow().plain().contains(st::STOP_QUESTION));
-        // Keys pressed during the wait answer nothing afterwards.
-        let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
-        ai.busy = 3;
-        let script = [
-            to_consent(),
-            send(),
-            vec![Step::Fast(b"\x1b[F \r".to_vec()), hour()],
-        ]
-        .concat();
-        let r = run_with(Language::En, SMALLEST, ai, script);
-        stopped_with(&r, stop::CANCELLED);
-        assert!(r.term.borrow().plain().contains("[x] Change 1 of 4"));
-        assert!(!r.term.borrow().plain().contains("[ ] Change"));
+        // Keys pressed during the wait answer nothing afterwards. Nothing
+        // scrolls the page of the changes, so the first change is on its
+        // first 80x24 window, under the two lines on the AI's text, in
+        // English and in Japanese.
+        for language in [Language::En, Language::Ja] {
+            let lang = t::lang_of(language);
+            let heading =
+                pezate_i18n::subst(t::tr(lang, t::CHANGE_HEADING), &[("k", "1"), ("n", "4")]);
+            let mut ai = FakeAi::answering(frame::AI_PROPOSAL, PROPOSAL.as_bytes());
+            ai.busy = 3;
+            let script = [
+                to_consent(),
+                send(),
+                vec![Step::Fast(b"\x1b[F \r".to_vec()), hour()],
+            ]
+            .concat();
+            let r = run_with(language, SMALLEST, ai, script);
+            stopped_with(&r, stop::CANCELLED);
+            let all = r.term.borrow().plain();
+            assert!(all.contains(t::tr(lang, t::AI_NOT_CHECKED_NOTE)), "{all}");
+            assert!(
+                all.contains(&format!("[x] {heading}")),
+                "{language:?} {all}"
+            );
+            let word = t::tr(lang, t::CHANGE_HEADING).split('{').next().unwrap();
+            assert!(!all.contains(&format!("[ ] {word}")), "{language:?} {all}");
+        }
     }
 
     #[test]

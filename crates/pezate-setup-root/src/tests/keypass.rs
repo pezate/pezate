@@ -120,7 +120,7 @@ fn the_two_codes_have_statuses_of_their_own() {
 const READY: &str = "Do not type the passphrase yet. After you press Enter, ssh-keygen starts \
      and asks for it 3 times: twice to make the key and once to check it. Nothing appears while \
      you type, not even *; ssh-keygen works that way, and it does receive what you type. Press \
-     Enter to start ssh-keygen: ";
+     Enter to start ssh-keygen > ";
 /// The decided texts of the two ssh-keygen -y checks, written out.
 const RECHECK: &str = "pezate setup: the key was made. To check it, ssh-keygen -y asks you for \
      the same passphrase once more. Nothing appears while you type.";
@@ -162,7 +162,8 @@ fn the_pause_says_how_often_ssh_keygen_asks_and_that_nothing_appears() {
     ] {
         assert!(
             text.contains("Nothing appears while you type")
-                || text.contains("when ssh-keygen asks"),
+                || text.contains("when ssh-keygen asks")
+                || text.contains("after ssh-keygen asks for it"),
             "{text}"
         );
         assert!(text.bytes().all(|b| (0x20..0x7f).contains(&b)), "{text}");
@@ -172,7 +173,7 @@ fn the_pause_says_how_often_ssh_keygen_asks_and_that_nothing_appears() {
 #[test]
 fn the_pause_comes_after_the_lines_and_before_ssh_keygen() {
     assert_eq!(approver::KEY_READY_PROMPT, READY);
-    assert!(READY.ends_with(": "));
+    assert!(READY.ends_with(" > "));
     assert!(READY.bytes().all(|b| (0x20..0x7f).contains(&b)));
     let mut h = Fake::new();
     assert_eq!(run(&mut h, &os(&["en"])), End::Refused("handoff_failed"));

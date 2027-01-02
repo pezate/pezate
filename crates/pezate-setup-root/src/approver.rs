@@ -233,15 +233,15 @@ pub const KEY_TRIES: u32 = 3;
 pub const KEY_READY_PROMPT: &str = "Do not type the passphrase yet. After you press Enter, \
      ssh-keygen starts and asks for it 3 times: twice to make the key and once to check it. \
      Nothing appears while you type, not even *; ssh-keygen works that way, and it does \
-     receive what you type. Press Enter to start ssh-keygen: ";
+     receive what you type. Press Enter to start ssh-keygen > ";
 
 /// Printed (with no line end) in place of [`KEY_READY_PROMPT`] after a
 /// line that was not empty: what was typed (a passphrase meant for
 /// ssh-keygen, for example) was not shown, was not kept and is in no
 /// text of the setup.
 pub const KEY_READY_TYPED_PROMPT: &str = "ssh-keygen has not started yet, so what you typed \
-     was discarded (it was not shown). Press Enter alone first, then type the passphrase when \
-     ssh-keygen asks: ";
+     was discarded (it was not shown). Type the passphrase only after ssh-keygen asks for it. \
+     Now press Enter alone > ";
 
 /// How many lines that are not empty the pause takes before the setup
 /// stops (`too_many_tries`, as the front's questions after their third

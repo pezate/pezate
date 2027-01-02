@@ -352,7 +352,7 @@ and asks for it 3 times: twice to make the key and once to check it.
 Nothing appears while you type, not even *; ssh-keygen works that way,
 and it does receive what you type.
 
-Press Enter to start ssh-keygen: 
+Press Enter to start ssh-keygen > 
 <ssh-keygen Create>
 pezate setup: the key was made. To check it, ssh-keygen -y asks you for
 the same passphrase once more. Nothing appears while you type.

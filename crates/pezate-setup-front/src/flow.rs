@@ -1849,6 +1849,7 @@ fn after_answer(
     }
     // The note right above the AI's lines, with no empty line between.
     say(ui, tr(lang, t::AI_LINES_NOTE)).map_err(c)?;
+    say(ui, tr(lang, t::AI_NOT_CHECKED_NOTE)).map_err(c)?;
     ai_lines(ui, &propose.summary).map_err(c)?;
     let in_effect = propose.changes.len() - all.applied.len();
     if in_effect > 0 || all.applied.is_empty() {

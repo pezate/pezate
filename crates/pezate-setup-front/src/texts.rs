@@ -212,7 +212,12 @@ pub const PROPOSAL_INVALID_LINE: &str =
 /// The first line of the proposal screen: how to tell the AI's text
 /// from pezate's own.
 pub const AI_LINES_NOTE: &str =
-    "Lines that start with AI> were written by the AI; pezate has not checked them.";
+    "Information from the AI is shown with \"AI>\" at the start of each line.";
+
+/// Right below [`AI_LINES_NOTE`], always: pezate checks only the form
+/// of the AI's lines, not what they say.
+pub const AI_NOT_CHECKED_NOTE: &str =
+    "pezate checks only the form of these lines, not whether they are right.";
 
 /// The start of every line of text written by the AI model, wrapped
 /// lines included. Never translated, and no fixed text of pezate starts
@@ -411,7 +416,8 @@ pub const HELP_CONSENT: &str = "Nothing is sent until you choose Send here. Do n
      the setup and nothing is written. The key v shows the exact bytes that would be sent.";
 /// See [`HELP_LANGUAGE`].
 pub const HELP_CHANGES: &str = "Each change is included only while its box is checked. Lines \
-     that start with AI> were written by the AI.";
+     that start with AI> come from the AI. pezate checks only their form, not whether they \
+     are right.";
 
 /// The texts only the full-screen pages show; the line form never
 /// does. Translated to Japanese; the other tables hold the English
@@ -697,6 +703,7 @@ pub const ALL: &[&str] = &[
     AI_FAILED_LINE,
     PROPOSAL_INVALID_LINE,
     AI_LINES_NOTE,
+    AI_NOT_CHECKED_NOTE,
     AI_LINE_PREFIX,
     NOTHING_PROPOSED_LINE,
     ALREADY_IN_EFFECT,
@@ -821,6 +828,7 @@ pub const KEYED: &[(&str, &str)] = &[
     ("front.ai_failed", AI_FAILED_LINE),
     ("front.proposal_invalid", PROPOSAL_INVALID_CODE),
     ("front.ai_lines_note", AI_LINES_NOTE),
+    ("front.ai_not_checked", AI_NOT_CHECKED_NOTE),
     ("front.mark_legend", MARK_LEGEND[0]),
     ("front.mark_widen", MARK_WIDEN),
     ("front.mark_narrow", MARK_NARROW),
