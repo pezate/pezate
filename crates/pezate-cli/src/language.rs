@@ -16,12 +16,19 @@
 //! 1. `LC_ALL` is exactly `C` or `POSIX`: English. This comes first so
 //!    that a script can keep the screens in English whatever a person
 //!    chose.
-//! 2. The language file, when the command does not run as root and the
+//! 2. The locale value that decides (the first of `LC_ALL`,
+//!    `LC_MESSAGES` and `LANG` that is set and not empty) is neither
+//!    `C` nor `POSIX` and not UTF-8 ([`LocaleCharset::Other`]): English,
+//!    whatever the language file says, so that every byte written is
+//!    ASCII on a terminal that may not show more. When no value is set,
+//!    or it is `C` or `POSIX` (ssh often passes no locale), the file
+//!    still decides, so that a chosen language is not lost.
+//! 3. The language file, when the command does not run as root and the
 //!    file holds one of the seven names.
-//! 3. The locale: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that
+//! 4. The locale: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that
 //!    is set and not empty (POSIX Base Definitions 8.2), UTF-8 locales
 //!    only, by its first two letters ([`Lang::from_locale`]).
-//! 4. English.
+//! 5. English.
 //!
 //! A language file that is missing, a link, owned by someone else, too
 //! large, or that holds anything but a name is passed over without a
@@ -61,7 +68,11 @@
 //! Writing ([`save`]) is done only by the setup entry, as the person,
 //! right after the language menu, and by `pezate dashboard` when the
 //! person has no language file ([`missing`]) and chose a language on
-//! its first page; never as root. `.config` and
+//! its first page; never as root. That first page is offered only when
+//! the locale is UTF-8 ([`Locale::first_page_allowed`]): with no locale,
+//! `C`, `POSIX` or any other value the dashboard opens in English and
+//! writes nothing, so the person is asked on a UTF-8 terminal later
+//! (or chooses in `pezate setup`). `.config` and
 //! `.config/pezate` are made with mkdir(2) mode 0700 when missing and
 //! then checked like any directory on the way. The name is written to
 //! `language.new`, created with `O_WRONLY | O_CREAT | O_EXCL |
@@ -92,7 +103,7 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use pezate_config::approval_key;
-use pezate_i18n::Lang;
+use pezate_i18n::{Lang, LocaleCharset};
 
 use crate::home_dir::{self, Owner, Refusal, NO_LINKS};
 
@@ -213,6 +224,30 @@ impl Locale {
             .is_some_and(|v| v == "C" || v == "POSIX")
     }
 
+    /// What the deciding value says about the characters
+    /// ([`pezate_i18n::locale_charset`]).
+    pub fn charset(&self) -> LocaleCharset {
+        pezate_i18n::locale_charset(
+            self.lc_all.as_deref(),
+            self.lc_messages.as_deref(),
+            self.lang.as_deref(),
+        )
+    }
+
+    /// Whether the deciding value is set, neither `C` nor `POSIX`, and
+    /// not UTF-8: English before the language file ([`resolve`]).
+    pub fn not_utf8(&self) -> bool {
+        self.charset() == LocaleCharset::Other
+    }
+
+    /// Whether the dashboard's first page, which asks for the display
+    /// language in several scripts, may be shown: only when the
+    /// deciding value is UTF-8. Otherwise the page is left out and no
+    /// language file is written.
+    pub fn first_page_allowed(&self) -> bool {
+        self.charset() == LocaleCharset::Utf8
+    }
+
     /// The language of the locale ([`Lang::from_locale`]).
     pub fn language(&self) -> Lang {
         Lang::from_locale(
@@ -226,7 +261,7 @@ impl Locale {
 /// The display language, by the order of the module documentation.
 /// Total: it never fails, never prints and never blocks.
 pub fn resolve(places: &Places<'_>, locale: &Locale) -> Lang {
-    if locale.pinned_to_english() {
+    if locale.pinned_to_english() || locale.not_utf8() {
         return Lang::En;
     }
     read(places).unwrap_or_else(|| locale.language())

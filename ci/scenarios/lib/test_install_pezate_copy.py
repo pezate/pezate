@@ -48,7 +48,8 @@ def function(text, name):
 
 class NextStepsLanguage(unittest.TestCase):
     """The next steps are in the language of the locale: the first
-    non-empty of LC_ALL, LC_MESSAGES and LANG, with UTF-8 only; else en.
+    non-empty of LC_ALL, LC_MESSAGES and LANG, with the codeset UTF-8
+    only; else en.
     Only the function that picks it runs here, alone (it only reads the
     three variables and prints one word)."""
 
@@ -77,6 +78,18 @@ class NextStepsLanguage(unittest.TestCase):
             ({"LANG": "C"}, "en"),
             ({"LANG": "ja_JP.eucJP"}, "en"),
             ({"LANG": "ja_JP"}, "en"),
+            ({"LANG": "ja_JP.utf-8"}, "ja"),
+            ({"LANG": "ja_JP.UTF8"}, "ja"),
+            ({"LANG": "ja_JP.Utf-8"}, "ja"),
+            ({"LANG": "de_DE.UTF-8@euro"}, "de"),
+            ({"LANG": "de_DE@euro"}, "en"),
+            ({"LANG": "ja@x.UTF-8"}, "en"),
+            ({"LANG": "ja_JP.UTF_8"}, "en"),
+            ({"LANG": "ja_JP.utf88"}, "en"),
+            ({"LANG": "ja_JP.utf"}, "en"),
+            ({"LANG": "ja_JP.UTF--8"}, "en"),
+            ({"LANG": "ja_JP.ISO-8859-1"}, "en"),
+            ({"LANG": "ja_JP.x.UTF-8"}, "en"),
             ({"LC_ALL": "C", "LANG": "ja_JP.UTF-8"}, "en"),
             ({"LC_ALL": "", "LC_MESSAGES": "de_DE.UTF-8", "LANG": "ja_JP.UTF-8"}, "de"),
             ({"LC_MESSAGES": "ko_KR.UTF-8", "LANG": "ja_JP.UTF-8"}, "ko"),

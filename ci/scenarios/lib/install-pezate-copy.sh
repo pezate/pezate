@@ -676,11 +676,18 @@ run_as_root() {
 
 # The language of the next steps: the first non-empty of LC_ALL,
 # LC_MESSAGES and LANG (the order of the POSIX locale variables), only
-# with the character set UTF-8; anything else is en.
+# with the codeset UTF-8; anything else is en. The codeset is what
+# follows the first dot of the part before any @ (locale(7)); it is
+# UTF-8 when it is utf8 or utf-8 in any case.
 message_lang() {
     loc=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
-    case $loc in
-        *.UTF-8 | *.utf8) ;;
+    base=${loc%%@*}
+    case $base in
+        *.*) codeset=${base#*.} ;;
+        *) say en; return 0 ;;
+    esac
+    case $codeset in
+        [Uu][Tt][Ff]8 | [Uu][Tt][Ff]-8) ;;
         *) say en; return 0 ;;
     esac
     case $loc in

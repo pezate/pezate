@@ -239,11 +239,18 @@ fn lc_all_c_is_english_before_the_file() {
         let l = locale(Some(pin), None, None);
         assert!(l.pinned_to_english());
     }
-    // Only LC_ALL, and only these two values exactly.
-    for all in ["C.UTF-8", "c", "posix", "POSIX ", "en_US.UTF-8", "", FR] {
+    // Only LC_ALL, and only these two values exactly. Other values
+    // that are not UTF-8 are English before the file all the same
+    // (the next test).
+    for all in ["C.UTF-8", "en_US.UTF-8", "", FR] {
         let l = locale(Some(all), None, None);
         assert!(!l.pinned_to_english(), "{all:?}");
         assert_eq!(t.resolve(&l), Lang::Ja, "{all:?}");
+    }
+    for all in ["c", "posix", "POSIX "] {
+        let l = locale(Some(all), None, None);
+        assert!(!l.pinned_to_english(), "{all:?}");
+        assert_eq!(t.resolve(&l), Lang::En, "{all:?}");
     }
     for l in [
         locale(None, Some("C"), None),
@@ -256,6 +263,91 @@ fn lc_all_c_is_english_before_the_file() {
     // Without the file the same variable gives English by the locale.
     fs::remove_file(t.path()).unwrap();
     assert_eq!(t.resolve(&locale(Some("C"), None, Some(KO))), Lang::En);
+}
+
+/// A locale that is set and not UTF-8 is English before the file; no
+/// locale, `C` and `POSIX` keep the file. The dashboard's first page is
+/// offered in a UTF-8 locale only.
+#[test]
+fn a_locale_that_is_not_utf8_is_english_before_the_file() {
+    let Some(t) = Tree::new("charset") else {
+        return;
+    };
+    t.file(b"ja\n");
+    let iso = "en_US.ISO-8859-1";
+    // (locale, language with the file ja, first page allowed)
+    let cases = [
+        (lang_only("ja_JP.UTF-8"), Lang::Ja, true),
+        (lang_only("ja_JP.utf8"), Lang::Ja, true),
+        (lang_only("en_US.UTF-8"), Lang::Ja, true),
+        (lang_only(iso), Lang::En, false),
+        (lang_only("ja_JP.eucJP"), Lang::En, false),
+        (lang_only("ja_JP"), Lang::En, false),
+        (lang_only("ja_JP.UTF8"), Lang::Ja, true),
+        (lang_only("ja_JP.utf-8"), Lang::Ja, true),
+        (lang_only("en_US.UTF8"), Lang::Ja, true),
+        (lang_only("C.UTF8"), Lang::Ja, true),
+        (lang_only("C.utf-8"), Lang::Ja, true),
+        (lang_only("de_DE.UTF-8@euro"), Lang::Ja, true),
+        (lang_only("de_DE.ISO-8859-15@euro"), Lang::En, false),
+        (lang_only("ja_JP.ISO-8859-1"), Lang::En, false),
+        (lang_only("ja_JP.utf88"), Lang::En, false),
+        (lang_only("ja_JP.utf"), Lang::En, false),
+        (lang_only("ja_JP.UTF_8"), Lang::En, false),
+        (lang_only("C"), Lang::Ja, false),
+        (lang_only("POSIX"), Lang::Ja, false),
+        (locale(None, Some("POSIX"), None), Lang::Ja, false),
+        (none(), Lang::Ja, false),
+        (locale(Some(""), Some(""), Some("")), Lang::Ja, false),
+        // LC_ALL before LANG, both ways.
+        (
+            locale(Some(iso), None, Some("ja_JP.UTF-8")),
+            Lang::En,
+            false,
+        ),
+        (locale(Some("ja_JP.UTF-8"), None, Some(iso)), Lang::Ja, true),
+        (locale(Some("C"), None, Some(iso)), Lang::En, false),
+        // LC_MESSAGES before LANG, after LC_ALL.
+        (
+            locale(None, Some(iso), Some("ja_JP.UTF-8")),
+            Lang::En,
+            false,
+        ),
+        (locale(None, Some("ja_JP.UTF-8"), Some(iso)), Lang::Ja, true),
+        (locale(None, Some("C"), Some(iso)), Lang::Ja, false),
+        (
+            locale(Some(iso), Some("ja_JP.UTF-8"), None),
+            Lang::En,
+            false,
+        ),
+    ];
+    for (l, want, page) in &cases {
+        assert_eq!(t.resolve(l), *want, "{l:?}");
+        assert_eq!(l.first_page_allowed(), *page, "{l:?}");
+        assert_eq!(l.not_utf8(), l.charset() == LocaleCharset::Other, "{l:?}");
+    }
+    // Without the file: the locale, and English where it is not UTF-8.
+    fs::remove_file(t.path()).unwrap();
+    assert_eq!(t.resolve(&lang_only("ja_JP.UTF-8")), Lang::Ja);
+    assert_eq!(t.resolve(&lang_only("en_US.UTF-8")), Lang::En);
+    assert_eq!(t.resolve(&lang_only(iso)), Lang::En);
+    assert_eq!(t.resolve(&lang_only("C")), Lang::En);
+    assert_eq!(t.resolve(&none()), Lang::En);
+}
+
+/// In a locale that is not UTF-8 the help of a person whose file says
+/// Japanese is English and ASCII only.
+#[test]
+fn help_is_ascii_in_a_locale_that_is_not_utf8() {
+    let Some(t) = Tree::new("chelp") else { return };
+    t.file(b"ja\n");
+    let usage = "Usage: pezate <command>";
+    let lang = t.resolve(&lang_only("en_US.ISO-8859-1"));
+    assert_eq!(lang, Lang::En);
+    let text = crate::help::text_in(lang, usage);
+    assert!(text.is_ascii(), "{text}");
+    let ja = crate::help::text_in(t.resolve(&lang_only("ja_JP.UTF-8")), usage);
+    assert!(!ja.is_ascii());
 }
 
 #[test]

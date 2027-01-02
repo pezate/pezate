@@ -28,7 +28,9 @@
 //! both, with the choice on the one shown now, and the language chosen
 //! there with Enter is written as the setup writes it
 //! ([`crate::language::save_as_person`]; never as root, nothing on
-//! Esc). In any other language nothing is asked or written. With a
+//! Esc). In any other language, and in a locale that is not UTF-8
+//! ([`crate::language::Locale::first_page_allowed`]; the caller gives no
+//! `save_language` then), nothing is asked or written. With a
 //! [`write_out::Writer`], a stored
 //! hand-off chosen in the Menu can be written out as files, after a
 //! folder typed and a yes in line form, by the functions of `pezate
@@ -2998,8 +3000,9 @@ pub struct Start<'a> {
     /// there, and only
     /// that, is given to it to be saved: the `pezate` command gives
     /// [`crate::language::save_as_person`] only when the caller is not
-    /// root and has no language file ([`crate::language::missing`]).
-    /// Its error code is put in Recent events. Esc on that page, the
+    /// root, has no language file ([`crate::language::missing`]) and
+    /// the locale is UTF-8
+    /// ([`crate::language::Locale::first_page_allowed`]). Its error code is put in Recent events. Esc on that page, the
     /// keys that end and the end of input save nothing.
     pub save_language: Option<&'a mut dyn FnMut(Lang) -> Result<(), &'static str>>,
 }

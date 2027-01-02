@@ -1959,15 +1959,16 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
                 let mut dec = dashboard_decider::Tui::new(socket.clone());
                 // As the person, with no language file: the language is
                 // asked once, and the one chosen is written as the setup
-                // writes it. Never as root; not when LC_ALL pins the
-                // screens to English, where a choice would not show; not
-                // when the screens are in a language the page does not
-                // offer (nothing is written then).
+                // writes it. Never as root; only in a UTF-8 locale,
+                // where the page's own names can show (LC_ALL=C and any
+                // locale that is not UTF-8 leave it out); not when the
+                // screens are in a language the page does not offer
+                // (nothing is written then).
                 let places = pezate_cli::language::Places::of_process();
                 let locale = pezate_cli::language::Locale::of_process();
                 let lang = display_language();
                 let mut save = |lang| pezate_cli::language::save_as_person(&places, lang);
-                let ask = !locale.pinned_to_english()
+                let ask = locale.first_page_allowed()
                     && d::language_offered(lang).is_some()
                     && pezate_cli::language::missing(&places);
                 let start = d::Start {
@@ -2017,8 +2018,9 @@ fn dashboard(rest: Vec<String>) -> ExitCode {
 }
 
 /// The display language of this run ([`pezate_cli::language`]):
-/// `LC_ALL` of `C` or `POSIX`, then the caller's language file (never
-/// as root), then the locale, then English.
+/// `LC_ALL` of `C` or `POSIX`, or a locale that is set and not UTF-8,
+/// is English; then the caller's language file (never as root), then
+/// the locale, then English.
 fn display_language() -> pezate_i18n::Lang {
     use pezate_cli::language;
     language::resolve(

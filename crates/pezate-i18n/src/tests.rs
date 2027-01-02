@@ -569,9 +569,22 @@ fn a_locale_value_chooses_a_table_or_english() {
         ("ja", Lang::En),
         ("ja_JP", Lang::En),
         ("ja_JP.eucJP", Lang::En),
-        ("ja_JP.utf-8", Lang::En),
-        ("ja_JP.UTF8", Lang::En),
-        ("ja_JP.UTF-8@cjknarrow", Lang::En),
+        ("ja_JP.utf-8", Lang::Ja),
+        ("ja_JP.UTF8", Lang::Ja),
+        ("ja_JP.Utf-8", Lang::Ja),
+        ("ja_JP.UTF-8@cjknarrow", Lang::Ja),
+        ("de_DE.UTF-8@euro", Lang::De),
+        ("ko.utf8@x", Lang::Ko),
+        ("de_DE@euro", Lang::En),
+        ("ja@x.UTF-8", Lang::En),
+        ("ja_JP.x.UTF-8", Lang::En),
+        ("ja_JP.UTF_8", Lang::En),
+        ("ja_JP.UTF--8", Lang::En),
+        ("ja_JP.utf88", Lang::En),
+        ("ja_JP.utf", Lang::En),
+        ("ja_JP.ISO-8859-1", Lang::En),
+        ("ja_JP.UTF-8 ", Lang::En),
+        ("ja_JP.", Lang::En),
         ("JA_JP.UTF-8", Lang::En),
         (" ja_JP.UTF-8", Lang::En),
         (".UTF-8", Lang::En),
@@ -602,16 +615,89 @@ fn a_locale_value_out_of_bounds_is_english() {
     assert_eq!(Lang::from_locale(None, None, Some(nul)), Lang::Ja);
 }
 
+fn charset(all: Option<&str>, messages: Option<&str>, lang: Option<&str>) -> LocaleCharset {
+    locale_charset(
+        all.map(OsStr::new),
+        messages.map(OsStr::new),
+        lang.map(OsStr::new),
+    )
+}
+
+/// The character set of the deciding value: the same value and the same
+/// UTF-8 test as `from_locale`.
+#[test]
+fn the_locale_charset_follows_the_deciding_value() {
+    use LocaleCharset::{Other, Posix, Unset, Utf8};
+    let iso = "en_US.ISO-8859-1";
+    let ja = "ja_JP.UTF-8";
+    for (all, messages, lang, want) in [
+        (None, None, None, Unset),
+        (Some(""), Some(""), Some(""), Unset),
+        (None, None, Some("C"), Posix),
+        (None, None, Some("POSIX"), Posix),
+        (None, Some("POSIX"), Some(iso), Posix),
+        (Some("C"), None, Some(ja), Posix),
+        (None, None, Some(ja), Utf8),
+        (None, None, Some("en_US.UTF-8"), Utf8),
+        (None, None, Some("ja_JP.utf8"), Utf8),
+        (None, None, Some("C.UTF-8"), Utf8),
+        (None, None, Some(iso), Other),
+        (None, None, Some("ja_JP.eucJP"), Other),
+        (None, None, Some("ja_JP"), Other),
+        (None, None, Some("ja_JP.UTF8"), Utf8),
+        (None, None, Some("ja_JP.utf-8"), Utf8),
+        (None, None, Some("en_US.UTF8"), Utf8),
+        (None, None, Some("C.UTF8"), Utf8),
+        (None, None, Some("C.utf-8"), Utf8),
+        (None, None, Some("C.utf8"), Utf8),
+        (None, None, Some("de_DE.UTF-8@euro"), Utf8),
+        (None, None, Some("de_DE.ISO-8859-15@euro"), Other),
+        (None, None, Some("de_DE@euro"), Other),
+        (None, None, Some("ja@x.UTF-8"), Other),
+        (None, None, Some("ja_JP.UTF_8"), Other),
+        (None, None, Some("ja_JP.utf88"), Other),
+        (None, None, Some("ja_JP.utf"), Other),
+        (None, None, Some("ja_JP.UTF-8."), Other),
+        (None, None, Some("c"), Other),
+        (None, None, Some("POSIX "), Other),
+        (Some(iso), None, Some(ja), Other),
+        (Some(ja), None, Some(iso), Utf8),
+        (None, Some(iso), Some(ja), Other),
+        (None, Some(ja), Some(iso), Utf8),
+        (Some(""), Some(iso), Some(ja), Other),
+    ] {
+        assert_eq!(
+            charset(all, messages, lang),
+            want,
+            "{all:?} {messages:?} {lang:?}"
+        );
+        // A language other than English comes from UTF-8 values only.
+        if want != Utf8 {
+            assert_eq!(locale(all, messages, lang), Lang::En);
+        }
+    }
+    let long = format!("ja{}.UTF-8", "x".repeat(LOCALE_MAX - 7));
+    assert_eq!(charset(None, None, Some(&long)), Other);
+    assert_eq!(charset(None, None, Some("ja_\u{65e5}.UTF-8")), Other);
+    assert_eq!(
+        locale_value(Some(OsStr::new("")), None, Some(OsStr::new(ja))),
+        Some(OsStr::new(ja))
+    );
+    assert_eq!(locale_value(None, Some(OsStr::new("")), None), None);
+}
+
 /// The rule of `message_lang` in the install script, read from the
-/// script itself: the same order of variables, the same two endings and
-/// the same six prefixes.
+/// script itself: the same order of variables, the same codeset test
+/// and the same six prefixes.
 #[test]
 fn from_locale_is_the_install_script_s_rule() {
     let script = include_str!("../../../packaging/install_pezate.sh");
     let body = script.split("message_lang() {").nth(1).unwrap();
     let body = body.split("\n}\n").next().unwrap();
     assert!(body.contains("loc=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"));
-    assert!(body.contains("*.UTF-8 | *.utf8) ;;"));
+    assert!(body.contains("base=${loc%%@*}"));
+    assert!(body.contains("*.*) codeset=${base#*.} ;;"));
+    assert!(body.contains("[Uu][Tt][Ff]8 | [Uu][Tt][Ff]-8) ;;"));
     let mut prefixes = Vec::new();
     for line in body.lines() {
         let line = line.trim();
@@ -628,6 +714,13 @@ fn from_locale_is_the_install_script_s_rule() {
         let want = Lang::from_tag(p).unwrap();
         assert_eq!(locale(None, None, Some(&format!("{p}_XX.UTF-8"))), want);
         assert_eq!(locale(None, None, Some(&format!("{p}.utf8"))), want);
+        assert_eq!(locale(None, None, Some(&format!("{p}_XX.utf-8"))), want);
+        assert_eq!(locale(None, None, Some(&format!("{p}_XX.UTF8@m"))), want);
+        assert_eq!(
+            locale(None, None, Some(&format!("{p}_XX@m.UTF-8"))),
+            Lang::En
+        );
+        assert_eq!(locale(None, None, Some(&format!("{p}_XX.utf88"))), Lang::En);
         assert_eq!(locale(None, None, Some(&format!("{p}_XX"))), Lang::En);
     }
 }

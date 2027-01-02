@@ -5424,7 +5424,23 @@ is exactly
 .B C
 or
 .BR POSIX ;
-otherwise it is the name in
+it is also English when the first of
+.BR LC_ALL ,
+.B LC_MESSAGES
+and
+.B LANG
+that is set and not empty is neither
+.B C
+nor
+.B POSIX
+and is not UTF\-8 (every byte written is then ASCII).
+A locale is UTF\-8 when its character set, the part after the dot and
+before any @, is utf8 in any case and with or without the hyphen
+.RB ( UTF\-8 ,
+.BR utf8 ,
+.BR UTF8 ,
+.BR utf\-8 ).
+Otherwise it is the name in
 .I .config/pezate/language
 in your home directory (the file the setup writes), then the locale
 .RB ( LC_ALL ,
@@ -5456,14 +5472,17 @@ That is so when the first of
 .B LC_MESSAGES
 and
 .B LANG
-that is set and not empty begins with
+that is set and not empty is UTF\-8 and begins with
 .B ja
-and ends in
-.B .UTF\-8
+or gives English (a language with no texts in this version).
+With no such variable, with
+.B C
 or
-.BR .utf8 ,
-or gives English (no such variable, a locale that is not UTF\-8, or a
-language with no texts in this version).
+.BR POSIX ,
+and in a locale that is not UTF\-8, the page is not shown, nothing is
+written and the dashboard opens in English (the display language
+above); you are asked later when the locale is UTF\-8, or choose with
+.BR "pezate setup" .
 When it begins with
 .BR zh ,
 .BR fr ,
@@ -5471,10 +5490,7 @@ When it begins with
 .B es
 or
 .B ko
-and ends in
-.B .UTF\-8
-or
-.BR .utf8 ,
+and is UTF\-8,
 the page is not shown, nothing is written and the panes show the
 English text, as above.
 The page is in English and Japanese: its title is

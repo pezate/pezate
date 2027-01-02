@@ -105,7 +105,8 @@ impl Lang {
     /// Base Definitions 8.2: `LC_ALL` comes first, then the category's
     /// own variable, then `LANG`; an empty value counts as unset). That
     /// value gives English unless it is ASCII, at most
-    /// [`LOCALE_MAX`] bytes and ends in `.UTF-8` or `.utf8`; then its
+    /// [`LOCALE_MAX`] bytes and its codeset is UTF-8 (for example
+    /// `.UTF-8`, `.utf8` or `.utf-8`; see [`LocaleCharset::Utf8`]); then its
     /// first two letters choose `zh`, `fr`, `de`, `es`, `ja` or `ko`, and
     /// anything else is English. `LANGUAGE` (a GNU extension) is not
     /// read. The same rule as `message_lang` in
@@ -115,21 +116,13 @@ impl Lang {
         lc_messages: Option<&OsStr>,
         lang: Option<&OsStr>,
     ) -> Lang {
-        let Some(value) = [lc_all, lc_messages, lang]
-            .into_iter()
-            .flatten()
-            .find(|v| !v.is_empty())
-        else {
+        let Some(value) = locale_value(lc_all, lc_messages, lang) else {
             return Lang::En;
         };
-        let bytes = value.as_encoded_bytes();
-        if bytes.len() > LOCALE_MAX || !bytes.is_ascii() {
+        if locale_charset_of(Some(value)) != LocaleCharset::Utf8 {
             return Lang::En;
         }
-        if !(bytes.ends_with(b".UTF-8") || bytes.ends_with(b".utf8")) {
-            return Lang::En;
-        }
-        match bytes.get(..2) {
+        match value.as_encoded_bytes().get(..2) {
             Some(b"zh") => Lang::Zh,
             Some(b"fr") => Lang::Fr,
             Some(b"de") => Lang::De,
@@ -152,6 +145,77 @@ impl Lang {
             Lang::En | Lang::Other => None,
         }
     }
+}
+
+/// The value of the locale variables that decides for messages: the
+/// first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set and not
+/// empty (POSIX Base Definitions 8.2), `None` when none is. The one
+/// [`Lang::from_locale`] and [`locale_charset`] look at.
+pub fn locale_value<'a>(
+    lc_all: Option<&'a OsStr>,
+    lc_messages: Option<&'a OsStr>,
+    lang: Option<&'a OsStr>,
+) -> Option<&'a OsStr> {
+    [lc_all, lc_messages, lang]
+        .into_iter()
+        .flatten()
+        .find(|v| !v.is_empty())
+}
+
+/// What the deciding locale value ([`locale_value`]) says about the
+/// characters the terminal can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocaleCharset {
+    /// None of the three variables is set (or all are empty).
+    Unset,
+    /// Exactly `C` or `POSIX`: the POSIX locale by name (locale(7)).
+    Posix,
+    /// ASCII, at most [`LOCALE_MAX`] bytes, with the codeset (the part
+    /// after the first `.` and before any `@`, locale(7)) `utf8` or
+    /// `utf-8` in any ASCII case: the only values [`Lang::from_locale`]
+    /// takes a language from.
+    Utf8,
+    /// Any other value: a locale whose characters are not UTF-8, as far
+    /// as pezate can tell, so only ASCII is written.
+    Other,
+}
+
+/// [`LocaleCharset`] of the locale variables, given as they are in the
+/// environment (`None` when unset).
+pub fn locale_charset(
+    lc_all: Option<&OsStr>,
+    lc_messages: Option<&OsStr>,
+    lang: Option<&OsStr>,
+) -> LocaleCharset {
+    locale_charset_of(locale_value(lc_all, lc_messages, lang))
+}
+
+fn locale_charset_of(value: Option<&OsStr>) -> LocaleCharset {
+    let Some(value) = value else {
+        return LocaleCharset::Unset;
+    };
+    let bytes = value.as_encoded_bytes();
+    if bytes == b"C" || bytes == b"POSIX" {
+        return LocaleCharset::Posix;
+    }
+    if bytes.len() <= LOCALE_MAX && bytes.is_ascii() && codeset_is_utf8(bytes) {
+        return LocaleCharset::Utf8;
+    }
+    LocaleCharset::Other
+}
+
+/// Whether the codeset of a locale name is UTF-8. locale(7) writes a
+/// name as `language[_territory][.codeset][@modifier]`, so the codeset
+/// is what follows the first `.` of the part before any `@`. It is UTF-8
+/// when it is `utf8` or `utf-8` in any ASCII case (`UTF-8`, `utf8`,
+/// `UTF8`, `utf-8`); a name with no codeset is not UTF-8.
+fn codeset_is_utf8(name: &[u8]) -> bool {
+    let base = name.split(|&b| b == b'@').next().unwrap_or(name);
+    let Some(dot) = base.iter().position(|&b| b == b'.') else {
+        return false;
+    };
+    let codeset = &base[dot + 1..];
+    codeset.eq_ignore_ascii_case(b"utf8") || codeset.eq_ignore_ascii_case(b"utf-8")
 }
 
 /// The longest value of a locale variable [`Lang::from_locale`] looks

@@ -44,9 +44,8 @@ HOME for that file, so a temporary HOME cannot stand in for it, and no
 case here writes to the real home. Where the page comes, the cases press
 Esc on it (nothing is saved) and then check the screens as before; each
 case checks that the language file, its temporary name and the two
-directories are as they were before it. The page in a locale that is
-not UTF-8 writes characters outside ASCII (recorded as an expected
-failure of C02, see the case).
+directories are as they were before it. In a locale that is not UTF-8
+the page is not shown and the screens are in English (C02).
 
 The forms of the terminal sequences are those of ECMA-48 and the xterm
 control sequences document; the request and answer lines are those of
@@ -742,32 +741,24 @@ class FakeDashboard(unittest.TestCase):
                 self.assertIn(b"+", rest)
                 self.assertIn(b"|", rest)
 
-    @unittest.expectedFailure
     def test_c02_the_language_page_in_a_locale_that_is_not_utf8(self):
-        # C02 for the language page: in en_US.ISO-8859-1 the page is
-        # shown with its Japanese lines as UTF-8 (seen on the main of
-        # 2027-01, product code not changed here). Expected to fail until
-        # the page is left out or written in ASCII in such a locale; an
-        # unexpected success then makes the run fail, so that this mark
-        # is removed.
+        # C02 for the language page: in en_US.ISO-8859-1 the page is left
+        # out (language.rs, Locale::first_page_allowed) and the screens
+        # are in English whatever the language file says, so every byte
+        # up to and on the main screen is ASCII. Nothing is saved
+        # (language_as_before).
         p = self.start(env={"LC_ALL": None, "LANG": "en_US.ISO-8859-1"})
-        while KEYS_LANGUAGE not in p.screen().text():
-            if b"q Quit" in p.out:
-                p.write(b"q")
-                self.given_back(p)
-                raise unittest.SkipTest("no language page here (a language file, or root)")
+        while b"q Quit" not in p.out:
+            self.assertNotIn(KEYS_LANGUAGE, p.screen().text(),
+                             "the language page in a locale that is not UTF-8")
             p._pump(0.02)
-            p._check_time("the language page or the main screen")
+            p._check_time("the main screen")
         self.settle(p, 0.3)
         page = p.out
-        p.write(b"\x1b")
-        p.wait_output(b"q Quit")
-        self.settle(p)
         p.write(b"q")
         self.given_back(p)
         rest = strip_sequences(page)
         odd = sorted({b for b in rest if not (0x20 <= b <= 0x7e or b in (0x0d, 0x0a))})
-        print("\nC02 language page, bytes outside ASCII: %d kinds" % len(odd))
         self.assertEqual(odd, [], rest[-300:])
 
     # ------------------------------------------------ S: connections
