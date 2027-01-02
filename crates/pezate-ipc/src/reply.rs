@@ -234,6 +234,12 @@ pub struct PlanStatus {
     /// executor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_units_notice: Option<String>,
+    /// [`UNIT_FAILED_AGAIN`]: units `failed` at the baseline that failed
+    /// again in another run by the last health check that found one (a
+    /// notice only, never a failure of the check). Absent when none was
+    /// found, and in an answer from an older executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_units_again: Option<FailedUnitsAgainStatus>,
 }
 
 /// The most [`PlanStatus::cves_claimed`] can be: every step of the
@@ -300,6 +306,27 @@ pub const FAILED_UNITS_NAMES_TRUNCATED: &str = "failed_units_names_truncated";
 /// The words of [`FailedUnitsNewStatus::notice`].
 pub const FAILED_UNITS_NAMES_NOTICES: &[&str] =
     &[FAILED_UNITS_NAMES_UNAVAILABLE, FAILED_UNITS_NAMES_TRUNCATED];
+
+/// A unit that was `failed` at a procedure's baseline and is `failed`
+/// again at a health check, in another run than then (its
+/// `InvocationID` differs). Shown only: a unit that already failed before
+/// the steps, such as one started by a timer that fails every time, is
+/// never a reason to roll back. A unit whose run id was empty or could
+/// not be read, at the baseline or at the check, is never in it: then
+/// whether it ran again is not known.
+pub const UNIT_FAILED_AGAIN: &str = "unit_failed_again";
+
+/// The units of [`UNIT_FAILED_AGAIN`], as `status` shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailedUnitsAgainStatus {
+    /// The first of them by name, sorted, at most [`MAX_FAILED_NEW`], each
+    /// a unit name of [`is_typed_unit_name`]'s form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<String>,
+    /// How many there are, those not in `units` included.
+    pub total: u32,
+}
 
 /// [`PlanStatus::approved_by`] of a procedure the executor approved
 /// automatically.

@@ -227,15 +227,22 @@ pub const NOT_ROLLED_BACK_LINES: &[&str] = &[
 /// [`DEFAULT_CHECKS_LINE`], before the number of restarts.
 pub const DEFAULT_CHECKS_RESTARTS: &str = "no unit touched by the plan restarting by itself";
 /// What [`DEFAULT_CHECKS`] are, on the same line: [`DEFAULT_CHECKS_LINE`]
-/// with `, ` [`DEFAULT_CHECKS_RESTARTS`] ` <n> or more times` before its
-/// final full stop, `n` being the executor's number of restarts by itself
-/// that fail the watch after applying (the caller gives its constant, so
-/// the screen never states another number than the check uses).
-pub fn default_checks_line(restart_fail_at: u32) -> String {
+/// with `, ` [`DEFAULT_CHECKS_RESTARTS`] before its final full stop, then
+/// ` <n> or more times` for `n` of 2 or more and ` even once` for 1, `n`
+/// being the number of restarts by itself of one unit that fail the
+/// watch after applying as the executor's answer gives it (never a
+/// number of the client's own, so that the screen states only what the
+/// check uses). Without a number (an older executor, or 0), the clause is
+/// left out: [`DEFAULT_CHECKS_LINE`] alone.
+pub fn default_checks_line(restart_fail_at: Option<u32>) -> String {
     let base = DEFAULT_CHECKS_LINE
         .strip_suffix('.')
         .unwrap_or(DEFAULT_CHECKS_LINE);
-    format!("{base}, {DEFAULT_CHECKS_RESTARTS} {restart_fail_at} or more times.")
+    match restart_fail_at {
+        Some(1) => format!("{base}, {DEFAULT_CHECKS_RESTARTS} even once."),
+        Some(n) if n >= 2 => format!("{base}, {DEFAULT_CHECKS_RESTARTS} {n} or more times."),
+        _ => DEFAULT_CHECKS_LINE.to_string(),
+    }
 }
 /// Under [`NOT_ROLLED_BACK`]: the directories the executor measured as
 /// outside the snapshot (another subvolume or file system).

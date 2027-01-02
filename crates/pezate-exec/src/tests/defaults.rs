@@ -2110,3 +2110,172 @@ fn a_pass_without_every_name_compared_is_told_and_kept() {
     let v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
     assert_eq!(v["plans"][0].get("failed_units_notice"), None);
 }
+
+/// Two runs of a unit, as the host reads `InvocationID`.
+const RUN_A: &str = "0123456789abcdef0123456789abcdef";
+const RUN_B: &str = "fedcba9876543210fedcba9876543210";
+
+/// [`approved_by_name`] with `old.service`, failed before the run, in
+/// the run [`RUN_A`].
+fn approved_with_run(k: &Key) -> Executor<Fake> {
+    let mut x = approved_by_name(k);
+    x.host.invocations = vec![("old.service".into(), RUN_A.into())];
+    x
+}
+
+fn saved_failed_again(x: &Executor<Fake>) -> serde_json::Value {
+    let v: serde_json::Value = serde_json::from_slice(&x.host.saved).unwrap();
+    v["plans"][0]["failed_units_again"].clone()
+}
+
+fn again(units: &[&str], total: u32) -> serde_json::Value {
+    serde_json::to_value(pezate_ipc::FailedUnitsAgainStatus {
+        units: units.iter().map(|u| u.to_string()).collect(),
+        total,
+    })
+    .unwrap()
+}
+
+#[test]
+fn the_baseline_keeps_the_run_of_each_failed_unit() {
+    let k = Key::new(1);
+    let mut x = approved_with_run(&k);
+    x.host.failed = 3;
+    x.host.failed_names = vec!["old.service".into(), "b.timer".into(), "c.mount".into()];
+    x.host
+        .invocations
+        .push(("b.timer".into(), "not-an-id".into()));
+    let (x, out) = run_with(x, |_| {});
+    assert_eq!(out.state, State::Verifying);
+    // Only the runs read in their documented form; none for a unit
+    // without one.
+    assert_eq!(
+        saved_baseline(&x)["failed_runs"],
+        serde_json::json!({"old.service": RUN_A})
+    );
+    assert_eq!(saved_failed_again(&x), serde_json::Value::Null);
+    // None read: nothing kept.
+    let (x, _) = run_with(approved_by_name(&k), |_| {});
+    assert_eq!(saved_baseline(&x).get("failed_runs"), None);
+}
+
+#[test]
+fn a_unit_failed_before_and_again_in_another_run_is_named_not_failed() {
+    let k = Key::new(1);
+    let (mut x, out) = run_with(approved_with_run(&k), |f| {
+        f.invocations = vec![("old.service".into(), RUN_B.into())];
+    });
+    assert_eq!((out.state, out.reason), (State::Verifying, None));
+    assert!(x.host.failed_new.is_empty());
+    assert_eq!(saved_failed_again(&x), again(&["old.service"], 1));
+    // The second check passes too, and keeps it.
+    advance(&mut x, SECOND_CHECK);
+    let out = x.run_next().unwrap();
+    assert_eq!((out.state, out.reason), (State::Done, None));
+    assert_eq!(saved_failed_again(&x), again(&["old.service"], 1));
+}
+
+#[test]
+fn the_same_run_still_failed_is_not_named() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_with_run(&k), |_| {});
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_failed_again(&x), serde_json::Value::Null);
+    assert!(x.host.invocations_read.iter().any(|u| u == "old.service"));
+}
+
+#[test]
+fn a_run_found_again_at_the_second_check_is_named() {
+    let k = Key::new(1);
+    let (mut x, out) = run_with(approved_with_run(&k), |_| {});
+    assert_eq!(out.state, State::Verifying);
+    x.host.invocations = vec![("old.service".into(), RUN_B.into())];
+    advance(&mut x, SECOND_CHECK);
+    let out = x.run_next().unwrap();
+    assert_eq!((out.state, out.reason), (State::Done, None));
+    assert_eq!(saved_failed_again(&x), again(&["old.service"], 1));
+}
+
+#[test]
+fn a_run_without_an_id_or_unread_is_never_same_nor_other() {
+    let k = Key::new(1);
+    // No id at the baseline: not kept, so never named later.
+    let (x, out) = run_with(approved_by_name(&k), |f| {
+        f.invocations = vec![("old.service".into(), RUN_B.into())];
+    });
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_failed_again(&x), serde_json::Value::Null);
+    // Unreadable at the baseline: the same.
+    let mut x = approved_with_run(&k);
+    x.host.invocation_errors = vec!["old.service".into()];
+    let (x, out) = run_with(x, |f| {
+        f.invocation_errors.clear();
+        f.invocations = vec![("old.service".into(), RUN_B.into())];
+    });
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_baseline(&x).get("failed_runs"), None);
+    assert_eq!(saved_failed_again(&x), serde_json::Value::Null);
+    // No id at the check, or unreadable then: nothing named, and the
+    // check passes as before.
+    let tweaks: [Tweak; 2] = [
+        |f| f.invocations.clear(),
+        |f| f.invocation_errors = vec!["old.service".into()],
+    ];
+    for t in tweaks {
+        let (x, out) = run_with(approved_with_run(&k), t);
+        assert_eq!((out.state, out.reason), (State::Verifying, None));
+        assert_eq!(saved_failed_again(&x), serde_json::Value::Null);
+    }
+}
+
+#[test]
+fn a_unit_no_longer_failed_is_not_named() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_with_run(&k), |f| {
+        f.failed = 0;
+        f.failed_names.clear();
+        f.invocations = vec![("old.service".into(), RUN_B.into())];
+    });
+    assert_eq!(out.state, State::Verifying);
+    assert_eq!(saved_failed_again(&x), serde_json::Value::Null);
+}
+
+#[test]
+fn failed_again_is_named_beside_a_new_failure_that_rolls_back() {
+    let k = Key::new(1);
+    let (x, out) = run_with(approved_with_run(&k), |f| {
+        f.failed = 2;
+        f.failed_names.push("new.service".into());
+        f.invocations = vec![("old.service".into(), RUN_B.into())];
+    });
+    rolled_back_failed(&out);
+    assert_eq!(x.host.failed_new, [new_failed(&["new.service"], 1, 1, 2)]);
+    assert_eq!(saved_failed_again(&x), again(&["old.service"], 1));
+}
+
+#[test]
+fn the_units_failed_again_are_bounded_and_counted() {
+    let k = Key::new(1);
+    let mut x = approved_by_name(&k);
+    let names: Vec<String> = (0..20).map(|i| format!("t{i:02}.service")).collect();
+    x.host.failed = 20;
+    x.host.failed_names = names.clone();
+    x.host.invocations = names.iter().map(|n| (n.clone(), RUN_A.into())).collect();
+    let (x, out) = run_with(x, |f| {
+        for (_, id) in &mut f.invocations {
+            *id = RUN_B.into();
+        }
+    });
+    assert_eq!(out.state, State::Verifying);
+    let got = saved_failed_again(&x);
+    assert_eq!(got["total"], 20);
+    let listed: Vec<&str> = got["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(listed.len(), MAX_REPORTED_FAILED_NEW);
+    assert_eq!(listed[0], "t00.service");
+    assert_eq!(listed[15], "t15.service");
+}

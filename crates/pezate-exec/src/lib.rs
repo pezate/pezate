@@ -120,7 +120,13 @@
 //!   not enough: a baseline without a complete list stops the run before
 //!   the snapshot ([`FAILED_UNITS_NOT_LISTABLE`]), and a look without one
 //!   fails the check. A baseline saved before it kept names is never
-//!   filled in from a later look;
+//!   filled in from a later look. The baseline also keeps the current run
+//!   (`InvocationID`) of each failed unit it lists
+//!   ([`Baseline::failed_runs`]); a unit failed then and failed again at
+//!   a health check in another run is reported by name
+//!   ([`pezate_ipc::UNIT_FAILED_AGAIN`], `status` `failed_units_again`),
+//!   never a failure of the check. A unit whose run had no id or could
+//!   not be read, then or at the check, is not reported;
 //! - the hash of each health-check profile the procedure's `config_test`
 //!   checks name, and of the `[healthcheck]` settings
 //!   ([`Host::healthcheck_definitions`]).
@@ -1554,6 +1560,18 @@ pub trait Host {
     fn unit_restarts(&mut self, name: &str) -> Result<RestartRead, HostError> {
         let _ = name;
         Ok(RestartRead::NotTold)
+    }
+    /// The current run (`InvocationID`, 32 lowercase hex digits) of unit
+    /// `name`, of any type, for [`pezate_ipc::UNIT_FAILED_AGAIN`]: a unit
+    /// `failed` at the baseline and failed again in another run. Reads
+    /// only. `None` when it is not loaded, when systemd gives no id, and
+    /// by default (a host that cannot read it). An error means it could
+    /// not be read. Neither `None` nor an error is ever taken as the same
+    /// run or another one: that unit is then not reported. A host that
+    /// wraps another passes the question on.
+    fn unit_invocation(&mut self, name: &str) -> Result<Option<String>, HostError> {
+        let _ = name;
+        Ok(None)
     }
     /// The kernel's ephemeral port range
     /// (`/proc/sys/net/ipv4/ip_local_port_range`), both ends included;
@@ -3228,6 +3246,14 @@ pub struct Baseline {
     /// look decides alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protection_level: Option<String>,
+    /// The current run (`InvocationID`, [`is_invocation_id`]'s form) of
+    /// units of [`Baseline::failed_names`], by name, for
+    /// [`pezate_ipc::UNIT_FAILED_AGAIN`]. Only the units whose id was
+    /// read: one with no id, or whose id could not be read, is not in it
+    /// and is never reported as failed again. Empty in a baseline saved
+    /// before it was kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub failed_runs: BTreeMap<String, String>,
     /// The units the procedure stops and checks stopped
     /// ([`plan_stopped_units`]), sorted, each with whether it was `failed`
     /// at the baseline. One not failed then that is failed later is not
@@ -3366,6 +3392,11 @@ struct Told {
     /// The procedure's own stopped units were not counted, and that made
     /// the check pass.
     excused: Option<FailedUnitsExcused>,
+    /// The units failed at the look that were failed at the baseline too
+    /// and whose run then was kept ([`Baseline::failed_runs`]), sorted:
+    /// asked about their run now after the look
+    /// ([`Executor::failed_again`]).
+    failed_still: Vec<String>,
     /// The check failed for units newly failed, compared by name.
     new: Option<FailedUnitsNew>,
     /// The check passed, but not every name was compared.
@@ -4000,6 +4031,12 @@ struct Entry {
     /// states saved before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed_units_notice: Option<String>,
+    /// [`pezate_ipc::UNIT_FAILED_AGAIN`]: the units failed at the baseline
+    /// found failed again in another run, at the last health check that
+    /// found one, for `status`. A notice only. Absent otherwise, and in
+    /// states saved before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_units_again: Option<pezate_ipc::FailedUnitsAgainStatus>,
 }
 
 /// What replaced a `superseded` procedure, saved with it and logged with
@@ -4363,6 +4400,16 @@ pub struct Shown {
     /// executor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supersedes: Vec<String>,
+    /// How many restarts by itself of one unit the procedure touched fail
+    /// the watch after applying ([`UNIT_RESTART_LOOP`]), by the same rule
+    /// as the check: [`restart_loop_fail_at`] at the protection level
+    /// loaded at start (a level not declared or not valid counts as the
+    /// strictest), and the stricter of that and the level kept with the
+    /// procedure's anchor when it has one. The approval screen states it;
+    /// absent in an answer from an older executor, and the screen then
+    /// states no number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_fail_at: Option<u32>,
 }
 
 /// What `show_second` returns.
@@ -6308,6 +6355,7 @@ impl<H: Host> Executor<H> {
             left_behind_unread: None,
             failed_units_new: None,
             failed_units_notice: None,
+            failed_units_again: None,
             supersedes,
         });
         let fitted = self
@@ -7274,7 +7322,15 @@ impl<H: Host> Executor<H> {
         let plan_bytes = plan::canonical(&proc).map_err(|e| no(e.code))?;
         let format = format_name(self.cfg.format).to_string();
         let supersedes = self.supersedes(plan_id).to_vec();
+        let level = self.cfg.protection_level;
         let e = self.entry(plan_id)?;
+        let restart_fail_at = restart_watch::shown_fail_at(
+            level,
+            e.verify
+                .as_ref()
+                .and_then(|v| v.anchor.as_ref())
+                .map(|a| a.level.as_str()),
+        );
         Ok(Shown {
             format,
             plan: String::from_utf8(plan_bytes).map_err(|_| no("serialize"))?,
@@ -7302,6 +7358,7 @@ impl<H: Host> Executor<H> {
             // so no record issued here binds one.
             trial: None,
             supersedes,
+            restart_fail_at: Some(restart_fail_at),
         })
     }
 
@@ -10134,6 +10191,7 @@ impl<H: Host> Executor<H> {
         if failed_names_required(level) && (failed_names.is_none() || failed_names_truncated) {
             return Err(fail(FAILED_UNITS_NOT_LISTABLE));
         }
+        let failed_runs = self.failed_runs(failed_names.as_deref().unwrap_or_default());
         let mut stopped_units = Vec::new();
         for name in plan_stopped_units(proc) {
             let failed = self.host.unit_status(&name)?.failed;
@@ -10177,6 +10235,7 @@ impl<H: Host> Executor<H> {
             failed_names,
             failed_names_truncated,
             protection_level: Some(level.code().to_string()),
+            failed_runs,
             stopped: stopped_units,
             profiles,
             healthcheck,
@@ -10399,7 +10458,69 @@ impl<H: Host> Executor<H> {
                 p.failed_units_notice = Some(n.notice.to_string());
             }
         }
+        // A notice only, whatever the verdict: never a reason to fail.
+        let again = self.failed_again(&b, &told.failed_still);
+        if !again.is_empty() {
+            if let Some(p) = self.plans.get_mut(idx) {
+                p.failed_units_again = Some(pezate_ipc::FailedUnitsAgainStatus {
+                    total: u32::try_from(again.len()).unwrap_or(u32::MAX),
+                    units: again.into_iter().take(MAX_REPORTED_FAILED_NEW).collect(),
+                });
+            }
+        }
         got.map_err(Gate::Failed)
+    }
+
+    /// The current run of each of `names`, the failed units of a baseline,
+    /// for [`Baseline::failed_runs`]: only those read with an id of
+    /// [`is_invocation_id`]'s form. A unit with no id is left out; so is
+    /// every unit from the first read that fails on (systemd is then not
+    /// answering, and no later read is waited for). Reads only; never an
+    /// error of the baseline.
+    fn failed_runs(&mut self, names: &[String]) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for n in names {
+            match self.host.unit_invocation(n) {
+                Ok(Some(id)) if is_invocation_id(&id) => {
+                    out.insert(n.clone(), id);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        out
+    }
+
+    /// Of `still`, the units failed at the last look that were failed at
+    /// baseline `b` too, those failed again in another run
+    /// ([`pezate_ipc::UNIT_FAILED_AGAIN`]), sorted: the run read now is
+    /// another than the one kept in [`Baseline::failed_runs`], and the
+    /// unit is still `failed` after that read (so the run read is one
+    /// that failed). A unit whose run cannot be read now, or has no id,
+    /// is left out, never taken as the same run or another; so is every
+    /// unit from the first read that fails on. Reads only; never a
+    /// verdict.
+    fn failed_again(&mut self, b: &Baseline, still: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for n in still {
+            let Some(then) = b.failed_runs.get(n) else {
+                continue;
+            };
+            let now = match self.host.unit_invocation(n) {
+                Ok(Some(id)) if is_invocation_id(&id) => id,
+                Ok(_) => continue,
+                Err(_) => break,
+            };
+            if now == *then {
+                continue;
+            }
+            match self.host.unit_status(n) {
+                Ok(s) if s.failed => out.push(n.clone()),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        out
     }
 
     /// Add [`check_mark::UNIT_STOPPED_FAILED`] to the marks kept for
@@ -10668,6 +10789,16 @@ impl<H: Host> Executor<H> {
             (Some(_), false) => self.host.failed_unit_names(MAX_BASELINE_FAILED_UNITS)?,
             _ => None,
         };
+        if let Some(l) = &listed {
+            told.failed_still = l
+                .names
+                .iter()
+                .filter(|n| b.failed_runs.contains_key(n.as_str()))
+                .cloned()
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect();
+        }
         let by_name = compare_failed_names(b, listed, strict, |n| {
             b.stopped.iter().any(|s| !s.failed && s.name == n)
                 || (unreachable_out && n == OWN_FETCH_UNIT)

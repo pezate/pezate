@@ -419,6 +419,7 @@ pub fn stage1_with(
         diff_notice,
         irreversible: false,
         width: pezate_render::ai::FRAME_WIDTH_DEFAULT,
+        restart_fail_at: None,
     };
     stage1_view(proc, res, marks, outside, unchecked, hidden, current, &view)
 }
@@ -439,6 +440,7 @@ pub fn stage1_checked(
         irreversible: record_stage(c.record.restore_backend).0
             == pezate_ipc::Stage::ApplyIrreversible,
         width,
+        restart_fail_at: c.restart_fail_at,
     };
     stage1_view(
         &c.proc,
@@ -460,6 +462,11 @@ struct View<'a> {
     irreversible: bool,
     /// The columns the planner's explanation is wrapped to.
     width: usize,
+    /// The executor's number of restarts by itself of one unit that fail
+    /// the watch after applying ([`crate::check::Checked::restart_fail_at`]);
+    /// `None` when its answer has none, and then the default checks line
+    /// states no number.
+    restart_fail_at: Option<u32>,
 }
 
 /// The distinct reasons of the steps that need the second approval, in
@@ -590,7 +597,7 @@ fn stage1_view(
         o,
         "{}: {}",
         h::DEFAULT_CHECKS,
-        h::default_checks_line(pezate_exec::RESTART_LOOP_FAIL)
+        h::default_checks_line(view.restart_fail_at)
     );
     let _ = writeln!(o, "{}:", h::NOT_ROLLED_BACK);
     match diff_notice {
@@ -2081,21 +2088,12 @@ mod tests {
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}\n{s}");
         assert_eq!(section(&s, h::CVES_CLAIMED), vec![h::NONE]);
         assert_eq!(section(&s, h::UNITS_RESTARTED), vec![h::NONE]);
-        // The default checks are always shown, as one line.
-        let line = format!(
-            "{}: {}\n",
-            h::DEFAULT_CHECKS,
-            h::default_checks_line(pezate_exec::RESTART_LOOP_FAIL)
-        );
+        // The default checks are always shown, as one line; without the
+        // executor's number (none here), no number is stated.
+        let line = format!("{}: {}\n", h::DEFAULT_CHECKS, h::DEFAULT_CHECKS_LINE);
+        assert_eq!(h::default_checks_line(None), h::DEFAULT_CHECKS_LINE);
         assert_eq!(s.matches(&line).count(), 1);
-        assert!(line.starts_with(&format!(
-            "{}: {}",
-            h::DEFAULT_CHECKS,
-            h::DEFAULT_CHECKS_LINE.trim_end_matches('.')
-        )));
-        assert!(
-            line.ends_with(", no unit touched by the plan restarting by itself 3 or more times.\n")
-        );
+        assert!(!s.contains(h::DEFAULT_CHECKS_RESTARTS));
         let mut want: Vec<&str> = h::NOT_ROLLED_BACK_LINES.to_vec();
         want.push(h::OUTSIDE_SNAPSHOT_UNKNOWN);
         assert_eq!(section(&s, h::NOT_ROLLED_BACK), want);
@@ -2883,6 +2881,7 @@ mod tests {
                 diff_notice: None,
                 irreversible: false,
                 width,
+                restart_fail_at: None,
             };
             let s = stage1_view(&p, None, &marks, None, &[], &[], &|_| None, &view);
             let label = format!(
@@ -2974,6 +2973,7 @@ mod tests {
             diff_notice: None,
             irreversible,
             width: 80,
+            restart_fail_at: None,
         };
         let s = stage1_view(
             &p,
@@ -3068,5 +3068,56 @@ mod tests {
             )),
             "{s}"
         );
+    }
+
+    /// The number in the default checks line is the executor's, as its
+    /// answer gives it: "n or more times" from 2, "even once" for 1, and
+    /// no number at all when the answer has none (an older executor).
+    #[test]
+    fn the_default_checks_line_states_the_executors_number_only() {
+        let p = fixture(None);
+        let marks = Marks::new(&p, &[], None);
+        let cases = [
+            (
+                Some(3),
+                ", no unit touched by the plan restarting by itself 3 or more times.",
+            ),
+            (
+                Some(2),
+                ", no unit touched by the plan restarting by itself 2 or more times.",
+            ),
+            (
+                Some(1),
+                ", no unit touched by the plan restarting by itself even once.",
+            ),
+            (None, ", no unit newly failed."),
+            (Some(0), ", no unit newly failed."),
+        ];
+        for (n, end) in cases {
+            let view = View {
+                diff_notice: None,
+                irreversible: false,
+                width: 80,
+                restart_fail_at: n,
+            };
+            let s = stage1_view(&p, None, &marks, None, &[], &[], &|_| None, &view);
+            let head = format!("{}: ", h::DEFAULT_CHECKS);
+            let line = s
+                .lines()
+                .find(|l| l.starts_with(&head))
+                .unwrap_or_else(|| panic!("no default checks line\n{s}"));
+            assert!(
+                line.starts_with(&format!(
+                    "{head}{}",
+                    h::DEFAULT_CHECKS_LINE.trim_end_matches('.')
+                )),
+                "{line}"
+            );
+            assert!(line.ends_with(end), "{n:?}: {line}");
+            assert_eq!(s.matches(h::DEFAULT_CHECKS).count(), 1);
+            if n.is_none_or(|n| n == 0) {
+                assert!(!line.contains(h::DEFAULT_CHECKS_RESTARTS), "{line}");
+            }
+        }
     }
 }

@@ -186,6 +186,17 @@ fn executor() -> Executor<Fake> {
 }
 
 fn executor_with(restore_backend: pezate_exec::RestoreBackend) -> Executor<Fake> {
+    executor_at(
+        restore_backend,
+        pezate_exec::Declaration::Declared(pezate_exec::ProtectionLevel::Pl1),
+    )
+}
+
+/// [`executor_with`] on a host declared `level`.
+fn executor_at(
+    restore_backend: pezate_exec::RestoreBackend,
+    level: pezate_exec::Declaration,
+) -> Executor<Fake> {
     let signer =
         pezate_approval::Signer::parse("a.pub", &key().public_key().to_openssh().unwrap()).unwrap();
     Executor::new(
@@ -204,7 +215,7 @@ fn executor_with(restore_backend: pezate_exec::RestoreBackend) -> Executor<Fake>
             second_check_after: 300,
             defaults: pezate_exec::DefaultChecks::default(),
             restore_backend,
-            protection_level: pezate_exec::Declaration::Declared(pezate_exec::ProtectionLevel::Pl1),
+            protection_level: level,
             custom_packages: pezate_exec::CustomPackages::Mark,
         },
         Fake(0, false),
@@ -1523,6 +1534,67 @@ fn show_and_approve_head_with_the_protection_level() {
             "Protection level: not reported by the executor\n"
         );
         assert!(crate::screen::show_json(&c)["protection_level"].is_null());
+    }
+}
+
+/// The approval screen's default checks state the executor's number of
+/// restarts by itself that fail the watch, as its `show` answer gives it
+/// for the host's level (3 or more at Protect-0 and Protect-1; `show`
+/// refuses at any other level), "even once" for an answer of 1, and no
+/// number when an older executor gives none.
+#[test]
+fn the_default_checks_line_takes_the_number_from_the_show_answer() {
+    use pezate_exec::{Declaration, ProtectionLevel};
+    use pezate_render::heading as h;
+    let clause = h::DEFAULT_CHECKS_RESTARTS;
+    let screen_of = |s: &pezate_exec::Shown| {
+        let c = check::stage1(s).unwrap();
+        let screen = crate::screen::stage1_checked(&c, &|_| None, 80);
+        (c.restart_fail_at, screen)
+    };
+    let line_count = |screen: &str, want: &str| screen.lines().filter(|l| *l == want).count();
+    for level in [ProtectionLevel::Pl0, ProtectionLevel::Pl1] {
+        let mut x = executor_at(
+            pezate_exec::RestoreBackend::Snapper,
+            Declaration::Declared(level),
+        );
+        let b = procedure();
+        x.submit(&b).unwrap();
+        x.audit_result(
+            "pp-1",
+            &plan::hash_bytes(&b),
+            &audit(AuditOutcome::NoLevelBSteps, None, vec![]),
+        )
+        .unwrap();
+        let s = x.show("pp-1").unwrap();
+        assert_eq!(s.restart_fail_at, Some(3), "{level:?}");
+        let (n, screen) = screen_of(&s);
+        assert_eq!(n, Some(3));
+        let want = format!("{}: {}", h::DEFAULT_CHECKS, h::default_checks_line(Some(3)));
+        assert!(
+            want.ends_with(&format!("{clause} 3 or more times.")),
+            "{want}"
+        );
+        assert_eq!(line_count(&screen, &want), 1, "{screen}");
+        // An answer of 1 (the rule at a stricter level) is stated as such.
+        let mut one = s.clone();
+        one.restart_fail_at = Some(1);
+        let (n, screen) = screen_of(&one);
+        assert_eq!(n, Some(1));
+        let want = format!("{}: {}", h::DEFAULT_CHECKS, h::default_checks_line(Some(1)));
+        assert!(want.ends_with(&format!("{clause} even once.")), "{want}");
+        assert_eq!(line_count(&screen, &want), 1, "{screen}");
+        // An older executor: no number, and none filled in here.
+        let mut old = s.clone();
+        old.restart_fail_at = None;
+        let (n, screen) = screen_of(&old);
+        assert_eq!(n, None);
+        let want = format!("{}: {}", h::DEFAULT_CHECKS, h::DEFAULT_CHECKS_LINE);
+        assert_eq!(line_count(&screen, &want), 1, "{screen}");
+        assert!(!screen.contains(clause), "{screen}");
+        // 0 is not a number the check uses: left out as well.
+        old.restart_fail_at = Some(0);
+        assert_eq!(check::stage1(&old).unwrap().restart_fail_at, None);
     }
 }
 

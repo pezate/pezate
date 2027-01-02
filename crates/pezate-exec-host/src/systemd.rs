@@ -597,6 +597,40 @@ impl Systemd {
         Ok(last)
     }
 
+    /// The current run of unit `unit`, of any type: its `Unit` property
+    /// `InvocationID` (type `ay`, org.freedesktop.systemd1(5)) as
+    /// [`invocation_hex`] gives it, for telling whether a unit `failed`
+    /// at a baseline failed again in another run. `None` when systemd has
+    /// not loaded it or gives no id (no bytes, or all zero). Reads only,
+    /// within [`TIMEOUT`]; a value of another type or length than
+    /// documented is an error, never `None`. Retried once on a new
+    /// connection, as [`Systemd::active_state`].
+    pub fn unit_invocation(&mut self, unit: &str) -> Result<Option<String>, SystemdError> {
+        match self.unit_invocation_once(unit) {
+            Err(e) if e.code == "systemd_call_failed" => {
+                *self = Systemd::connect()?;
+                self.unit_invocation_once(unit)
+            }
+            other => other,
+        }
+    }
+
+    fn unit_invocation_once(&self, unit: &str) -> Result<Option<String>, SystemdError> {
+        let manager = self.conn.with_proxy(self.owner.as_str(), MANAGER, TIMEOUT);
+        let got: Result<(Path<'static>,), dbus::Error> =
+            manager.method_call("org.freedesktop.systemd1.Manager", "GetUnit", (unit,));
+        let path = match got {
+            Ok((p,)) => p,
+            Err(e) if e.name() == Some("org.freedesktop.systemd1.NoSuchUnit") => return Ok(None),
+            Err(_) => return Err(err("systemd_call_failed")),
+        };
+        let p = self.conn.with_proxy(self.owner.as_str(), path, TIMEOUT);
+        let id: Vec<u8> = p
+            .get("org.freedesktop.systemd1.Unit", "InvocationID")
+            .map_err(|_| err("systemd_call_failed"))?;
+        invocation_hex(&id)
+    }
+
     /// How service `unit` ended its last run ([`MainExit`]), for the
     /// default check `failed_units_increased`. `None` when systemd has
     /// not loaded it. `Result`, `ExecMainCode` and `ExecMainStatus` are
@@ -1029,6 +1063,14 @@ mod tests {
         assert_eq!(
             s.failed_unit_names(0).unwrap(),
             (Vec::new(), !names.is_empty())
+        );
+        // A running unit has a run id in the documented form; an unknown
+        // unit has none.
+        let run = s.unit_invocation("dbus.service").unwrap().unwrap();
+        assert!(run.len() == 32 && run.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(
+            s.unit_invocation("pezate-no-such-unit.service").unwrap(),
+            None
         );
         let st = s.unit_status("dbus.service").unwrap().unwrap();
         assert_eq!(st.active_state, "active");

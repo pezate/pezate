@@ -124,7 +124,7 @@ fn json_has_the_objects_of_status_with_the_new_fields() {
     assert_eq!(all[1]["approved_at"], "2026-11-20T04:00:00Z");
     assert_eq!(all[1]["state"], "done");
     assert_eq!(all[1]["plan_hash"], HASH);
-    assert_eq!(all[0].as_object().unwrap().len(), 37);
+    assert_eq!(all[0].as_object().unwrap().len(), 38);
     // The executor's count of CVE ids: null from an older executor,
     // the number when given; the text has no column for it.
     assert_eq!(all[0]["cves_claimed"], Value::Null);

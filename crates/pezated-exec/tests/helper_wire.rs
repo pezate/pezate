@@ -26,7 +26,7 @@ const AT: &str = "2026-11-22T00:00:00Z";
 /// A state with every optional field unset.
 fn saved_minimal() -> Saved {
     Saved {
-        v: 21,
+        v: 22,
         host_id: HOST_ID.into(),
         log: Binding {
             file: "audit.jsonl".into(),
@@ -46,7 +46,7 @@ fn saved_minimal() -> Saved {
 /// A state with every optional field set.
 fn saved_full() -> Saved {
     Saved {
-        v: 21,
+        v: 22,
         host_id: HOST_ID.into(),
         log: Binding {
             file: "audit.jsonl".into(),
@@ -67,7 +67,7 @@ fn saved_full() -> Saved {
 }
 
 const SAVED_MINIMAL_BYTES: &str = concat!(
-    r#"{"v":21,"host_id":"0123456789abcdef0123456789abcdef","#,
+    r#"{"v":22,"host_id":"0123456789abcdef0123456789abcdef","#,
     r#""log":{"file":"audit.jsonl","#,
     r#""genesis":"sha256:0000000000000000000000000000000000000000000000000000000000000000","#,
     r#""last_seq":null,"#,
@@ -76,7 +76,7 @@ const SAVED_MINIMAL_BYTES: &str = concat!(
 );
 
 const SAVED_FULL_BYTES: &str = concat!(
-    r#"{"v":21,"host_id":"0123456789abcdef0123456789abcdef","#,
+    r#"{"v":22,"host_id":"0123456789abcdef0123456789abcdef","#,
     r#""log":{"file":"audit.jsonl","#,
     r#""genesis":"sha256:0000000000000000000000000000000000000000000000000000000000000000","#,
     r#""last_seq":7,"#,
@@ -91,7 +91,7 @@ const SAVED_FULL_BYTES: &str = concat!(
 
 #[test]
 fn helper_wire_saved_state_constants() {
-    assert_eq!(audit::SAVED_VERSION, 21);
+    assert_eq!(audit::SAVED_VERSION, 22);
     assert_eq!(audit::STATE_NAME, "state.json");
     assert_eq!(pezate_exec_host::state::MAX_STATE, 64 * 1024 * 1024);
 }
@@ -156,22 +156,23 @@ fn helper_wire_saved_state_defaults_and_strictness() {
 #[test]
 fn helper_wire_saved_state_newer_version() {
     assert_eq!(audit::newer_version(SAVED_FULL_BYTES.as_bytes()), None);
+    assert_eq!(audit::newer_version(br#"{"v":22}"#), None);
     assert_eq!(audit::newer_version(br#"{"v":21}"#), None);
     assert_eq!(
-        audit::newer_version(br#"{"v":22}"#),
+        audit::newer_version(br#"{"v":23}"#),
         Some(audit::Newer {
-            v: 22,
+            v: 23,
             host_id: None
         })
     );
     assert_eq!(
-        audit::newer_version(br#"  {"v":22,"host_id":"0123456789abcdef0123456789abcdef","x":1}"#),
+        audit::newer_version(br#"  {"v":23,"host_id":"0123456789abcdef0123456789abcdef","x":1}"#),
         Some(audit::Newer {
-            v: 22,
+            v: 23,
             host_id: Some(HOST_ID.into())
         })
     );
-    assert_eq!(audit::newer_version(b"[22]"), None);
+    assert_eq!(audit::newer_version(b"[23]"), None);
     assert_eq!(audit::newer_version(b"not json"), None);
 }
 

@@ -408,3 +408,22 @@ fn the_failing_unit_is_listed_first_within_the_limit() {
     );
     assert_eq!(w["more"], 21 - rw::MAX_RESTART_REPORTED);
 }
+
+/// The number `show` gives the approval screen follows the check's rule.
+#[test]
+fn the_number_shown_follows_the_rule_of_the_check() {
+    use crate::restart_watch::shown_fail_at;
+    let pl = |l| Declaration::Declared(l);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl0), None), 3);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl1), None), 3);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl2), None), 1);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl3), None), 1);
+    assert_eq!(shown_fail_at(Declaration::NotDeclared, None), 1);
+    assert_eq!(shown_fail_at(Declaration::Invalid, None), 1);
+    // The stricter of the level now and the one kept; a code not known
+    // is the strictest.
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl1), Some("PL2")), 1);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl2), Some("PL1")), 1);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl1), Some("PL0")), 3);
+    assert_eq!(shown_fail_at(pl(ProtectionLevel::Pl1), Some("junk")), 1);
+}

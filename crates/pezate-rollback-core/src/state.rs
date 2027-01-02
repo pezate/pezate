@@ -117,10 +117,23 @@ pub const STATE_NAME: &str = "state.json";
 ///   older daemon does not read a state of this version (a procedure may
 ///   carry fields it would refuse as unknown), and an older root rollback
 ///   helper refuses it (`state_newer_version`).
+/// - 22: in the executor's state, each procedure's baseline `failed_names`,
+///   `failed_names_truncated`, `protection_level` and `failed_runs` (the
+///   failed units at the baseline, their list's completeness, the level
+///   then, and each failed unit's run), its `failed_units_new`,
+///   `failed_units_notice` and `failed_units_again` (what the default
+///   check of failed units found), and in the wait for the second check
+///   `anchor` and `restarts` (the restart counters of the units the
+///   procedure touched). Reported and compared only by the executor. An
+///   older state loads with none of them: its baseline compares the
+///   counts only, and its wait is reported as not watched. An older
+///   daemon does not read a state of this version (a procedure may carry
+///   fields it would refuse as unknown), and an older root rollback
+///   helper refuses it (`state_newer_version`).
 ///
 /// A state of a lower version loads, its missing fields taking their
 /// defaults, and is written back with this version at the next commit.
-pub const SAVED_VERSION: u32 = 21;
+pub const SAVED_VERSION: u32 = 22;
 
 /// Where the log ended when the state was written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

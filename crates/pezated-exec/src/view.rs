@@ -337,6 +337,9 @@ pub struct PlanView {
     /// comparing every name.
     #[serde(default)]
     pub failed_units_notice: Option<String>,
+    /// The units failed at the baseline found failed again in another run.
+    #[serde(default)]
+    pub failed_units_again: Option<FailedUnitsAgainView>,
     /// A later look while `awaiting_reboot` differed from it.
     #[serde(default)]
     pub boot_changed_while_awaiting_reboot: bool,
@@ -599,6 +602,36 @@ pub fn shown_failed_units_new(p: &PlanView) -> Option<pezate_ipc::FailedUnitsNew
             .notice
             .clone()
             .filter(|n| pezate_ipc::FAILED_UNITS_NAMES_NOTICES.contains(&n.as_str())),
+    })
+}
+
+/// The units failed at the baseline found failed again, as saved.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FailedUnitsAgainView {
+    /// The units by name.
+    #[serde(default)]
+    pub units: Vec<serde_json::Value>,
+    /// How many there are.
+    #[serde(default)]
+    pub total: u32,
+}
+
+/// The units failed at the baseline found failed again in another run
+/// ([`pezate_ipc::UNIT_FAILED_AGAIN`]), as `status` gives it: only names
+/// of [`pezate_ipc::is_typed_unit_name`]'s form, at most
+/// [`pezate_ipc::MAX_FAILED_NEW`]. `None` when none was found.
+pub fn shown_failed_units_again(p: &PlanView) -> Option<pezate_ipc::FailedUnitsAgainStatus> {
+    let f = p.failed_units_again.as_ref()?;
+    Some(pezate_ipc::FailedUnitsAgainStatus {
+        units: f
+            .units
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|n| pezate_ipc::is_typed_unit_name(n))
+            .take(pezate_ipc::MAX_FAILED_NEW)
+            .map(str::to_string)
+            .collect(),
+        total: f.total,
     })
 }
 
@@ -1003,6 +1036,7 @@ impl View {
                     .failed_units_notice
                     .clone()
                     .filter(|n| pezate_ipc::FAILED_UNITS_NAMES_NOTICES.contains(&n.as_str())),
+                failed_units_again: shown_failed_units_again(p),
             })
             .collect()
     }
@@ -2315,6 +2349,32 @@ mod tests {
     /// The watch's restart counters reach `status` with plain unit names
     /// and known codes only, and the audit log once per look that
     /// changed them, before the state change.
+    #[test]
+    fn the_units_failed_again_reach_status_checked() {
+        let plan = |again: Value| {
+            json!({
+                "proc": {"plan_id": "pp-1", "steps": [{"op": "snapshot"}]},
+                "plan_hash": H, "state": "done",
+                "failed_units_again": again,
+            })
+        };
+        let got = view(plan(json!({
+            "units": ["job.timer", "x\u{1b}[2J.service", "no-type", 7],
+            "total": 4,
+        })))
+        .listed()
+        .remove(0);
+        assert_eq!(
+            got.failed_units_again,
+            Some(pezate_ipc::FailedUnitsAgainStatus {
+                units: vec!["job.timer".into()],
+                total: 4,
+            })
+        );
+        let none = view(plan(Value::Null)).listed().remove(0);
+        assert_eq!(none.failed_units_again, None);
+    }
+
     #[test]
     fn the_restart_watch_reaches_status_and_the_log() {
         let plan = |state: &str, restarts: Value| {

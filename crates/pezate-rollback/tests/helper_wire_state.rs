@@ -160,9 +160,9 @@ fn helper_wire_reads_a_state_the_daemon_wrote() {
 }
 
 /// The helper reads a state whose procedure holds the names of the
-/// units failed at its baseline and what failed the check
-/// `failed_units_increased`: it reads neither, and finds the procedure
-/// as before.
+/// units failed at its baseline and their runs, what failed the check
+/// `failed_units_increased` and the units failed again: it reads none of
+/// them, and finds the procedure as before.
 #[test]
 fn helper_wire_reads_a_state_with_failed_unit_names() {
     let d = Dir::new("failed-names");
@@ -173,6 +173,7 @@ fn helper_wire_reads_a_state_with_failed_unit_names() {
         "failed_units": 1,
         "failed_names": ["old.service"],
         "failed_names_truncated": true,
+        "failed_runs": {"old.service": "00112233445566778899aabbccddeeff"},
         "profiles": [],
         "healthcheck": "sha256:settings",
     });
@@ -182,6 +183,10 @@ fn helper_wire_reads_a_state_with_failed_unit_names() {
         "failed_before": 1,
         "failed_now": 1,
         "notice": "failed_units_names_truncated",
+    });
+    v["plans"][0]["failed_units_again"] = serde_json::json!({
+        "units": ["old.service"],
+        "total": 1,
     });
     daemon_writes(&d, &v.to_string(), Marker::Idle);
     let uid = pezated_exec::env::my_uid().unwrap();

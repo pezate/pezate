@@ -970,7 +970,7 @@ fn no_rollback_record() {
 fn a_superseded_procedure_is_never_rolled_back() {
     let newest = pezate_rollback_core::state::SAVED_VERSION;
     let inner = pezate_rollback_core::state::EXEC_STATE_VERSION;
-    assert_eq!((newest, inner), (21, 4));
+    assert_eq!((newest, inner), (22, 4));
     let mut outer: serde_json::Value =
         serde_json::from_slice(&daemon_state(newest, inner)).unwrap();
     let mut exec: serde_json::Value =

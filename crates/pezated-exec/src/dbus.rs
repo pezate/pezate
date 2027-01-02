@@ -615,6 +615,9 @@ impl Host for DbusHost {
     fn unit_restarts(&mut self, name: &str) -> Result<pezate_exec::RestartRead, HostError> {
         self.real.unit_restarts(name)
     }
+    fn unit_invocation(&mut self, name: &str) -> Result<Option<String>, HostError> {
+        self.real.unit_invocation(name)
+    }
     fn ephemeral_port_range(&self) -> (u16, u16) {
         self.real.ephemeral_port_range()
     }

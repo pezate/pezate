@@ -278,6 +278,13 @@ struct Fake {
     restarts_error: Option<&'static str>,
     /// The units whose restart counter was read, in order.
     restarts_read: Vec<String>,
+    /// The current run (`InvocationID`) of units
+    /// ([`Host::unit_invocation`]); a unit not listed has none.
+    invocations: Vec<(String, String)>,
+    /// Reading the run of these units fails.
+    invocation_errors: Vec<String>,
+    /// The units whose run was read, in order.
+    invocations_read: Vec<String>,
 }
 
 /// The fake's diff backup helper.
@@ -780,6 +787,19 @@ impl Host for Fake {
             restarts,
             invocation,
         }))
+    }
+    fn unit_invocation(&mut self, name: &str) -> Result<Option<String>, HostError> {
+        self.invocations_read.push(name.to_string());
+        if self.invocation_errors.iter().any(|u| u == name) {
+            return Err(HostError {
+                code: "systemd_call_failed",
+            });
+        }
+        Ok(self
+            .invocations
+            .iter()
+            .find(|(u, _)| u == name)
+            .map(|(_, i)| i.clone()))
     }
     fn ephemeral_port_range(&self) -> (u16, u16) {
         self.ephemeral.unwrap_or(DEFAULT_EPHEMERAL_PORTS)

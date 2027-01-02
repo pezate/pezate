@@ -692,6 +692,12 @@ impl Host for RealHost {
         })
     }
 
+    fn unit_invocation(&mut self, name: &str) -> Result<Option<String>, HostError> {
+        self.systemd()?
+            .unit_invocation(name)
+            .map_err(|e| no(e.code))
+    }
+
     fn ephemeral_port_range(&self) -> (u16, u16) {
         ephemeral_range(&self.port_range)
     }

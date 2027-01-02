@@ -62,6 +62,16 @@ pub fn restart_loop_fail_at(level: Declaration) -> u32 {
     }
 }
 
+/// The number of restarts by itself of one unit that fails the watch, as
+/// `show` tells it for the approval screen ([`Shown::restart_fail_at`]):
+/// the same rule as the check, [`restart_loop_fail_at`] at `level`, and
+/// the stricter of that and the level `kept` with the procedure's anchor
+/// when it has one (a code not known counts as the strictest).
+pub(crate) fn shown_fail_at(level: Declaration, kept: Option<&str>) -> u32 {
+    let now = restart_loop_fail_at(level);
+    kept.map_or(now, |c| now.min(fail_at_of_code(c)))
+}
+
 /// The level code kept in an anchor read back: the stricter side
 /// ([`RESTART_LOOP_FAIL_PROTECT2`]) for a code that is not one.
 fn fail_at_of_code(code: &str) -> u32 {

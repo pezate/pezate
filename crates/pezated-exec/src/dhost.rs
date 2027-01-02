@@ -1710,6 +1710,9 @@ impl<H: Inner> Host for DaemonHost<H> {
     fn unit_restarts(&mut self, name: &str) -> Result<pezate_exec::RestartRead, HostError> {
         self.inner.unit_restarts(name)
     }
+    fn unit_invocation(&mut self, name: &str) -> Result<Option<String>, HostError> {
+        self.inner.unit_invocation(name)
+    }
     fn ephemeral_port_range(&self) -> (u16, u16) {
         self.inner.ephemeral_port_range()
     }

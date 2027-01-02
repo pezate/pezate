@@ -64,6 +64,12 @@ pub struct Checked {
     /// [`pezate_ipc::MAX_REPORTED`]. Not part of the signed record: a
     /// notice for the reader, shown first.
     pub supersedes: Vec<String>,
+    /// How many restarts by itself of one touched unit fail the watch
+    /// after applying, as the executor gave it
+    /// ([`pezate_exec::Shown::restart_fail_at`]), only when at least 1;
+    /// `None` from an older executor. Never filled in here: the screen
+    /// then states no number.
+    pub restart_fail_at: Option<u32>,
 }
 
 /// Most directories accepted in [`Shown::outside_snapshot`], in
@@ -271,6 +277,7 @@ pub fn stage1_with_trial(shown: &Shown, trial_raw: Option<&[u8]>) -> Result<Chec
             .take(pezate_ipc::MAX_REPORTED)
             .cloned()
             .collect(),
+        restart_fail_at: shown.restart_fail_at.filter(|n| *n >= 1),
     })
 }
 

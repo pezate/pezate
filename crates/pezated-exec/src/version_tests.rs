@@ -122,6 +122,24 @@ fn an_older_version_loads_with_defaults_and_is_written_back_current() {
     assert_eq!(try_start(&e).err().unwrap().code, "state_invalid");
 }
 
+/// The version before this one (written by the executor before the
+/// failed units were compared by name and the restarts watched) still
+/// loads, and is written back as this version.
+#[test]
+fn the_previous_version_loads_and_is_written_back_current() {
+    assert_eq!(SAVED_VERSION, 22);
+    let e = env("ver-previous");
+    let d = e.start();
+    d.stop().unwrap();
+    let mut v = state_value(&e);
+    v["v"] = Value::from(SAVED_VERSION - 1);
+    write_state(&e, &v);
+    let d = e.start();
+    assert!(status(&d).warnings.is_empty());
+    d.stop().unwrap();
+    assert_eq!(e.saved().v, SAVED_VERSION);
+}
+
 /// Every request but `status`, on each socket.
 /// One request of every kind refused while waiting: on admin.sock, on
 /// plan.sock and on audit.sock.

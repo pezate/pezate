@@ -27,7 +27,7 @@
 //! | `paused_at` | string or null | while paused: when the pause in force began, from the executor's clock; `null` when running, from an older executor and when it is not a UTC time. `null` while `paused` is true also for a pause the executor read from a state saved before a pause kept its origin: who or what began it cannot be known (the text form prints `Paused since (unknown) by (unknown)`); a pause the executor made itself always has a time and `paused_by_uid` `null` |
 //! | `running` | string or null | the plan id running or rolling back |
 //! | `log` | object | the audit log head: `file` (string), `seq` (number or null while empty), `hash` (string) |
-//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `cves_claimed`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread`, `failed_units_new`, `failed_units_notice`, `restart_watch` (each as in the table below) |
+//! | `plans` | array | one object per procedure: `plan_id`, `state`, `reason`, `failure`, `approved_by`, `second_check_due`, `units_not_running`, `units_starting`, `boot_refusal`, `kernel_release`, `landing_detail`, `kept_as_is`, `check_marks`, `created_at`, `expires_at`, `summary`, `cves_claimed`, `rejected_by_uid`, `rejected_at`, `was_approved`, `diff_backup`, `restore_class`, `superseded_by`, `supersedes`, `left_behind`, `left_behind_unread`, `failed_units_new`, `failed_units_notice`, `failed_units_again`, `restart_watch` (each as in the table below) |
 //! | `warnings` | array of strings | codes the executor reports (`pezate_ipc::warning`: `state_from_newer_version`, `state_inside_snapshot`, `state_location_unknown`, `journal_inside_snapshot`, `signer_keys_may_have_reverted`, `no_approver_keys`, `polkit_rules_not_applied`, `polkit_rules_outdated`, `second_check_paused`, `units_not_running_after_rollback`, `units_starting_after_rollback`, `host_id_cloned`, `runner_host_id_missing`, `runner_host_id_untrusted`, `running_kernel_older`, `planner_chain_restarted`, `snapshot_not_permitted`, `btrfs_not_found`, `rollback_outcome_unknown`, `backend_none_not_ready`, `auto_restore_partial`, `diff_manual_restore_needed`, `diff_backup_chosen_over_snapshot`, `retain_days_rounded`, `host_rolled_back_not_applying`, `protection_level_not_preview`, `budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`, `consecutive_auto_rollbacks`, `boot_inventory_changed`, `boot_changed_while_awaiting_reboot`, `boot_watch_unavailable`, `boot_watch_partial`, `openat2_fallback`), then `executor_config_stale`, which this command adds when `/etc/pezate/pezate.toml` now differs from what the executor loaded ([`config`]); empty when none |
 //! | `limits_reopen_at` | string or null | while a count limit is reached (`budget_exceeded_applies_per_day`, `budget_exceeded_rollbacks_per_day`): when the window reopens, from the executor's clock; `null` otherwise, when it cannot be told, and when it is not a UTC time (the text form then prints `(unreadable)`) |
 //! | `held_for_review` | string or null | while the executor warns `package_in_reviewed_plan`: the id of the waiting procedure under review that made it refuse a newer one for the same packages; `null` otherwise, when it is not a plan id, and from an older executor |
@@ -80,6 +80,7 @@
 //! | `left_behind` | array of numbers or null | in `needs_attention` with `reason` `rollback_outcome_unknown`: the snapper snapshot numbers the root rollback helper listed after its failed switch as newer than every snapshot before it (ascending, at most 8), which the switch may have left; any snapshot someone else took meanwhile is in it too. pezate deletes none of them. Empty when it listed none; `null` when it could not list them (see `left_behind_unread`), otherwise, for a value not of that shape, and from an older executor. Without `--json`, the line `Snapshots newer than before the rollback: <numbers>` (or `none`, or `unknown (<reason>)`) and a sentence that the default subvolume must never be deleted ([`left_behind_lines`]) |
 //! | `failed_units_new` | object or null | when the default check `failed_units_increased` failed: `units` (the units failed after the steps whose names were not failed before them, sorted, at most 16, each a unit name with its type), `total` (how many there are) and `notice` (`failed_units_names_unavailable` when only the counts were compared, `failed_units_names_truncated` when more units had failed than were listed, or null); `null` otherwise and from an older executor. Without `--json`, the line `Newly failed units: <names>` with each name shown escaped ([`failed_units_new_line`]) |
 //! | `failed_units_notice` | string or null | when the default check `failed_units_increased` passed without comparing every name of the failed units: `failed_units_names_unavailable` (only the counts were compared: the baseline holds no complete list, for example one saved by an older version or with more failed units than it keeps) or `failed_units_names_truncated` (more units had failed than were listed; the names listed were compared); `null` otherwise, when the check failed (`failed_units_new` carries the notice), and from an older executor. Without `--json`, the line `Failed units compared: <what> (<notice>)` ([`failed_units_notice_line`]) |
+//! | `failed_units_again` | object or null | `unit_failed_again`, a notice only and never a failure of the check: units that were `failed` before the steps and were found `failed` again at a health check in another run (their `InvocationID` differs from the one read before the steps, and both were read): `units` (sorted, at most 16, each a unit name with its type) and `total` (how many there are); a unit whose run had no id or could not be read, before or at the check, is never in it. `null` when none was found and from an older executor. Without `--json`, the line `Warning: unit_failed_again: <names> ...` with each name shown escaped ([`failed_units_again_line`]) |
 //! | `left_behind_unread` | string or null | with `left_behind`: why the numbers are missing (`list_failed`, `timeout`) or not all there (`too_many`: the lowest 8 are given, and the text form adds `and more (too_many)`); `null` otherwise |
 //!
 //! With the plan id of a stored hand-off, and in each object of
@@ -1439,6 +1440,7 @@ fn with_left_behind(mut v: Value, p: &PlanStatus) -> Value {
         );
         m.insert("failed_units_new".into(), failed_units_new_json(p));
         m.insert("failed_units_notice".into(), json!(failed_units_notice(p)));
+        m.insert("failed_units_again".into(), failed_units_again_json(p));
     }
     v
 }
@@ -1687,6 +1689,50 @@ pub fn failed_units_notice_line(p: &PlanStatus) -> Option<String> {
     Some(format!("{}: {what} ({n})", h::FAILED_UNITS_COMPARED))
 }
 
+/// [`pezate_ipc::UNIT_FAILED_AGAIN`], checked again here: only names of
+/// [`pezate_ipc::is_typed_unit_name`]'s form, at most
+/// [`pezate_ipc::MAX_FAILED_NEW`], with the executor's total. `None` when
+/// it found none.
+pub fn failed_units_again(p: &PlanStatus) -> Option<(Vec<&str>, u32)> {
+    let f = p.failed_units_again.as_ref()?;
+    let units = f
+        .units
+        .iter()
+        .map(String::as_str)
+        .filter(|n| pezate_ipc::is_typed_unit_name(n))
+        .take(pezate_ipc::MAX_FAILED_NEW)
+        .collect();
+    Some((units, f.total))
+}
+
+/// [`failed_units_again`] as the plan object's `failed_units_again`.
+fn failed_units_again_json(p: &PlanStatus) -> Value {
+    match failed_units_again(p) {
+        Some((units, total)) => json!({"units": units, "total": total}),
+        None => Value::Null,
+    }
+}
+
+/// The line of [`failed_units_again`] for a person: `Warning:
+/// unit_failed_again:`, each name escaped ([`ident`]), `and <n> more` for
+/// those not listed, then that it is not a failure of the check.
+pub fn failed_units_again_line(p: &PlanStatus) -> Option<String> {
+    let (units, total) = failed_units_again(p)?;
+    let mut parts: Vec<String> = units.iter().map(|n| ident(n)).collect();
+    let listed = u32::try_from(units.len()).unwrap_or(u32::MAX);
+    if total > listed {
+        parts.push(format!("and {} more", total - listed));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Warning: {}: {} (failed before the apply too, and failed again in another run; not a failure of the check)",
+        pezate_ipc::UNIT_FAILED_AGAIN,
+        parts.join(" ")
+    ))
+}
+
 /// The newer procedure that replaced `p`, only for a `superseded` one and
 /// only an id of a plan id's form.
 pub fn superseded_by(p: &PlanStatus) -> Option<&str> {
@@ -1927,6 +1973,9 @@ fn plan_rows(o: &mut String, plans: &[&PlanStatus], now: Option<i64>) {
         if let Some(l) = failed_units_notice_line(p) {
             let _ = writeln!(o, "    {l}");
         }
+        if let Some(l) = failed_units_again_line(p) {
+            let _ = writeln!(o, "    {l}");
+        }
         if !p.units_not_running.is_empty() {
             let _ = writeln!(
                 o,
@@ -2008,6 +2057,9 @@ pub fn human_one_at(p: &PlanStatus, now: Option<i64>) -> String {
         let _ = writeln!(o, "{l}");
     }
     if let Some(l) = failed_units_notice_line(p) {
+        let _ = writeln!(o, "{l}");
+    }
+    if let Some(l) = failed_units_again_line(p) {
         let _ = writeln!(o, "{l}");
     }
     let _ = writeln!(o, "{} {}", h::PLAN_HASH, ident(&p.plan_hash));
@@ -2524,6 +2576,7 @@ mod tests {
                     cves_claimed: None,
                     failed_units_new: None,
                     failed_units_notice: None,
+                    failed_units_again: None,
                 },
                 PlanStatus {
                     plan_id: "pp-2".into(),
@@ -2563,6 +2616,7 @@ mod tests {
                     cves_claimed: None,
                     failed_units_new: None,
                     failed_units_notice: None,
+                    failed_units_again: None,
                 },
             ],
             warnings: vec![],
@@ -2661,7 +2715,8 @@ mod tests {
                  "diff_backup": null, "restore_class": null,
                  "superseded_by": null, "supersedes": [],
                  "left_behind": null, "left_behind_unread": null,
-                 "failed_units_new": null, "failed_units_notice": null},
+                 "failed_units_new": null, "failed_units_notice": null,
+                 "failed_units_again": null},
                 {"plan_id": "pp-2", "state": "awaiting_reboot",
                  "reason": "check_failed", "failure": "check_failed",
                  "approved_by": "signature", "second_check_due": null, "units_not_running": [], "units_starting": [],
@@ -2675,7 +2730,8 @@ mod tests {
                  "diff_backup": null, "restore_class": null,
                  "superseded_by": null, "supersedes": [],
                  "left_behind": null, "left_behind_unread": null,
-                 "failed_units_new": null, "failed_units_notice": null},
+                 "failed_units_new": null, "failed_units_notice": null,
+                 "failed_units_again": null},
             ],
             "warnings": [],
             "config_sha256": null,
@@ -2736,6 +2792,7 @@ mod tests {
             "left_behind_unread": null,
             "failed_units_new": null,
             "failed_units_notice": null,
+            "failed_units_again": null,
         });
         assert_eq!(v, want);
         let v = json_one(find(&s, "pp-1").unwrap());
@@ -2744,7 +2801,7 @@ mod tests {
         assert_eq!(v["created_at"], Value::Null);
         assert_eq!(v["expires_at"], Value::Null);
         assert_eq!(v["summary"], Value::Null);
-        assert_eq!(v.as_object().unwrap().len(), 37);
+        assert_eq!(v.as_object().unwrap().len(), 38);
     }
 
     #[test]
@@ -5763,6 +5820,62 @@ mod tests {
         let one = human_one_at(s.plans.iter().find(|p| p.plan_id == "pp-2").unwrap(), None);
         assert!(
             one.contains("\nFailed units compared: by count only"),
+            "{one}"
+        );
+    }
+
+    #[test]
+    fn units_failed_again_are_a_notice_checked_bounded_and_escaped() {
+        let mut s = fixture();
+        let p = s.plans.iter_mut().find(|p| p.plan_id == "pp-2").unwrap();
+        assert_eq!(failed_units_again_line(p), None);
+        assert_eq!(json_one(p)["failed_units_again"], Value::Null);
+        let mut units: Vec<String> = (0..20).map(|i| format!("t{i:02}.service")).collect();
+        units.insert(0, "a\\x2db.timer".into());
+        units.insert(1, "bad\u{1b}[31m.service".into());
+        units.insert(2, "no-type".into());
+        p.failed_units_again = Some(pezate_ipc::FailedUnitsAgainStatus { units, total: 25 });
+        let (shown, total) = failed_units_again(p).unwrap();
+        assert_eq!(shown.len(), pezate_ipc::MAX_FAILED_NEW);
+        assert_eq!(shown[0], "a\\x2db.timer");
+        assert!(shown
+            .iter()
+            .all(|n| !n.contains('\u{1b}') && n.contains('.')));
+        assert_eq!(total, 25);
+        let line = failed_units_again_line(p).unwrap();
+        assert!(
+            line.starts_with("Warning: unit_failed_again: a\\\\x2db.timer t00.service"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with(" and 9 more (failed before the apply too, and failed again in another run; not a failure of the check)"),
+            "{line}"
+        );
+        assert!(!line.contains('\u{1b}'));
+        let v = json_one(p);
+        assert_eq!(v["failed_units_again"]["total"], 25);
+        assert_eq!(
+            v["failed_units_again"]["units"].as_array().unwrap().len(),
+            16
+        );
+        // Nothing to name: no line.
+        p.failed_units_again = Some(pezate_ipc::FailedUnitsAgainStatus {
+            units: vec![],
+            total: 0,
+        });
+        assert_eq!(failed_units_again_line(p), None);
+        p.failed_units_again = Some(pezate_ipc::FailedUnitsAgainStatus {
+            units: vec!["job.service".into()],
+            total: 1,
+        });
+        let all = human_all(&s);
+        assert!(
+            all.contains("    Warning: unit_failed_again: job.service (failed before"),
+            "{all}"
+        );
+        let one = human_one_at(s.plans.iter().find(|p| p.plan_id == "pp-2").unwrap(), None);
+        assert!(
+            one.contains("\nWarning: unit_failed_again: job.service (failed before"),
             "{one}"
         );
     }

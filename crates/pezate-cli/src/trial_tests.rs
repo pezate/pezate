@@ -141,6 +141,7 @@ fn shown(p: &Procedure, rec: &record::Stage1) -> Shown {
         protection_level: None,
         trial: None,
         supersedes: vec![],
+        restart_fail_at: None,
     }
 }
 
